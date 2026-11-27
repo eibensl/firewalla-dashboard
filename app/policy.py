@@ -2045,7 +2045,7 @@ def api_policy_decide(payload: dict = Body(default={})):
     parts = payload.get("picks") if isinstance(payload.get("picks"), list) else [payload]
     # Over the limit nothing is decided and the ticks stay (the page clears them
     # only on ok), rather than the rest dropped unsaid (code review 27 Nov 2026).
-    if len(parts) > 200 or any(isinstance(p, dict) and len(p.get("keys") or []) > 400 for p in parts):
+    if len(parts) > 200 or any(isinstance(p, dict) and isinstance(p.get("keys"), list) and len(p["keys"]) > 400 for p in parts):
         return {"ok": False, "error": "That's too many at once (more than 200 connections, or 400 rows on one): untick some and press again."}
     parts = [p for p in parts if isinstance(p, dict)]
     if not parts or any(p.get("pick") not in ("allow", "block") for p in parts):
