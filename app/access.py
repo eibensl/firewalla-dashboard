@@ -104,7 +104,7 @@ def access_sides():
                 "mac": mac, "name": device.get("name") or device.get("ip") or mac, "ip": device.get("ip"),
                 "network": device.get("interface_uuid"),
                 "network_name": internet_interface_name(device.get("interface_uuid")) if device.get("interface_uuid") else "--",
-                "online": bool(device.get("online")), "groups": member_of.get(mac, []),
+                "online": bool(device.get("online")), "last_active": device.get("last_active"), "groups": member_of.get(mac, []),
             }
             sides[mac]["ips"] = [sides[mac]["ip"]] if sides[mac]["ip"] else []
             sides[mac]["ip_text"] = sides[mac]["ip"] or ""
@@ -1915,20 +1915,42 @@ def howto_port(proto, port):
 HOWTO_PROBES_MAX = 12   # most ports one pair is checked on
 
 
-def howto_asked_probes(port, suffix):
+def howto_asked_probes(port, suffix, want=None, rules=()):
     """Every port asked for, for the checker (24 Nov 2026, part 1 of the
     safety plan: only the first was checked, so "TCP 80, 443" looked done
-    when 443 was still blocked): each port, and both ends of a range.
-    -> [(protocol, number)], or [port] for every port (of a protocol)."""
+    when 443 was still blocked): each port, both ends of a range, and every
+    port inside the range that a rule or a list line names (27 Nov 2026:
+    Block TCP 500-600 read done while a list opened 554).
+    -> [(protocol, number)], or [port] for every port (of a protocol); when
+    every port is to be allowed (want "allowed"), a port nothing names is
+    tried as well: "every port" alone counts a pair as open when any port
+    is, so a list that opens only 554 read as already done (27 Nov 2026)."""
     if not port or port[1] == "any" or ":" not in (suffix or ""):
+        if want == "allowed":
+            return [port] + [p for p in HOWTO_REST_PORTS if not port or p[0] == port[0]]
         return [port]
     proto, _, numbers = suffix.lstrip(",").partition(":")
-    out = []
+    out, spans = [], []
     for part in numbers.split(","):
         low, _, high = part.partition("-")
         for n in (low, high):
             if n.isdigit() and (proto, int(n)) not in out:
                 out.append((proto, int(n)))
+        if low.isdigit() and high.isdigit() and int(high) - int(low) > 1:
+            spans.append((int(low), int(high)))
+    if spans:
+        named = []
+        for r in rules:
+            if r.get("disabled") is True:
+                continue
+            named += howto_rule_ports(r)
+            own = re.fullmatch(r"(\d{1,5})(?:-(\d{1,5}))?", str(r.get("remote_port") or "").strip())
+            if own:
+                for p in [str(r["protocol"]).lower()] if str(r.get("protocol") or "").lower() in ("tcp", "udp") else ["tcp", "udp"]:
+                    named += [(p, int(n)) for n in own.groups() if n]
+        for p, n in named:
+            if p == proto and (p, n) not in out and any(low < n < high for low, high in spans):
+                out.append((p, n))
     return out[:HOWTO_PROBES_MAX] or [port]
 
 
@@ -2328,10 +2350,17 @@ def howto_group_copies(olds, groups, new_name, ref, moving, skip_far=frozenset()
                 if key in seen:
                     continue
                 seen.add(key)
-                st = howto_rule_step(r, gname, new_name, "applies_on" in sides_, moving)
+                # A rule that uses one of your lists: the new group gets a list
+                # of its own with the same lines (a list has one owner, D-1061).
+                tl = (msp["lists"].get(str((r.get("matching") or {}).get("id")))
+                      if access_target_list_side(r) == "matching" and "applies_on" in sides_ else None) or {}
+                lines = [str(t) for t in tl.get("targets") or [] if str(t).strip()]
+                made = (howto_list_copy_steps(r, howto_fit([tl.get("name") or "List", new_name], joiner=" - "), lines, new_name) if lines
+                        else [howto_rule_step(r, gname, new_name, "applies_on" in sides_, moving)])
                 if str(r.get("pid")) not in local:
-                    st["untried"] = HOWTO_UNTRIED_INTERNET
-                steps.append(st)
+                    for st in made:
+                        st["untried"] = HOWTO_UNTRIED_INTERNET
+                steps += made
             if str(r.get("pid")) in local:
                 add.append({**r, "pid": f"pair-{r.get('pid')}-{gid}", **{x: ref for x in sides_}})
     return steps, add, on_settings
@@ -2400,6 +2429,17 @@ def howto_rule_step(rule, old_name, new_name, on_side, moving):
     shown = str(rule.get("display_name") or "")
     name = (shown.replace(old_name, new_name).strip() if old_name in shown else f"{new_name} {value}")[:60]
     dir_words = {"outbound": "Outbound only", "inbound": "Inbound only"}.get(direction, "Bi-directional")
+    # A rule limited to ports keeps them in its copy (27 Nov 2026: a copy of
+    # "Allow 192.168.1.5 TCP 22" was written without them, so it was made
+    # for every port). The MSP takes them in the target's own box for a
+    # domain or an address ("192.168.1.5,tcp:22"); anywhere else the step
+    # says the limit in words.
+    port, proto = str(rule.get("remote_port") or "").strip(), str(rule.get("protocol") or "").strip().lower()
+    limit = f"{proto.upper()} {port}".strip()
+    if port and on_side and menu in ("Domain", "IP Address", "IP Address Range") and "," not in value:
+        value, limit = value + (f",{proto}:{port}" if proto in ("tcp", "udp") else f":{port}"), ""
+    elif menu == "Remote Port":
+        limit = ""   # the port is the target itself
     if on_side:
         title = f"Create the rule \"{name}\": {action.title()} {menu} {value} On \"{new_name}\""
         fields = [["Name", name, name], ["Action", action.title(), None], ["Matching", f"{menu} › {value}", value],
@@ -2417,12 +2457,37 @@ def howto_rule_step(rule, old_name, new_name, on_side, moving):
     far = rule.get("matching" if on_side else "applies_on") or {}
     return {"title": title, "copy": True, "msp": {"path": ["Rules", "Create Rule"], "fields": fields}, "app": app,
             "note": "Then Create." + (" Direction appears once Matching is set." if on_side else "")
+                    + (f" Limit it to {limit}: rule #{rule.get('pid')}, which it copies, is." if limit else "")
                     + f" ({old_name} keeps its own rule; this one is for \"{new_name}\".)",
             "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{name}\".",
             # Seen once the new group has this rule: same action, the group
             # on the same side, the same other end (howto_seen).
             "watch": {"kind": "pair_group", "members": moving, "as": "rule",
                       "rule": {"action": action, "side": "applies_on" if on_side else "matching", "other": [far.get("kind"), str(far.get("id"))]}}}
+
+
+def howto_list_copy_steps(rule, lname, lines, new_name):
+    """A copy, for a new group, of a rule that uses one of your lists: a
+    list of the new group's own with these lines, then the rule On the group
+    (a list has one owner, D-1061). The one place these two steps are
+    written (27 Nov 2026: the pair way copied the rule onto the old group's
+    list instead)."""
+    action = str(rule.get("action") or "allow")
+    return [{"title": f"Create the target list \"{lname}\" ({len(lines)} line{'s' if len(lines) != 1 else ''}, below)",
+             "msp": {"path": ["Target Lists", "Create Target List"], "fields": [["List Name", lname, lname], ["Category", "Private", None],
+                     ["Targets", f"{len(lines)} line{'s' if len(lines) != 1 else ''}", "\n".join(lines)], ["Notes", "what it's for", None]], "lines": lines},
+             "app": {"note": "Target lists can only be made on the MSP website."}, "note": "Then Create.", "picture": "msp-targetlist-create.jpg",
+             "undo": f"Delete the list \"{lname}\" (after its rule).", "watch": {"kind": "list", "name": lname, "lines": lines}},
+            {"title": f"Create the rule \"{lname}\": {action.title()} Target List {lname} On \"{new_name}\"",
+             "copy": True, "msp": {"path": ["Rules", "Create Rule"], "fields": [
+                 ["Name", lname, lname], ["Action", action.title(), None], ["Matching", f"Target List › {lname}", None],
+                 ["On", f"FWG Pro (Router) + {new_name}", None], ["Direction", {"outbound": "Outbound only", "inbound": "Inbound only"}.get(rule.get("direction"), "Bi-directional"), None],
+                 ["Schedule", "Always", None]]},
+             "app": howto_app("rule", name=lname, action=action, matching_path=f"Set a target › Target List › {lname}",
+                              matching_label="Target List", matching_value=lname, target=f"Target List {lname}", list=True,
+                              on_kind="group", on=new_name, direction=rule.get("direction") or "bidirection"),
+             "note": "Then Create.", "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{lname}\".",
+             "watch": {"kind": "rule", "action": action, "on": ["group", "*"], "list": lname}}]
 
 
 # A step the checker can't try out (part 1 of the safety plan, 24 Nov 2026):
@@ -2532,21 +2597,7 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
             else:
                 lines = [str(t) for t in tl.get("targets") or [] if str(t).strip()]
             lname = howto_fit([tl.get("name") or "List", srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ")
-            steps.append({"title": f"Create the target list \"{lname}\" ({len(lines)} line{'s' if len(lines) != 1 else ''}, below)",
-                          "msp": {"path": ["Target Lists", "Create Target List"], "fields": [["List Name", lname, lname], ["Category", "Private", None],
-                                  ["Targets", f"{len(lines)} line{'s' if len(lines) != 1 else ''}", "\n".join(lines)], ["Notes", "what it's for", None]], "lines": lines},
-                          "app": {"note": "Target lists can only be made on the MSP website."}, "note": "Then Create.", "picture": "msp-targetlist-create.jpg",
-                          "undo": f"Delete the list \"{lname}\" (after its rule).", "watch": {"kind": "list", "name": lname, "lines": lines}})
-            steps.append({"title": f"Create the rule \"{lname}\": {str(r.get('action') or 'allow').title()} Target List {lname} On \"{new_name}\"",
-                          "copy": True, "msp": {"path": ["Rules", "Create Rule"], "fields": [
-                              ["Name", lname, lname], ["Action", str(r.get("action") or "allow").title(), None], ["Matching", f"Target List › {lname}", None],
-                              ["On", f"FWG Pro (Router) + {new_name}", None], ["Direction", {"outbound": "Outbound only", "inbound": "Inbound only"}.get(r.get("direction"), "Bi-directional"), None],
-                              ["Schedule", "Always", None]]},
-                          "app": howto_app("rule", name=lname, action=str(r.get("action") or "allow"), matching_path=f"Set a target › Target List › {lname}",
-                                           matching_label="Target List", matching_value=lname, target=f"Target List {lname}", list=True,
-                                           on_kind="group", on=new_name, direction=r.get("direction") or "bidirection"),
-                          "note": "Then Create.", "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{lname}\".",
-                          "watch": {"kind": "rule", "action": str(r.get("action") or "allow"), "on": ["group", "*"], "list": lname}})
+            steps += howto_list_copy_steps(r, lname, lines, new_name)
             copy = {**copy, "sim_targets": lines}
         elif pid in deciding:
             skipped.append(f"#{pid} {text} (it is what allows what you asked to take away)")
@@ -2717,7 +2768,7 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                               "note": f"Rule #{old_rule.get('pid')} already uses it On {u['name']}, so no new rule is needed. Then Save & Apply.{rename}"
                                       + howto_list_users_words(users, old_rule.get("pid")),
                               "picture": "msp-targetlist-edit.jpg", "undo": f"Remove those lines from \"{old_list['name']}\".",
-                              "watch": {"kind": "list", "name": old_list["name"], "lines": missing}})
+                              "watch": {"kind": "list", "id": str((old_rule.get("matching") or {}).get("id")), "name": old_list["name"], "lines": missing}})
             # Every rule that uses this list gets the new lines (its other users are On the same unit).
             for r in [old_rule] + [x for x in users if str(x.get("pid")) != str(old_rule.get("pid"))]:
                 replace[str(r.get("pid"))] = {**r, "sim_targets": list(old_list["targets"]) + missing}
@@ -2735,7 +2786,7 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                               "app": {"note": "Target lists can only be edited on the MSP website."},
                               "note": "It already holds exactly these clients and no rule uses it, so it is reused instead of making a new list. Then Save & Apply.",
                               "picture": "msp-targetlist-edit.jpg", "undo": f"Put back its old lines: {'; '.join(old)}",
-                              "watch": {"kind": "list", "name": name, "lines": lines}})
+                              "watch": {"kind": "list", "id": str(list_id), "name": name, "lines": lines}})
         else:
             made += 1
             name = howto_own_list_name(u, dst_picked, dsts, taken, groups, list_prefix)
@@ -2757,7 +2808,8 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                              on_kind=u["kind"], on=u["name"], direction=direction),
             "note": "Then Create. Direction appears once Matching is set.", "picture": "msp-rule-create.jpg",
             "undo": f"Delete the rule \"{name}\" On {u['name']}.",
-            "watch": {"kind": "rule", "action": rule_action, "on": [u["kind"], str(u["id"])], "list": name}})
+            "watch": {"kind": "rule", "action": rule_action, "on": [u["kind"], str(u["id"])], "list": name,
+                      **({"list_id": str(list_id)} if str(list_id) in msp["lists"] else {})}})
         add.append({"pid": f"new-{i}", "action": rule_action, "type": "category", "applies_on": howto_unit_obj(u),
                     "matching": {"kind": "target_list", "id": list_id, "name": name}, "direction": direction,
                     "sim_targets": lines, "display_name": name})
@@ -2875,7 +2927,8 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                                          "watch": {"kind": "gone", "pid": pid}}],
                               "add": [], "replace": {}, "remove": [pid], "groups": {}})
             elif access_target_list_side(rule):
-                tl = msp["lists"].get(str((rule.get(access_target_list_side(rule)) or {}).get("id"))) or {}
+                tl_id = str((rule.get(access_target_list_side(rule)) or {}).get("id"))
+                tl = msp["lists"].get(tl_id) or {}
                 # Every address the device answers on and its reservations (an
                 # HA node's own line stays in the list while it is at .254).
                 ips = {ip for t in targets for ip in (t.get("ips") or [t.get("ip")]) + howto_reserved(t["mac"]) if ip}
@@ -2887,6 +2940,17 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                 gone = [o for o, n in edits if n is None]
                 changed = [(o, n) for o, n in edits if n]
                 new_lines = [n for _, n in changed]
+                # A line that goes whole can give more than was asked: every
+                # port, or a range around the asked one. The way then closes
+                # more than asked and says which ports (27 Nov 2026: it said
+                # nothing, and could be shown first as the exact way).
+                def line_ports(line):
+                    proto_l, _, plist = str(line).partition(",")[2].partition(":")
+                    return proto_l.strip().upper(), [p.strip() for p in plist.split(",") if p.strip()]
+                wider = [o for o in gone if asked and (not line_ports(o)[1] or any(p not in asked for p in line_ports(o)[1]))]
+                lost = "; ".join(f"the line \"{o}\" goes whole, with "
+                                 + (f"{line_ports(o)[0]} {', '.join(line_ports(o)[1])}".strip() if line_ports(o)[1] else "every port")
+                                 for o in wider[:4]) + (f"; and {len(wider) - 4} more lines" if len(wider) > 4 else "")
                 steps_ = []
                 if changed:
                     steps_.append({"title": f"Change {len(changed)} line{'s' if len(changed) != 1 else ''} in \"{tl.get('name')}\" (only {', '.join(sorted(asked))} goes)",
@@ -2895,15 +2959,16 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                                            "lines": new_lines, "old": [o for o, _ in changed]},
                                    "app": {"note": "Target lists can only be edited on the MSP website."}, "note": "Edit each line to the new text, then Save & Apply.",
                                    "picture": "msp-targetlist-edit.jpg", "undo": "Put the lines back as they were: " + "; ".join(o for o, _ in changed) + ".",
-                                   "watch": {"kind": "list", "name": tl.get("name"), "lines": new_lines}})
+                                   "watch": {"kind": "list", "id": tl_id, "name": tl.get("name"), "lines": new_lines}})
                 # (An edited line needs no step of its own to go: one list, one step each.)
                 if gone:
                     steps_.append({"title": f"Remove these lines from \"{tl.get('name')}\"",
                                    "msp": {"path": ["Target Lists", tl.get("name") or ""],
                                            "fields": [["Remove", f"{len(gone)} lines", "\n".join(gone)]], "lines": gone},
-                                   "app": {"note": "Target lists can only be edited on the MSP website."}, "note": "Then Save & Apply.",
+                                   "app": {"note": "Target lists can only be edited on the MSP website."},
+                                   "note": "Then Save & Apply." + (f" This closes more than {words}: {lost}." if wider else ""),
                                    "picture": "msp-targetlist-edit.jpg", "undo": "Add the lines back.",
-                                   "watch": {"kind": "list_without", "name": tl.get("name"), "lines": gone}})
+                                   "watch": {"kind": "list_without", "id": tl_id, "name": tl.get("name"), "lines": gone}})
                 if not steps_:
                     continue
                 title = (f"Take {', '.join(sorted(asked))} off {len(changed)} line{'s' if len(changed) != 1 else ''} in your list \"{tl.get('name')}\"" if changed and not gone
@@ -2915,8 +2980,9 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                     st["note"] += shared
                 fixes.append({"id": f"narrow-{pid}", "title": title,
                               "detail": f"rule #{pid} then no longer allows them{' on ' + ', '.join(sorted(asked)) if changed else ''}"
+                                        + (f" · closes more than {words}: {lost}" if wider else "")
                                         + (" ·" + shared.rstrip(".") if shared else ""),
-                              "steps": steps_,
+                              "broader": bool(wider), "steps": steps_,
                               "add": [], "replace": {str(r.get("pid")): {**r, "sim_targets": keep_lines + new_lines} for r in [rule] + [u for u in users if str(u.get("pid")) != pid]},
                               "remove": [], "groups": {}})
             else:
@@ -3171,7 +3237,7 @@ def howto_port_picture(a, b, groups, rules, iso, paused, asked=()):
     asked ports (howto_asked_probes), each said on its own."""
     probes = []
     for p in asked or ():
-        if p and p[1] != "any":   # every port of a protocol: the list ports and "the rest" say it
+        if p and p[1] != "any" and p not in HOWTO_REST_PORTS:   # every port of a protocol: the list ports and "the rest" say it
             probes.append((f"{p[0].upper()} {p[1]}", p))
     for st in check_local_access(a, b, groups, rules, isolated=iso, paused=paused)["steps"]:
         words = st.get("ports")
@@ -3607,7 +3673,7 @@ def howto_direction(act, a_refs, b_refs, port, suffix, words, sides, groups, rul
     pairs = [(a, b) for a in srcs for b in dsts if a["mac"] != b["mac"]]
     cut = len(pairs) > HOWTO_MAX_PAIRS
     pairs = pairs[:HOWTO_MAX_PAIRS]
-    probes = howto_asked_probes(port, suffix)
+    probes = howto_asked_probes(port, suffix, want, rules)
     today = howto_check(pairs, rules, groups, probes, iso, paused, want)
     deciders = {}
     for a, b, r in today:
@@ -3693,7 +3759,7 @@ def howto_plan(act, a, b, proto, port, both, let="", model=False):
     def steady(v):
         if isinstance(v, dict):
             return {k: steady(x) for k, x in v.items()
-                    if k not in ("online", "hit_count", "last_hit") and not k.endswith(("_at", "_ts"))}
+                    if k not in ("online", "hit_count", "last_hit", "last_active") and not k.endswith(("_at", "_ts"))}
         return [steady(x) for x in v] if isinstance(v, (list, tuple)) else v
     key = hashlib.sha1(json.dumps(steady(
         [act, a_refs, b_refs, check, suffix, bool(both), sorted(let), rules, groups, sorted(iso), sides,
@@ -3737,7 +3803,9 @@ def howto_save(st):
 def howto_rule_pid(watch):
     """The number of the rule a "rule" step made, once it is there."""
     norm = lambda t: str(t).strip().lower()
-    names = {i for i, tl in msp["lists"].items() if norm(tl.get("name")) == norm(watch["list"])}
+    # The list by its id when it was there already (it may be renamed since), else by its name.
+    names = ({str(watch["list_id"])} if str(watch.get("list_id") or "") in msp["lists"]
+             else {i for i, tl in msp["lists"].items() if norm(tl.get("name")) == norm(watch["list"])})
     on = howto_watch_on(watch)
     if on[1] is None:
         return None
@@ -3790,21 +3858,29 @@ def howto_seen(watch):
     rules = (state.get("policy_rules") or {}).get("rules") or []
     lists = msp["lists"].values()
     norm = lambda t: str(t).strip().lower()
-    if kind == "list":
-        return any(norm(tl.get("name")) == norm(watch["name"]) and {norm(l) for l in watch["lines"]} <= {norm(t) for t in tl.get("targets") or []} for tl in lists)
-    if kind == "list_without":
-        return any(norm(tl.get("name")) == norm(watch["name"]) and not ({norm(l) for l in watch["lines"]} & {norm(t) for t in tl.get("targets") or []}) for tl in lists)
+    if kind in ("list", "list_without"):
+        # A list that was there when the step was written is found by its id
+        # (27 Nov 2026: by name only, so a step was never seen once you
+        # renamed the list, which the step itself may suggest); a list the
+        # step makes, or one since deleted, by its name.
+        known = msp["lists"].get(str(watch.get("id") or ""))
+        named = [known] if known else [tl for tl in lists if norm(tl.get("name")) == norm(watch["name"])]
+        want = {norm(l) for l in watch["lines"]}
+        if kind == "list":
+            return any(want <= {norm(t) for t in tl.get("targets") or []} for tl in named)
+        return any(not (want & {norm(t) for t in tl.get("targets") or []}) for tl in named)
     if kind == "rule":
         return howto_rule_pid(watch) is not None
     if kind == "allowed":
-        # (owner, ticked) per entry: a device's own page stores them the other way round.
+        # An entry between the two, either way round (27 Nov 2026: a group
+        # ticked on a client's own page was looked for one way only, and
+        # which way Firewalla stores that one isn't known).
         on = howto_watch_on(watch)
         if on[1] is None:
             return not watch.get("present", True)
-        ends = [access_allowed_owner(r) for r in rules if r.get("purpose") == "ap_allow" and r.get("disabled") is not True]
-        have = {(t.get("kind"), str(t.get("id")).upper()) for o, t in ends
-                if [o.get("kind"), str(o.get("id")).upper()] == [on[0], str(on[1]).upper()]}
-        found = all((k, str(i).upper()) in have for k, i in watch["others"])
+        end = lambda r, side: ((r.get(side) or {}).get("kind"), str((r.get(side) or {}).get("id")).upper())
+        have = [{end(r, "applies_on"), end(r, "matching")} for r in rules if r.get("purpose") == "ap_allow" and r.get("disabled") is not True]
+        found = all({(on[0], str(on[1]).upper()), (k, str(i).upper())} in have for k, i in watch["others"])
         return found if watch.get("present", True) else not found
     if kind == "gone":
         return not any(str(r.get("pid")) == str(watch["pid"]) and r.get("disabled") is not True for r in rules)
@@ -4078,7 +4154,7 @@ def msp_snapshot():
     """What the change log compares: each rule's meaning (not its hit counts
     or times) and each target list's lines."""
     rules = {str(r["pid"]): {"text": access_rule_text(r), **{k: r.get(k) for k in (
-                "action", "type", "target", "applies_on", "matching", "direction", "disabled", "purpose")}}
+                "action", "type", "target", "applies_on", "matching", "direction", "disabled", "purpose", "remote_port", "protocol")}}
              for r in (state.get("policy_rules") or {}).get("rules") or [] if r.get("pid") is not None}
     lists = {str(i): {"name": tl.get("name"), "targets": sorted({str(t).strip() for t in tl.get("targets") or []
                                                                   if str(t).strip() and not str(t).startswith("#")})}
@@ -4117,7 +4193,10 @@ def msp_changes_check(now=None):
         if old_rules is not None:
             for pid, r in rules.items():
                 was = old_rules.get(pid)
-                if was == r:
+                # Compared on what the last read kept: the port and protocol
+                # were added on 27 Nov 2026 (a port edit wasn't logged), and a
+                # rule saved without them hasn't changed for having them now.
+                if was and was == {k: r.get(k) for k in was}:
                     continue
                 if not was:
                     text = f"rule #{pid} added: {r['text']}"

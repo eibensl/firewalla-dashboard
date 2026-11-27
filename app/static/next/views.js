@@ -625,7 +625,9 @@
         b.disabled = true;
         const r = await post("/api/questions/ask", { ...to, text });
         b.disabled = false;
-        if (!r?.ok) { say(r?.error || "Couldn't ask Claude."); return; }
+        // Ask Now at the daily limit (27 Nov 2026): the question is kept for the
+        // hourly check (the reply has its thread), so it counts as asked.
+        if (!r?.ok) { say(r?.error || "Couldn't ask Claude."); if (!r?.thread) return; }
         if (area) area.value = "";
         aiThreads.at = 0;
         // The page's data is read again now, so the waiting state shows at once.
@@ -1581,6 +1583,8 @@
     // The map and the gate details for a model (the page and the popup alike).
     function tpBody(m) {
         const n = m.gates.length, last = tpLast(m), dstY = TP_TOP + 90 + n * TP_GAP + 12, H = dstY + TP_H + 30;
+        // The gate list can get shorter between reads (27 Nov 2026): never stand past its last gate.
+        if (tp.at > last) tp.at = last;
         const reachedY = tp.done && m.verdict[0] === "allow" ? dstY + 28 : tp.at >= 0 ? tpY(tp.at) : TP_TOP + TP_H;
         const bad = m.verdict[0] === "block" && tp.at >= last && last >= 0;
         // Between a "block for now" and the layer that overrides it, the traffic is held (amber).
@@ -2096,7 +2100,7 @@
             if (!r?.ok) { err.textContent = r?.error || "Couldn't save it."; box.querySelectorAll("button").forEach(x => { x.disabled = false; }); return; }
             if (how !== "save") {
                 const q = await post("/api/questions/ask", { kind: "need", ref: r.id, now: how === "now" });
-                if (!q?.ok) say((q?.error || "Couldn't ask Claude.") + " The Need is saved: ask again from Planned Changes.");
+                if (!q?.ok) say(q?.thread ? q.error : (q?.error || "Couldn't ask Claude.") + " The Need is saved: ask again from Planned Changes.");
             }
             dlg.close();
             window.FirewallaDashboard?.state?.sources?.forEach(e => { e.at = 0; });
@@ -2180,14 +2184,18 @@
         if (current.startsWith("k:") && !kinds.has(current)) kinds.set(current, 0);
         const kindOpts = [...kinds].sort(([a], [b]) => ctKindName(a).localeCompare(ctKindName(b)))
             .map(([k, n]) => opt(k, `${ctKindName(k)} (${n})`)).join("");
-        return `<select data-keep-text="ct-side-${F.esc(name)}" aria-label="${target ? "Target" : "Source"}">
-            ${current ? "" : `<option value="" selected>${target ? "Target…" : "Source…"}</option>`}
-            <option value="__other">Other (new client)…</option>
-            ${target ? opt("internet", "Internet") : opt("all", `All Devices (${devices.length})`)}
+        const listed = `${target ? opt("internet", "Internet") : opt("all", `All Devices (${devices.length})`)}
             <optgroup label="Every Client Of A Kind (now and later)">${kindOpts}</optgroup>
             <optgroup label="Groups">${s.groups.map(g => opt("g:" + g.id, g.name)).join("")}</optgroup>
             ${proposed.length ? `<optgroup label="New Clients (not on the network yet)">${proposed.map(p => opt("p:" + p.id, p.name)).join("")}</optgroup>` : ""}
-            <optgroup label="Clients">${devices.map(([mac, d]) => opt("d:" + mac, d.name)).join("")}</optgroup></select>`;
+            <optgroup label="Clients">${devices.map(([mac, d]) => opt("d:" + mac, d.name)).join("")}</optgroup>`;
+        // A client or group that is gone stays the choice (27 Nov 2026): the box
+        // used to fall on Other…, so saving a text edit repointed the Need.
+        const gone = current && !listed.includes(`" selected>`) ? opt(current, `${current.slice(current.indexOf(":") + 1)} (no longer listed)`) : "";
+        return `<select data-keep-text="ct-side-${F.esc(name)}" aria-label="${target ? "Target" : "Source"}">
+            ${current ? "" : `<option value="" selected>${target ? "Target…" : "Source…"}</option>`}
+            ${gone}<option value="__other">Other (new client)…</option>
+            ${listed}</select>`;
     }
 
     // A Need's assessment (Phase 3, 17 Nov 2026): Ask Claude (with the hourly
@@ -2236,7 +2244,7 @@
         }
         const saved = Object.fromEntries((n.answers || []).map(x => [x.q, x.a]));
         const questions = (a.questions || []).length ? `<div class="ct-qs"><div class="small"><strong>Claude Asks You</strong> <span class="muted">· answer here, Save Answers, then Ask Claude again</span></div>
-            ${a.questions.map((q, i) => `<label class="ct-q"><span>${F.esc(q)}</span><textarea rows="1" data-keep-text="ct-ans-${F.esc(n.id)}-${i}" data-q="${F.esc(q)}">${F.esc(saved[q] || "")}</textarea></label>`).join("")}
+            ${a.questions.map((q, i) => `<label class="ct-q"><span>${F.esc(q)}</span><textarea rows="1" data-keep-text="ct-ans-${F.esc(n.id)}-${F.esc(String(a.at))}-${i}" data-q="${F.esc(q)}">${F.esc(saved[q] || "")}</textarea></label>`).join("")}
             <div><button type="button" class="card-button small" data-view-action="ct-answers" data-value="${F.esc(n.id)}">Save Answers</button></div></div>` : "";
         const lines = a.lines || [];
         const isTicked = x => ctTicked.has(n.id + "|" + x.id);
@@ -3297,6 +3305,8 @@
         async onAction(action, value) {
             const f = { ...onbFilter() };
             if (action === "ob-pick") { onbGo({ mac: value || undefined }); return null; }
+            // Pressing the way already chosen changes nothing (27 Nov 2026): it used to drop every tick and answer.
+            if (action === "ob-mode" && value === f.mode) return null;
             if (action === "ob-mode") { onbGo({ mac: f.mac, name: f.name, conn: f.conn, want: f.want, wport: f.wport, pmac: f.pmac, like: f.like, mode: value || undefined }); return null; }
             // The private-address gate (D-936): your tick that the phone is set to Fixed.
             if (action === "ob-pmac") { onbGo({ ...f, pmac: f.pmac ? undefined : "1", mode: f.pmac ? undefined : f.mode }); return null; }
@@ -3538,7 +3548,8 @@
                         <dt>Ports Seen</dt><dd>${seen || `<span class="muted">none yet</span>`}${seen ? ` <span class="small muted">· connections in brackets</span>` : ""}</dd>
                         ${l.steps.length ? `<dt>Steps</dt><dd><ol class="lc-steps">${l.steps.map(st => `<li>${F.esc(st)}</li>`).join("")}</ol>
                             <pre class="hw-pre">${F.esc(l.lines.join("\n"))}</pre>
-                            ${l.dropped.length ? `<div class="small warn">Left out, because nothing used it: ${F.esc(l.dropped.join(", "))}. Keep its line (with the ports you expect) if it is still needed.</div>` : ""}</dd>`
+                            ${l.dropped.length ? `<div class="small warn">Left out, because nothing used it: ${F.esc(l.dropped.join(", "))}. Keep its line (with the ports you expect) if it is still needed.</div>` : ""}
+                            ${(l.cut || []).length ? `<div class="small warn">Only the 20 busiest ports of a kind go on one line. Also used, and not on the lines above: ${F.esc(l.cut.join("; "))}. Add any of them that are still needed.</div>` : ""}</dd>`
                         : l.ready ? `<dt>Steps</dt><dd><span class="muted">${l.list_found ? "No traffic was seen, so there is nothing to narrow to: if the access isn't needed, take it away with Show Me How." : "Its target list isn't readable yet."}</span></dd>` : ""}</dl>
                     <div class="lc-acts">${btn("plain", "ob-learn-done", l.id, "Done Learning", "Takes this off the Learning Mode list. Nothing in Firewalla changes.")}</div></article>`;
             };
@@ -4264,7 +4275,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const r = await post("/api/open-unused/narrow", { id: row.id, keep: Object.fromEntries([...keep].map(([m, s]) => [m, [...s]])) });
                 if (!r.ok) { say(r.error || "Couldn't do that."); return; }
                 again();
+                // Wait for this pop-up's close before opening the next (27 Nov 2026):
+                // its late close event used to shut "Added to Policy" at once.
+                const closing = dlg.open && !done;
                 finish(r);
+                if (closing) await new Promise(ok => dlg.addEventListener("close", ok, { once: true }));
                 const go = await plDialog("Added to Policy", `${r.message}\n${r.items.join("\n")}\nThey are in New Connections Review › 2 · Review. Show Me How on each gives the steps; each is then watched like any change.`,
                     [["policy", "Go to New Connections Review › Review", true], ["stay", "Stay Here"]]);
                 if (go === "policy") window.FirewallaDashboard.showPage(F.target("policy", { at: "pl-review" }));
@@ -6096,11 +6111,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // The page keeps its id "flows" so every older link still works.
     const TF_PAGE = "flows";
     const TF_SERVER_KEYS = ["kind", "mac", "device", "network", "wan", "destination", "protocol", "port", "rule", "mechanism",
-        "search", "hide", "h", "from", "to", "t", "s"];
+        "search", "country", "hide", "h", "from", "to", "t", "s"];
     const TF_TABS = [["devices", "Clients - Unhidden"], ["hidden_devices", "Clients - Hidden"], ["destinations", "Destinations"], ["networks", "Networks"], ["wans", "WANs"],
         ["ports", "Ports & Protocols"], ["countries", "Countries"], ["rules", "Rules"]];
     const TF_CHIPS = { kind: "Result", mac: "Client", device: "Client", network: "Network", wan: "WAN", destination: "Destination",
-        protocol: "Protocol", port: "Port", rule: "Rule", mechanism: "Blocked By", search: "Search", hide: "Hiding" };
+        protocol: "Protocol", port: "Port", rule: "Rule", mechanism: "Blocked By", search: "Search", country: "Country", hide: "Hiding" };
     let tfPage = null;
     // Row check boxes (the user, 15 Nov 2026): pick several Records or
     // Destinations rows (client|destination) and Hide Selected at once.
@@ -6207,7 +6222,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 : `<a class="lt-tab${tab === id ? " on" : ""}" href="${F.href(tfGo({ ...f, t: id, s: undefined }))}">${label}</a>`;
         }).join("");
         const narrow = r => tab === "devices" || tab === "hidden_devices" ? { mac: r.key } : tab === "destinations" ? { destination: r.key } : tab === "networks" ? { network: r.key }
-            : tab === "wans" ? { wan: r.key } : tab === "countries" ? { search: r.key } : tab === "rules" ? { rule: r.key }
+            : tab === "wans" ? { wan: r.key } : tab === "countries" ? { country: r.key } : tab === "rules" ? { rule: r.key }
             : (() => { const [proto, port] = String(r.key).split(" "); return { protocol: proto, port }; })();
         // Column titles sort these 25 rows (the page's own sorting, both
         // ways, shift-click for more); Top 25 By picks which 25 the NAS sends.
@@ -6625,10 +6640,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const elsewhere = sel.elsewhere ? (sel.elsewhere.length
             ? `<div class="small"><span class="muted">Elsewhere in the period:</span> ${sel.elsewhere.map(([s, e]) => F.go(`${tfClock(s).replace(/^\d+\/\d+ /, "").slice(0, 5)} (${e - s < 2 ? "1 s" : F.duration(e - s)})`, daGo({ ...daFilter(), pick: Math.floor(s) }))).join(", ")}${sel.elsewhere_count > sel.elsewhere.length ? ` and ${sel.elsewhere_count - sel.elsewhere.length} earlier` : ""}</div>`
             : `<div class="small muted">The only time in the period it did this.</div>`) : "";
-        const recs = (sel.records || []).map(r => `<tr><td class="da-dotcell">${daDot(1, r.kind === "blocked" ? 1 : 0)}</td><td class="tf-time">${tfClock(r.at)}</td><td class="tf-dest">${F.esc(r.destination)}${tfDomain(r.destination)}</td>
+        const recs = (sel.records || []).map(r => `<tr><td class="da-dotcell">${daDot(1, r.kind === "blocked" ? 1 : 0)}</td><td class="tf-time" data-sort="${r.at || 0}">${tfClock(r.at)}</td><td class="tf-dest">${F.esc(r.destination)}${tfDomain(r.destination)}</td>
                 <td>${F.esc(r.protocol === "DNS" || !r.port ? r.protocol || "" : `${r.protocol} ${r.port}`)}</td>
                 <td>${tfResult(r.kind)} ${r.kind === "blocked" && r.rule ? `<span class="small">${tfRule(r.rule_pid, r.rule)}</span>` : ""}</td>
-                <td class="num">${r.kind === "blocked" ? (r.count > 1 ? `${F.count(r.count)} tries` : "1 try") : tfBytes(r.down, r.up)}</td></tr>`).join("");
+                <td class="num" data-sort="${r.kind === "blocked" ? r.count || 1 : (r.down || 0) + (r.up || 0)}">${r.kind === "blocked" ? (r.count > 1 ? `${F.count(r.count)} tries` : "1 try") : tfBytes(r.down, r.up)}</td></tr>`).join("");
         // The activity's numbers, small, in the middle of the card's top row
         // (owner, 20 Nov 2026): its destination over the last 24 hours (the
         // activity's own when the server has none).
@@ -6696,7 +6711,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <td class="num" data-sort="${(r.down || 0) + (r.up || 0)}">${tfBytes(r.down, r.up)}</td>
                 <td data-sort="${r.kind?.conf || ""}">${daConf(r.kind)}</td></tr>`).join("");
         const bg = (p.background || []).map(g => `<tr><td class="da-dotcell">${daDot(g.records, g.blocked)}</td><td class="tf-dest">${F.esc(g.destination)}${tfDomain(g.destination)}<div class="small muted">${F.esc([g.owner, g.what, g.every ? `about every ${F.duration(g.every)}` : ""].filter(Boolean).join(" · "))}</div></td>
-                <td class="num">${F.count(g.records)}${g.blocked ? ` <span class="small bad">${F.count(g.blocked)} blocked</span>` : ""}</td><td class="num">${tfBytes(g.down, g.up)}</td></tr>`).join("");
+                <td class="num" data-sort="${g.records || 0}">${F.count(g.records)}${g.blocked ? ` <span class="small bad">${F.count(g.blocked)} blocked</span>` : ""}</td><td class="num" data-sort="${(g.down || 0) + (g.up || 0)}">${tfBytes(g.down, g.up)}</td></tr>`).join("");
         return `<div class="status-view traffic-view">
             <section class="st-verdict tf-verdict">
                 <div class="st-verdict-main"><div class="st-headline">${F.esc(p.device)}</div>
@@ -8002,7 +8017,10 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const text = box.querySelector(".q-text").value.trim();
             box.querySelectorAll("button").forEach(b => { b.disabled = true; });
             const r = await post("/api/questions/ask", { kind, ref, text, now });
-            if (!r.ok) { box.querySelector(".q-err").textContent = r.error || "Couldn't ask Claude."; box.querySelectorAll("button").forEach(b => { b.disabled = false; }); return; }
+            // Ask Now at the daily limit (27 Nov 2026): the question is kept for the
+            // hourly check (the reply has its thread), so the pop-up closes as asked.
+            if (!r.ok && r.thread) say(r.error || "It will be answered with the hourly check instead.");
+            else if (!r.ok) { box.querySelector(".q-err").textContent = r.error || "Couldn't ask Claude."; box.querySelectorAll("button").forEach(b => { b.disabled = false; }); return; }
             dlg.close();
             aiThreads.at = 0;
             // The page's data is read again now (not in up to a minute), so
@@ -8108,7 +8126,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     // The period shown (owner, 20 Nov 2026): the last so long, or your own start and end dates.
     const PT_PERIODS = [["custom", "Custom…"], ["24h", "24 Hours"], ["2d", "2 Days"], ["1w", "1 Week"], ["2w", "2 Weeks"], ["1m", "1 Month"], ["6m", "6 Months"], ["1y", "1 Year"]];
     const ptDay = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
-    const ptMidnight = text => { const [y, m, d] = String(text).split("-").map(Number); return y && m && d ? new Date(y, m - 1, d).getTime() / 1000 : NaN; };
+    // add = days later: the next midnight by the calendar, right on clock-change days too (27 Nov 2026).
+    const ptMidnight = (text, add = 0) => { const [y, m, d] = String(text).split("-").map(Number); return y && m && d ? new Date(y, m - 1, d + add).getTime() / 1000 : NaN; };
     const ptDrawn = { source: null, key: "", html: "" };   // the page as last built (views.patterns.render)
     views.patterns = {
         noFilterBar: true,
@@ -8126,7 +8145,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             }
             if (action === "pt-custom") {
                 // Start and End are whole days, the End day included.
-                const start = ptMidnight(document.querySelector(".pt-from")?.value), end = ptMidnight(document.querySelector(".pt-to")?.value) + 86400;
+                const start = ptMidnight(document.querySelector(".pt-from")?.value), end = ptMidnight(document.querySelector(".pt-to")?.value, 1);
                 if (!(start < end)) { say("Pick a Start date and an End date, the Start on or before the End."); return null; }
                 const r = await post("/api/internet-patterns/period", { kind: "custom", start, end });
                 if (r && r.ok === false) { say(r.error || "Those dates couldn't be used."); return null; }
@@ -8260,7 +8279,9 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 const now = String(value).endsWith("|now");
                 const thread = String(value).split("|")[0];
                 const r = await post("/api/questions/ask", action === "q-ask" ? { text, now } : { text, thread: Number(thread), now });
-                if (!r.ok) { say(r.error || "Couldn't ask Claude."); return null; }
+                // Ask Now at the daily limit (27 Nov 2026): the question is kept for the
+                // hourly check (the reply has its thread), so it counts as asked.
+                if (!r.ok) { say(r.error || "Couldn't ask Claude."); if (!r.thread) return null; }
                 if (box) box.value = "";
                 if (action === "q-ask") window.FirewallaDashboard.showPage(F.target("questions", { ...f, thread: r.thread }), "push");
                 return r;

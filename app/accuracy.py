@@ -34,12 +34,22 @@ ACCURACY_SHOWN = 200      # most disagreements kept, the most connections first
 accuracy_lock = threading.Lock()
 
 
+def accuracy_router_pid(by):
+    """The rule number in what the router named, or None. A block is kept as
+    "rule:829"; an allow as the bare number, "829" (the first of "829,997").
+    Only "rule:" was read until 27 Nov 2026, so the rule check never ran for
+    allowed traffic."""
+    by = str(by or "")
+    pid = by[5:] if by.startswith("rule:") else by.partition(",")[0].strip()
+    return pid if pid.isdigit() else None
+
+
 def accuracy_router_words(by, groups):
     """What the router says decided a connection, in words: "#829 <rule>",
     "VqLAN or Isolation of G06 Phones", or what it sent."""
     by = str(by or "")
-    if by.startswith("rule:"):
-        pid = by[5:]
+    pid = accuracy_router_pid(by)
+    if pid:
         rule = next((r for r in (state.get("policy_rules") or {}).get("rules") or [] if str(r.get("pid")) == pid), None)
         return f"#{pid} {access_rule_text(rule)}" if rule else f"rule #{pid}"
     kind, _, gid = by.partition(":")
@@ -79,7 +89,7 @@ def accuracy_build(hours=24):
             cache[ck] = check_local_access(sides[am], sides[bm], groups, rules, lists_uncertain=False,
                                            port=(proto, port), isolated=iso, paused=paused)
         r = cache[ck]
-        router_pid = str(e["by"] or "")[5:] if str(e["by"] or "").startswith("rule:") else None
+        router_pid = accuracy_router_pid(e["by"])
         model_pid = str(r["deciding"].get("pid")) if r["deciding"].get("kind") == "rule" else None
         kind = ("verdict" if r["verdict"] != outcome else
                 "rule" if router_pid and model_pid and router_pid != model_pid else None)

@@ -349,12 +349,16 @@ def outbound_build(now=None):
     flagged_today = st["flagged"].get(day_key, 0)
     for item_id, f in sorted(found.items(), key=lambda kv: -kv[1].get("score", 0)):
         f["reasons"] = sorted(f["reasons"])
+        # Every destination's name, for closing: the item shows the 12
+        # busiest, and compared by those alone a closed threat item with
+        # more reopened when the busiest 12 changed (27 Nov 2026).
+        f["destination_names"] = list(f["destinations"])
         f["destinations"] = sorted(f["destinations"].values(), key=lambda d: -d["flows"])[:12]
         item = st["items"].get(item_id)
         reopened = False
         if item and item["status"] in ("normal", "handled"):
             at_close = item.get("closed_flows") or 0
-            new_dest = item["kind"] == "threat" and {d["name"] for d in f["destinations"]} - set(item.get("closed_destinations") or [])
+            new_dest = item["kind"] == "threat" and set(f["destination_names"]) - set(item.get("closed_destinations") or [])
             if not (f["flows"] >= OUTBOUND_GROWTH_FACTOR * max(1, at_close) or new_dest):
                 continue
             item, reopened = None, True
@@ -427,11 +431,14 @@ def outbound_build(now=None):
 
 
 def outbound_data(fresh=False):
-    if fresh or not outbound_cache["data"] or time.time() - outbound_cache["at"] > OUTBOUND_CHECK_SECONDS:
+    # Its own copy: a decision empties the cache, and read again after the
+    # check the page was now and then None (27 Nov 2026).
+    data = outbound_cache["data"]
+    if fresh or not data or time.time() - outbound_cache["at"] > OUTBOUND_CHECK_SECONDS:
         with outbound_lock:
-            outbound_cache["data"] = outbound_build()
+            data = outbound_cache["data"] = outbound_build()
             outbound_cache["at"] = time.time()
-    return outbound_cache["data"]
+    return data
 
 
 def outbound_worker():
@@ -512,7 +519,7 @@ def api_outbound_decide(payload: dict = Body(default={})):
             item["outcome"] = {"by": "claude" if payload.get("by") == "claude" else "you", "at": now, "reason": reason}
             if outcome in ("normal", "handled"):
                 item["closed_flows"] = item.get("flows") or 0
-                item["closed_destinations"] = [d["name"] for d in item.get("destinations") or []]
+                item["closed_destinations"] = item.get("destination_names") or [d["name"] for d in item.get("destinations") or []]
         outbound_state_save(st)
         outbound_cache["data"] = None
     return {"ok": True, "page": outbound_data(fresh=True)}
@@ -1581,6 +1588,13 @@ def api_alarms_act(payload: dict = Body(default={})):
                 st["declined"][pattern] = now
         else:
             return {"ok": False, "error": "unknown action"}
+        # Dismissals and pins of alarms long gone are dropped (27 Nov 2026:
+        # they were kept for ever): the alarm is no longer in Firewalla's
+        # list, and the mark is older than every alarm listed and 90 days.
+        if by_aid:
+            gone_before = min(now - 90 * 86400, min(a.get("ts") or now for a in by_aid.values()))
+            st["dismissed"] = {aid: d for aid, d in st["dismissed"].items() if aid in by_aid or (d.get("at") or now) >= gone_before}
+            st["pinned"] = {aid: at for aid, at in st["pinned"].items() if aid in by_aid or (at or now) >= gone_before}
         alarm_state_save(st)
         return {"ok": True, "page": alarms_page_build(now)}
 
@@ -2092,7 +2106,10 @@ def dest_file(key):
 
 
 def dest_download(key):
-    """Fetch one list to a temporary file, then replace the old one."""
+    """Fetch one list to a temporary file, then replace the old one: only
+    when it reads as that list, with at least 100 entries (27 Nov 2026: only
+    its size was checked, so an error page or a changed layout replaced a
+    good list, and its fresh date put off the next fetch for 30 days)."""
     name, url, _ = DEST_SOURCES[key]
     os.makedirs(DEST_LIST_DIR, exist_ok=True)
     temporary = os.path.join(DEST_LIST_DIR, name + ".download")
@@ -2101,9 +2118,15 @@ def dest_download(key):
         with open(temporary, "wb") as handle:
             for chunk in r.iter_content(1 << 16):
                 handle.write(chunk)
-    if os.path.getsize(temporary) < 1000:
+    try:
+        value = {"tds": dest_load_tds, "disconnect": dest_load_disconnect, "asn": dest_load_asn}[key](temporary)
+        entries = len(value[0][0] if key == "asn" else value[0] if key == "tds" else value)
+    except Exception as exc:
         os.remove(temporary)
-        raise RuntimeError("the download was empty")
+        raise RuntimeError(f"the download isn't the list ({str(exc)[:100]})")
+    if entries < 100:
+        os.remove(temporary)
+        raise RuntimeError(f"the download has only {entries} entries")
     os.replace(temporary, os.path.join(DEST_LIST_DIR, name))
 
 
@@ -2497,6 +2520,11 @@ def traffic_where(f, start, end):
             add("device_mac LIKE 'IF:%'")
         elif mechanism == "IP block":
             add("protocol != 'DNS' AND device_mac NOT LIKE 'IF:%'")
+    # The country alone, by its two-letter code (27 Nov 2026: a Countries
+    # row linked with search, which also matches names and destinations).
+    # "--" is the Countries row for records with no country.
+    if f.get("country"):
+        add("COALESCE(NULLIF(country, ''), '--') = ?", str(f["country"]).strip().upper())
     search = str(f.get("search") or "").strip()
     if search:
         like = f"%{search}%"
@@ -2658,7 +2686,7 @@ def traffic_page_build(f, hide=("", [])):
 
 
 TRAFFIC_PAGE_KEYS = ("kind", "mac", "device", "network", "wan", "destination", "protocol", "port", "rule", "mechanism",
-                     "search", "hide", "h", "from", "to", "t", "s")
+                     "country", "search", "hide", "h", "from", "to", "t", "s")
 
 
 @app.get("/api/traffic-page")

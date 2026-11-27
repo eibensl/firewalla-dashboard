@@ -601,8 +601,15 @@ def claude_batch_queue(now=None):
     # Nov 2026); items whose usual Ask Claude is waiting go next.
     own, asked_items = questions_hourly(CLAUDE_BATCH_QUESTIONS)
     items, gone = [], []
+    # One item whose facts can't be built is left out this hour (and said in
+    # the log): before 27 Nov 2026 it stopped the whole hourly check, which
+    # then tried again every minute for ever.
     for mid in own:
-        facts = claude_question_facts(mid, network=False)
+        try:
+            facts = claude_question_facts(mid, network=False)
+        except Exception as exc:
+            print(f"Claude hourly check: question {mid} left out:", exc)
+            facts = None
         if facts:
             items.append({"key": f"question:{mid}", "kind": "question", "basis": None, "facts": facts})
     candidates = claude_batch_candidates(st, now)
@@ -612,13 +619,17 @@ def claude_batch_queue(now=None):
         if len(items) >= CLAUDE_BATCH_ITEMS:
             break
         kind, _, ref = key.partition(":")
-        facts = (claude_policy_facts(ref) if kind == "policy" else claude_alarm_facts(ref) if kind == "alarm"
-                 else claude_dest_facts(ref, now) if kind == "dest" else need_facts(ref) if kind == "need"
-                 else claude_outbound_facts(ref, open_only=True))
-        if kind == "policy" and facts:
-            basis = facts.pop("basis", None) or basis or facts.get("violation_flows") or facts.get("flows")
-        if kind != "dest":
-            facts = claude_with_changes(facts)
+        try:
+            facts = (claude_policy_facts(ref) if kind == "policy" else claude_alarm_facts(ref) if kind == "alarm"
+                     else claude_dest_facts(ref, now) if kind == "dest" else need_facts(ref) if kind == "need"
+                     else claude_outbound_facts(ref, open_only=True))
+            if kind == "policy" and facts:
+                basis = facts.pop("basis", None) or basis or facts.get("violation_flows") or facts.get("flows")
+            if kind != "dest":
+                facts = claude_with_changes(facts)
+        except Exception as exc:
+            print(f"Claude hourly check: {key} left out:", exc)
+            continue
         if facts:
             items.append({"key": key, "kind": kind, "basis": basis, "facts": facts})
         elif key in asked_items:
@@ -664,7 +675,7 @@ def claude_batch_salvage(t):
 
 def claude_batch_store(st, q, text, meta):
     """File the hourly answer under each item's own key, as if asked alone.
-    Returns how many items were answered (0: the reply wasn't usable)."""
+    Returns the keys of the items answered (none: the reply wasn't usable)."""
     t = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(text or "").strip())
     start, end = t.find("{"), t.rfind("}")
     try:
@@ -672,7 +683,7 @@ def claude_batch_store(st, q, text, meta):
     except ValueError:
         value = {"answers": claude_batch_salvage(t)}
     basis = {i["key"]: i.get("basis") for i in q.get("items") or []}
-    done = 0
+    done = []
     for a in value.get("answers") or [] if isinstance(value, dict) else []:
         key = str((a or {}).get("key") or "") if isinstance(a, dict) else ""
         if key not in basis or not (a.get("summary") or a.get("what_happened") or a.get("answer")):
@@ -680,17 +691,17 @@ def claude_batch_store(st, q, text, meta):
         if key.startswith("question:"):
             questions_save_answer(key.partition(":")[2], claude_answer_fill({**{k: str(a.get(k) or "")[:3000] for k in CLAUDE_QUESTION_KEYS if a.get(k)},
                                                                              **kb_notes(a), **meta, "by": "hourly"}))
-            done += 1
+            done.append(key)
             continue
         if key.startswith("need:"):
             answer = need_clean(a)
             if answer:
                 st["answers"][key] = {**answer, **meta, "by": "hourly"}
-                done += 1
+                done.append(key)
             continue
         fields = ("summary", "owner", "what", "concern", "why", "confidence") if key.startswith("dest:") else CLAUDE_ITEM_KEYS
         st["answers"][key] = claude_answer_fill({**{k: str(a.get(k) or "")[:1500] for k in fields}, **kb_notes(a), **meta, "by": "hourly", "basis": basis[key]})
-        done += 1
+        done.append(key)
     return done
 
 
@@ -939,8 +950,22 @@ def api_claude_next(request: Request):
         for q in st["questions"]:
             if q["status"] != "queued":
                 continue
+            # A Policy or Need question waits for the router's groups and
+            # rules: asked just after a restart, its item seemed gone and it
+            # failed with "no longer on the page" (27 Nov 2026).
+            if q["kind"] in ("policy", "need") and not core.router_ready():
+                continue
             changed = True
-            built = claude_question(q)
+            # A question whose facts can't be built fails by itself: before
+            # 27 Nov 2026 it stayed first in the queue and every Claude job
+            # (the digest, the hourly check, Ask Now) waited behind it.
+            try:
+                built = claude_question(q)
+            except Exception as exc:
+                print(f"Claude question {q.get('id')} could not be built:", exc)
+                q.update(status="error", error="Its facts could not be read.")
+                failed.append(q)
+                continue
             if built is None:
                 q.update(status="error", error="That item is no longer on the page.")
                 failed.append(q)
@@ -974,6 +999,7 @@ def api_claude_answer(request: Request, payload: dict = Body(default={})):
         meta = {"at": time.time(), "model": str(payload.get("model") or "")[:60],
                 "seconds": round(float(usage.get("duration_ms") or 0) / 1000, 1), "cost_usd": float(usage.get("cost_usd") or 0)}
         batch_keys = [i["key"] for i in q.get("items") or []] if q["kind"] == "batch" else []
+        got = []   # the batch keys answered this time
         decided = None
         if q["kind"] == "decided":
             # The nightly review: its answers go on the cards; asked again
@@ -1009,7 +1035,10 @@ def api_claude_answer(request: Request, payload: dict = Body(default={})):
         claude_save(st)
         mail = q["kind"] == "digest" and q["id"] not in {x["id"] for x in st["questions"]}
         item_answer = st["answers"].get(f"{q['kind']}:{q['ref']}") if q["kind"] in CLAUDE_KINDS and payload.get("ok") else None
-        batch_answers = {k: st["answers"][k] for k in batch_keys if not k.startswith("question:") and k in st["answers"]}
+        # Only the keys stored this time: an item Claude left out still has
+        # its answer from an earlier hour, which was posted again as the
+        # reply to the new question (27 Nov 2026).
+        batch_answers = {k: st["answers"][k] for k in got if not k.startswith("question:") and k in st["answers"]}
     if batch_keys:
         for k, a in batch_answers.items():
             questions_item_answered(k, a)
@@ -2210,7 +2239,10 @@ def digest_queue(day, by):
 
 def digest_worker():
     """Queue the day's digest once it is DIGEST_HOUR, also after a restart
-    later in the day; a failed one isn't retried by itself."""
+    later in the day; a failed one isn't retried by itself. A digest
+    written by Write Digest Now before that hour doesn't stand in for it:
+    the scheduled one is still written at its hour and replaces it (owner,
+    27 Nov 2026: "do another at 0700")."""
     time.sleep(120)   # let the pages fill after a restart
     while True:
         try:
@@ -2218,9 +2250,12 @@ def digest_worker():
             day = now.strftime("%Y-%m-%d")
             s = digest_settings()
             if s["on"] and now.hour >= s["hour"]:
+                hour_at = now.replace(hour=s["hour"], minute=0, second=0, microsecond=0).timestamp()
                 with claude_lock:
                     st = claude_load()
-                    have = f"digest:{day}" in st["answers"] or any(q["kind"] == "digest" and q["ref"] == day for q in st["questions"])
+                    have = ((st["answers"].get(f"digest:{day}") or {}).get("at") or 0) >= hour_at or any(
+                        q["kind"] == "digest" and q["ref"] == day and (q["status"] in ("queued", "working") or (q.get("asked_at") or 0) >= hour_at)
+                        for q in st["questions"])
                 if not have:
                     digest_queue(day, "schedule")
         except Exception as exc:
@@ -2494,11 +2529,12 @@ ALERT_KINDS = {
     "critical": ("Critical Firewalla Alarm", "a new Critical alarm on the Alarms page"),
     "equipment": ("AP or Switch Outage", "an access point or switch in Outage for 2 minutes, and back"),
     "client_offline": ("Client Offline", "a client offline longer than its Warn After time (Offline Email Warnings, below), and back online"),
-    "assessment": ("Network Assessment Findings", "one email when the Network Assessment's findings are ready"),
+    "assessment": ("Network Assessment Findings", "one email when the Network Assessment's findings are ready, one when its 7-day findings are, and one for each new 7-day finding"),
 }
 ALERT_LINKS = {"critical": "alarms", "health": "settings", "equipment": "equipment", "client_offline": "devices", "assessment": "assessment"}
 ALERT_ASSESSMENT_NAMED = 8   # most findings named in the email
 ALERT_ASSESSMENT_SETTLE = 600   # the findings must have been there this long (seconds) before the email
+ALERT_ASSESSMENT_IDS_KEPT = 500   # 7-day findings already emailed, remembered by id
 ALERT_EQUIPMENT_SECONDS = 120
 alert_lock = threading.Lock()
 alert_live = {"down_since": {}, "in_use": None, "part_bad_since": {}, "outage_end": 0,
@@ -2509,7 +2545,7 @@ ALERT_RETRY_SECONDS = (60, 300, 900)   # the wait after the 1st, 2nd and every l
 def alert_load():
     st = policy_read_json(ALERT_STATE_FILE) or {}
     for key, empty in (("off", []), ("open", {}), ("pending", []), ("log", []), ("per_day", {}), ("seen_critical", None),
-                       ("alive_at", None), ("paused_day", None), ("assessment_mailed", [])):
+                       ("alive_at", None), ("paused_day", None), ("assessment_mailed", []), ("assessment_mailed_ids", [])):
         st.setdefault(key, empty)
     return st
 
@@ -2537,10 +2573,11 @@ def alert_span(seconds):
 ALERT_PLANNED_KINDS = ("outage", "wan_down", "failover", "poor", "health", "equipment", "client_offline")   # paused by whole-network Planned Work
 
 
-def alert_event(st, kind, title, text, now):
-    """Queue one event for the next email (not when its kind is off)."""
+def alert_event(st, kind, title, text, now, **more):
+    """Queue one event for the next email (not when its kind is off). more:
+    kept on the event (the assessment's "marks" and "ids", for alert_send)."""
     if kind not in st["off"]:
-        st["pending"].append({"at": now, "kind": kind, "title": title, "text": text})
+        st["pending"].append({"at": now, "kind": kind, "title": title, "text": text, **more})
 
 
 def alert_open(st, key, kind, title, text, now, since=None):
@@ -2765,31 +2802,70 @@ def alert_critical(st, now):
 
 
 def alert_assessment(st, now):
-    """One email when the Network Assessment's findings are ready (D-1072):
-    after its Yes, once it has worked them out. "30" = the findings up to
-    the 30-day ones (settings, rules, unused Allow rules); the 7-day traffic
-    findings get an email of their own when they are built. Sent once per
-    install: assessment_mailed remembers it, also while the kind is off.
-    Not in the first 10 minutes after a start, and only once the rules are
-    read: the first email (26 Nov 2026) went out seconds after a restart and
-    said "nothing to do" with four findings waiting. ("ready" replaced the
-    key "30" then, so that install got the right email.)"""
+    """The Network Assessment's emails (D-1072; the 7-day ones owner 27 Nov
+    2026, D-1098). "ready": one email when its findings are ready, after its
+    Yes, once it has worked them out. "traffic7": one when the 7-day
+    traffic findings are ready (a full week recorded), listing them or
+    saying none was found; after it, one email for each new 7-day finding
+    (assessment_mailed_ids remembers the ones sent, so one that comes back
+    isn't sent again; a declined one never is). Each sent once per install,
+    remembered also while the kind is off. Nothing is queued while the email
+    can't go (not set up, or the day's limit reached), and alert_send takes
+    the marks back when it drops one unsent, so it is sent later with the
+    findings as they are then (27 Nov 2026: marked when queued, such an
+    email was never sent). Not in the first 10 minutes
+    after a start, and only once the rules are read: the first email (26 Nov
+    2026) went out seconds after a restart and said "nothing to do" with
+    four findings waiting. ("ready" replaced the key "30" then, so that
+    install got the right email.)"""
     summary = state.get("assessment")
-    if "ready" in st["assessment_mailed"] or not summary or (summary.get("offer") or {}).get("state") != "yes"             or not (state.get("policy_rules") or {}).get("rules"):
+    if not summary or (summary.get("offer") or {}).get("state") != "yes" or not (state.get("policy_rules") or {}).get("rules"):
         return
     since = alert_live.setdefault("assessment_since", now)
     if now - since < ALERT_ASSESSMENT_SETTLE:
         return
+    if digest_mail_settings() is None or st["per_day"].get(datetime.fromtimestamp(now).strftime("%Y-%m-%d"), 0) >= ALERT_DAILY_CAP:
+        return
     import assessment
-    todo = [x for x in (assessment.assessment_full or {}).get("findings") or [] if not x["declined"]]
-    st["assessment_mailed"].append("ready")
-    named = "; ".join(x["title"] for x in todo[:ALERT_ASSESSMENT_NAMED]) + (
-        f"; and {len(todo) - ALERT_ASSESSMENT_NAMED} more" if len(todo) > ALERT_ASSESSMENT_NAMED else "")
-    alert_event(st, "assessment", f"Network Assessment: {len(todo)} finding{'' if len(todo) == 1 else 's'} to do" if todo
-                else "Network Assessment: nothing to do",
-                (f"{named}. Each has its steps on the Network Assessment page." if todo else
-                 "It checked where every client connects and what your rules, groups and lists can do, and found nothing to put right. "
-                 "It keeps checking; new findings show in Needs You on Status."), now)
+    from trafficcheck import TRAFFIC_ORDER
+    full = assessment.assessment_full or {}
+    todo = [x for x in full.get("findings") or [] if not x["declined"]]
+    week = [x for x in todo if x["kind"] in TRAFFIC_ORDER]
+    week_ready = bool((full.get("traffic") or {}).get("ready"))
+    mailed = st["assessment_mailed"]
+    named = lambda xs: "; ".join(x["title"] for x in xs[:ALERT_ASSESSMENT_NAMED]) + (
+        f"; and {len(xs) - ALERT_ASSESSMENT_NAMED} more" if len(xs) > ALERT_ASSESSMENT_NAMED else "")
+    remember = lambda xs: st.__setitem__("assessment_mailed_ids", (st["assessment_mailed_ids"] + [x["id"] for x in xs])[-ALERT_ASSESSMENT_IDS_KEPT:])
+    ids = lambda xs: [x["id"] for x in xs if x["id"] not in st["assessment_mailed_ids"]]   # the ones this email marks
+    if "ready" not in mailed:
+        marks, marked = ["ready"] + (["traffic7"] if week_ready and "traffic7" not in mailed else []), []
+        mailed.extend(marks)
+        if week_ready:   # this email holds the 7-day findings too
+            marked = ids(week)
+            remember(week)
+        alert_event(st, "assessment", f"Network Assessment: {len(todo)} finding{'' if len(todo) == 1 else 's'} to do" if todo
+                    else "Network Assessment: nothing to do",
+                    (f"{named(todo)}. Each has its steps on the Network Assessment page." if todo else
+                     "It checked where every client connects and what your rules, groups and lists can do, and found nothing to put right. "
+                     "It keeps checking; new findings show in Needs You on Status."), now, marks=marks, ids=marked)
+        return
+    if not week_ready:
+        return
+    if "traffic7" not in mailed:
+        mailed.append("traffic7")
+        marked = ids(week)
+        remember(week)
+        alert_event(st, "assessment", f"Network Assessment, 7-day findings: {len(week)} to do" if week
+                    else "Network Assessment, 7-day findings: nothing to do",
+                    (f"A full week of your traffic is recorded. {named(week)}. Each has its steps on the Network Assessment page." if week else
+                     "A full week of your traffic is recorded, and no client keeps getting blocked trying another. "
+                     "It keeps checking; a new 7-day finding gets an email of its own."), now, marks=["traffic7"], ids=marked)
+        return
+    new = [x for x in week if x["id"] not in st["assessment_mailed_ids"]]
+    if new:
+        remember(new)
+        alert_event(st, "assessment", f"Network Assessment: {len(new)} new 7-day finding{'' if len(new) == 1 else 's'}",
+                    f"{named(new)}. Each has its steps on the Network Assessment page.", now, marks=[], ids=[x["id"] for x in new])
 
 
 def alert_mail_body(events, now):
@@ -2851,6 +2927,14 @@ def alert_send(st, now):
                 st["send_error"] = entry["error"]
                 alert_live.update(send_fails=fails + 1, send_tried_at=now)
                 return
+    if not entry["ok"]:
+        # Dropped unsent: an assessment email is once-only, so its marks are
+        # taken back and alert_assessment queues it again when the email
+        # can go (27 Nov 2026).
+        for e in events:
+            if e["kind"] == "assessment":
+                st["assessment_mailed"] = [m for m in st["assessment_mailed"] if m not in e.get("marks", ())]
+                st["assessment_mailed_ids"] = [i for i in st["assessment_mailed_ids"] if i not in e.get("ids", ())]
     alert_live.update(send_fails=0, send_tried_at=0)
     st["pending"] = []
     st.pop("send_error", None)
@@ -2883,6 +2967,15 @@ def alert_worker():
         try:
             with alert_lock:
                 st = alert_load()
+                # A state that couldn't be saved (/data full) is carried on
+                # from memory: read afresh from the old file, what was just
+                # emailed was still pending and went out again every 15 s,
+                # past the daily limit (27 Nov 2026). The kinds switched
+                # off are Settings' own save, so the file's are used.
+                unsaved = alert_live.pop("unsaved", None)
+                if unsaved:
+                    unsaved["off"] = st["off"]
+                    st = unsaved
                 before = json.dumps([st["open"], st["pending"], st["log"][-1:], st["seen_critical"]], default=str)
                 now = time.time()
 
@@ -2915,9 +3008,11 @@ def alert_worker():
                 st["log"] = [e for e in st["log"] if e["at"] >= now - ALERT_KEEP_SECONDS]
                 st["per_day"] = {d: n for d, n in st["per_day"].items() if d >= datetime.fromtimestamp(now - 7 * 86400).strftime("%Y-%m-%d")}
                 changed = before != json.dumps([st["open"], st["pending"], st["log"][-1:], st["seen_critical"]], default=str)
-                if changed or now - saved >= 60:
+                if changed or unsaved or now - saved >= 60:
                     st["alive_at"] = now
+                    alert_live["unsaved"] = st   # kept if the save fails
                     alert_save(st)
+                    del alert_live["unsaved"]
                     saved = now
         except Exception as exc:
             print("Alert error:", exc)

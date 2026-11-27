@@ -63,6 +63,7 @@ ASSESSMENT_OWN_DECISIONS = ("keep", "accept", "chose")   # Policy decision kinds
 ASSESSMENT_HISTORY_DAYS = (1, 3, 7, 14, 30)
 ASSESSMENT_LATER = 3 * 86400            # Ask Me Later: asked again after this long
 ASSESSMENT_UNPLACED_WAIT = 600         # an online client no AP or switch reports is asked about after this long
+ASSESSMENT_FIRST_SEEN_KEEP = 86400     # a finding that goes keeps its first-seen time this long
 assessment_lock = threading.Lock()
 
 # Equipment pictures (D-1075 part 1, owner 26 Nov 2026): a picture for each
@@ -377,6 +378,7 @@ def assessment_findings(st, clients, now):
     def add(fid, kind, tone, title, facts, steps, sig):
         no = st.setdefault("declined", {}).get(fid)
         first = st.setdefault("first_seen", {}).setdefault(fid, now)
+        st.setdefault("last_seen", {})[fid] = now
         out.append({"id": fid, "kind": kind, "tone": tone, "title": title, "facts": facts, "steps": steps,
                     "text": title + ". " + " ".join(f"{k}: {v}" for k, v in facts),
                     "sig": sig, "first_seen": first, "declined": no["at"] if no and no.get("sig") == sig else None})
@@ -433,7 +435,12 @@ def assessment_findings(st, clients, now):
             # pick): not Policy's own 7-day settle ("default") or its automatic kinds.
             keep_blocked = {k for k, d in (policy_state_load().get("decisions") or {}).items()
                             if d.get("intent") == "block" and d.get("kind") in ASSESSMENT_OWN_DECISIONS}
-            found = traffic_findings(rows, sides, keep_blocked, assessment_rules_say(rows, sides, groups), now)
+            # Once a full week has been seen it stays seen: a recording gap a week
+            # back (the NAS off overnight) doesn't take the tier away again.
+            week_seen = bool(st.get("traffic_week_at"))
+            found = traffic_findings(rows, sides, keep_blocked, assessment_rules_say(rows, sides, groups), now, week_seen=week_seen)
+            if found is not None and not week_seen:
+                st["traffic_week_at"] = now
             assessment_traffic.update(found=found, days=TRAFFIC_DAYS if found is not None else min(traffic_covered(rows, now), TRAFFIC_DAYS))
         except Exception as exc:
             print("Assessment 7-day findings error:", exc)
@@ -444,8 +451,11 @@ def assessment_findings(st, clients, now):
     kinds = ("gear_hidden", "gear_partial", "unenforceable", "contradiction", "overridden", "never_same_network",
              "group_to_group", "never_partial", "duplicate", *TRAFFIC_ORDER, "unused")
     out.sort(key=lambda x: (x["declined"] is not None, kinds.index(x["kind"]), x["title"]))
-    ids = {x["id"] for x in out}
-    st["first_seen"] = {k: v for k, v in st.get("first_seen", {}).items() if k in ids}
+    # A finding that goes keeps its first-seen time for a day: one that comes
+    # back (a laptop asleep, a failed read) isn't new again (code review 27 Nov 2026).
+    last = st.setdefault("last_seen", {})
+    st["first_seen"] = {k: v for k, v in st.get("first_seen", {}).items() if now - last.get(k, 0) < ASSESSMENT_FIRST_SEEN_KEEP}
+    st["last_seen"] = {k: v for k, v in last.items() if k in st["first_seen"]}
     return out
 
 
@@ -476,11 +486,13 @@ def assessment_run(history=False):
     is kept here for its own page; state["assessment"] holds only what every
     page needs (counts, what waits for you), as the status data goes to
     every page every few seconds."""
+    # Published inside the lock: a look still running can't publish its older
+    # result over a Decline or an answer pressed meanwhile (code review 27 Nov 2026).
     with assessment_lock:
         st = assessment_load()
         out = assessment_build(st)
         assessment_save(st)
-    assessment_publish({**out, "history": st["history"], "traffic": st.get("traffic"), "offer": assessment_offer_view(st["offer"], out["at"])})
+        assessment_publish({**out, "history": st["history"], "traffic": st.get("traffic"), "offer": assessment_offer_view(st["offer"], out["at"])})
     if history:
         h = {"history": dict(st["history"])}
         try:
@@ -492,7 +504,7 @@ def assessment_run(history=False):
                 st = assessment_load()
                 st["history"] = h["history"]
                 assessment_save(st)
-            assessment_publish({**assessment_full, "history": h["history"]})
+                assessment_publish({**assessment_full, "history": h["history"]})
     return assessment_full
 
 

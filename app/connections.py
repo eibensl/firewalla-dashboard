@@ -358,8 +358,11 @@ NEED_CHECK_PAIRS = 40       # device pairs checked per line (a group side has ma
 
 
 def need_port(line):
-    """A proposed line's port as Allowed Connections keys it, its label, and the
-    port check_local_access takes: ("tcp 631", "TCP 631", ("tcp", 631))."""
+    """A proposed line's port: its key, its label, and the port
+    check_local_access takes: ("tcp 631", "TCP 631", ("tcp", 631)). A port
+    of 32768 or more keeps its own number in the key and label (27 Nov 2026:
+    as "tcp high", two such ports of one Need were one, and Accept All kept
+    only the first); the traffic seen on it is under need_seen_key."""
     protocol, port = line.get("protocol") or "tcp", str(line.get("port") or "any")
     if protocol == "icmp":
         return "icmp", "ICMP (ping)", None
@@ -367,11 +370,16 @@ def need_port(line):
         return f"{protocol} any", f"{protocol.upper()} all ports", None
     low, _, high = port.partition("-")
     low = int(low)
-    if low >= 32768:
-        return f"{protocol} high", f"{protocol.upper()} random ports", (protocol, "high")
-    if high:
-        return f"{protocol} {low}-{high}", f"{protocol.upper()} {low}-{high}", (protocol, low)
-    return f"{protocol} {low}", f"{protocol.upper()} {low}", (protocol, low)
+    number = f"{low}-{high}" if high else str(low)
+    return f"{protocol} {number}", f"{protocol.upper()} {number}", (protocol, "high" if low >= 32768 else low)
+
+
+def need_seen_key(line):
+    """The key Allowed Connections files a line's traffic under: need_port's,
+    but every port of 32768 or more is "tcp high" there (random ports)."""
+    key = need_port(line)[0]
+    protocol, _, number = key.partition(" ")
+    return f"{protocol} high" if number[:1].isdigit() and int(number.partition("-")[0]) >= 32768 else key
 
 
 def need_clean(value):
@@ -700,7 +708,7 @@ def need_line_check(line, need, src, dst, groups, rules, isolated, seen):
     """The dashboard's own check of one proposed line (not Claude): what it
     does today, what else opening it would open, and what setup can
     enforce it. seen = {(from MAC, to MAC, port key)} allowed in a year."""
-    key, _, port = need_port(line)
+    key, port = need_seen_key(line), need_port(line)[2]
     if not router_ready():
         return {"today": "unknown", "today_text": "Not checked yet: the dashboard is still reading the router after a start",
                 "opens": "--", "setup": "later", "setup_text": "Checked again in a minute"}
@@ -903,7 +911,7 @@ def connections_plan_row(rows, n):
         d = {"source_starts": "fwd", "target_starts": "back", "both": "both"}[line["direction"]]
         if flip and d != "both":
             d = "back" if d == "fwd" else "fwd"
-        existing = next((p for p in row["ports"] if p["key"] == key and p.get("status") not in ("planned", "expected")), None)
+        existing = next((p for p in row["ports"] if p["key"] == need_seen_key(line) and p.get("status") not in ("planned", "expected")), None)
         if existing:
             existing["need"] = n["text"]
             if waiting:

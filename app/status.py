@@ -176,8 +176,11 @@ def record_status_history(system_data, now=None):
 
 
 def status_latency_worker():
-    """Every 30 s: time a TCP connection to two public servers (median of
-    the two that answer), over the WAN in use. Off: never (NAS_INTERNET_TESTS)."""
+    """Every 30 s: time a TCP connection to two public servers (the faster
+    of the two that answer), over the WAN in use. The faster, because one
+    lost packet to either server makes that one read 1,000+ ms (27 Nov 2026:
+    a minute went amber at 1012.7 ms with no loss anywhere).
+    Off: never (NAS_INTERNET_TESTS)."""
     while not NAS_INTERNET_TESTS:
         time.sleep(3600)
     while True:
@@ -192,7 +195,7 @@ def status_latency_worker():
                 error = f"{host}:{port} {type(exc).__name__}: {exc}"
         with status_lock:
             if times:
-                status_latency.update(ms=round(sorted(times)[len(times) // 2], 1), at=time.time(), failed=0, error=None)
+                status_latency.update(ms=round(min(times), 1), at=time.time(), failed=0, error=None)
             else:
                 status_latency["failed"] += 1
                 status_latency["error"] = error
@@ -1002,6 +1005,8 @@ def wan_peaks_summary(now=None):
                                       "since": wan_peaks["left_out_since"]}}
     return out
 WAN_UPTIME_DAYS = 7
+WAN_UPTIME_GAP = 120         # no look this long (there is one every 30 s) = nobody was looking
+WAN_UPTIME_SAVE_LOOK = 60    # the time of the last look goes to the file this often
 wan_uptime_lock = threading.Lock()
 wan_uptime = {"started_at": None, "wans": {}}  # name -> {"name", "uuid", "changes": [[t, state], ...]}
 
@@ -1021,6 +1026,19 @@ def wan_uptime_record(wans, now):
         if not wan_uptime.get("started_at"):
             wan_uptime["started_at"] = now
             changed = True
+        # Time nobody looked (the dashboard off, or the router not read) is a
+        # gap, left out of the totals (27 Nov 2026: it counted as the last
+        # state seen). The time of the last look is saved every minute.
+        looked = wan_uptime.get("looked_at")
+        if looked and now - looked > WAN_UPTIME_GAP:
+            wan_uptime.setdefault("gaps", []).append([looked, now])
+            changed = True
+        if not looked or now - wan_uptime.get("look_saved_at", 0) >= WAN_UPTIME_SAVE_LOOK:
+            wan_uptime["look_saved_at"] = now
+            changed = True
+        wan_uptime["looked_at"] = now
+        if wan_uptime.get("gaps"):
+            wan_uptime["gaps"] = [g for g in wan_uptime["gaps"] if g[1] > now - WAN_UPTIME_DAYS * 86400]
         for name, wan in wans.items():
             record = wan_uptime["wans"].setdefault(name, {"changes": []})
             if wan.get("provider") or not record.get("name"):
@@ -1086,6 +1104,7 @@ def wan_uptime_summary(now=None, days=None):
     result = []
     with wan_uptime_lock:
         started = float(wan_uptime.get("started_at") or now)
+        gaps = [(float(a), float(b)) for a, b in wan_uptime.get("gaps") or []]
         for key, record in wan_uptime["wans"].items():
             changes = record.get("changes") or []
             totals = {"active": 0.0, "standby": 0.0, "down": 0.0}
@@ -1094,7 +1113,8 @@ def wan_uptime_summary(now=None, days=None):
                 start = max(float(at), since, started)
                 end = float(changes[index + 1][0]) if index + 1 < len(changes) else now
                 if end > start:
-                    totals[value] = totals.get(value, 0.0) + (end - start)
+                    unseen = sum(max(0.0, min(end, b) - max(start, a)) for a, b in gaps)   # nobody was looking
+                    totals[value] = totals.get(value, 0.0) + (end - start) - unseen
                 if float(at) >= since and index > 0:
                     previous = changes[index - 1][1]
                     if value == "down":
@@ -1875,6 +1895,16 @@ def dashboard_health(now):
         (lambda w: {"name": "Equipment Health checks", "ok": now - (w.get("at") or 0) < 120 or now - SETTINGS_STARTED_AT < 180,
                     "detail": (f"last pass {_ago(now, w.get('at'))}" if w.get("at") else "starting" if now - SETTINGS_STARTED_AT < 180 else "not running")
                               + (f" · {w['error']}" if w.get("error") else "")})(state.get("equipment_health_worker") or {}),
+        # The access points' and switches' own pass, every 2 s (27 Nov 2026:
+        # when it failed, every unit kept its last verdict and nothing said
+        # so). A controller that can't be read is not this part's fault.
+        (lambda w: {"name": "Access point and switch checks",
+                    "ok": not w.get("error") and (now - max(w.get("at") or 0, w.get("waiting_at") or 0) < 120 or now - SETTINGS_STARTED_AT < 180),
+                    "detail": (f"last pass {_ago(now, w.get('at'))} · {w['error']}" if w.get("error") else
+                               "waiting for the router's controller (it can't be read, or this router has no access points or switches)"
+                               if (w.get("waiting_at") or 0) > (w.get("at") or 0) and now - w["waiting_at"] < 120 else
+                               f"last pass {_ago(now, w.get('at'))}" if w.get("at") else
+                               "starting" if now - SETTINGS_STARTED_AT < 180 else "not running")})(state.get("equipment_health_observe") or {}),
     ]
 
 

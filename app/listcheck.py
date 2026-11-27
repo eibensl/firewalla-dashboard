@@ -34,7 +34,7 @@ from collections import Counter
 
 from fastapi import Body
 
-from core import Fields, INTERFACE_METADATA, app, msp, policy_read_json, state
+from core import Fields, INTERFACE_METADATA, app, msp, policy_read_json, router_ready, state
 from router import feature_settings, internet_interface_name
 from access import (
     ACCESS_HA_PAIRS, access_is_gear, access_rule_text, access_sides, access_target_list_side, howto_addresses, howto_app, howto_id,
@@ -271,11 +271,17 @@ def list_check_build():
 def list_check_run(force=True):
     """Work the findings out and publish them. force False (the every-minute
     look): when nothing changed, only the time of the look moves on, and
-    nothing is written."""
+    nothing is written. Until the router's clients, groups and rules and
+    your lists have been read (27 Nov 2026), nothing is worked out and the
+    last result stays: with no clients read, every line on your networks
+    looked like a leftover, and with no lists read every Decline was
+    deleted."""
+    current = state.get("list_check")
+    if not router_ready() or not state.get("devices") or not msp["lists"]:
+        return current or {"at": time.time(), "items": [], "open": 0, "newest_at": 0}
     items = list_check_build()
     now = time.time()
     same = lambda xs: [(x["id"], x["sig"], x["text"], [st["title"] for st in x["steps"]]) for x in xs]
-    current = state.get("list_check")
     if not force and current and same(current["items"]) == same(items):
         current["at"] = now
         return current

@@ -131,6 +131,15 @@
             if (name === "data-tween" && sameUnit) tween(from, Number(from.getAttribute(name)), Number(value), to.textContent);
             from.setAttribute(name, value);
         }
+        // A tick box, and a drop-down that is a filter or an action, show what
+        // the page drew: once clicked, a box no longer follows its "checked"
+        // attribute, so after a redraw the tick sat on whatever row took that
+        // place (27 Nov 2026: Hide Selected's ticks moved to other destinations).
+        if (from.tagName === "INPUT" && (from.type === "checkbox" || from.type === "radio")) from.checked = to.hasAttribute("checked");
+        if (from.tagName === "OPTION") {
+            const select = from.closest("select");
+            if (select && select !== document.activeElement && (select.hasAttribute("data-view-search") || select.hasAttribute("data-view-action"))) from.selected = to.hasAttribute("selected");
+        }
     }
     function morphChildren(from, to) {
         const was = [...from.childNodes], now = [...to.childNodes];
@@ -1528,7 +1537,7 @@
             clearTimeout(timer);
             timer = setTimeout(() => {
                 if (navPopOpen) navPop(null);
-                document.body.classList.remove("nav-peek");
+                if (tour.at < 0) document.body.classList.remove("nav-peek");   // the tour holds the menu out
             }, 1500);
         };
         const enter = () => clearTimeout(timer);
@@ -2286,8 +2295,9 @@
                 return;
             }
             // Buttons and links: data-view-action (+ data-value) goes to the
-            // page's onAction (dropdowns: on change, below).
-            const actionButton = e.target.closest("[data-view-action]:not(select)");
+            // page's onAction (dropdowns and text boxes: on change, below; a click
+            // in a text box ran its action with no value and emptied it, 27 Nov 2026).
+            const actionButton = e.target.closest("[data-view-action]:not(select):not(input[type=text])");
             if (actionButton) {
                 if (actionButton.tagName === "A") e.preventDefault();
                 runAction(actionButton, actionButton.dataset.value);
@@ -2378,13 +2388,24 @@
         tour.stops = (window.DashboardCards.tourStops || []).filter(s => !s.targets || tourParts(s).length);
         tour.at = 0;
         $("pageHint").hidden = true;
+        // A hidden menu (Hide Menu) or a phone's folded one slides out for
+        // the tour, or every stop would light a part that is off screen
+        // (27 Nov 2026); tourEnd puts it back. Drawn again once it has slid.
+        tour.menuWasOpen = document.body.classList.contains("nav-open");
+        openMenu(true);
+        if (document.body.classList.contains("nav-hidden")) document.body.classList.add("nav-peek");
         tourDraw();
+        setTimeout(tourDraw, 350);
     }
 
     function tourEnd() {
         tour.at = -1;
         $("tour").hidden = true;
-        tourSave({ ...tourMemo(), done: Date.now() / 1000 });
+        openMenu(tour.menuWasOpen);
+        document.body.classList.remove("nav-peek");
+        // Never older than the setup's Finish, so a PC clock behind the NAS's
+        // doesn't start the tour once more (27 Nov 2026).
+        tourSave({ ...tourMemo(), done: Math.max(Date.now() / 1000, Number(state.data?.setup_done_at) || 0) });
         pageHint();
     }
 

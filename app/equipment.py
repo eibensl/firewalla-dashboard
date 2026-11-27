@@ -44,6 +44,16 @@ def log_repeat(key, text):
     log_repeats[key] = [text, now, 0]
 
 
+def whole_records(records, what):
+    """The controller's records that are whole. A null or odd one is left
+    out and logged (27 Nov 2026: one such record stopped the pass for every
+    access point, switch and Wi-Fi client)."""
+    odd = [str(key) for key, record in records.items() if not isinstance(record, dict)]
+    if odd:
+        log_repeat("odd-" + what, f"Controller sent an odd {what} record, left out: {', '.join(odd[:5])}")
+    return {key: record for key, record in records.items() if isinstance(record, dict)}
+
+
 def wifi_status_worker():
 
     while True:
@@ -61,7 +71,7 @@ def wifi_status_worker():
 
             station_response.raise_for_status()
 
-            station_data = station_response.json().get("info") or {}
+            station_data = whole_records(station_response.json().get("info") or {}, "Wi-Fi client")
 
             # ------------------------------------------------
             # Retrieve current AP runtime status
@@ -75,7 +85,7 @@ def wifi_status_worker():
 
             ap_response.raise_for_status()
 
-            ap_data = ap_response.json().get("info") or {}
+            ap_data = whole_records(ap_response.json().get("info") or {}, "access point")
 
             # ------------------------------------------------
             # Retrieve configured asset metadata
@@ -119,7 +129,7 @@ def wifi_status_worker():
 
             switch_response.raise_for_status()
 
-            switch_data = switch_response.json().get("info") or {}
+            switch_data = whole_records(switch_response.json().get("info") or {}, "switch")
 
             ap_ids_by_normalized_id = {
                 normalize_identifier(asset_uid): asset_uid
@@ -230,7 +240,7 @@ def wifi_status_worker():
 
                 active_uplink = ap.get("activeUplink")
 
-                ethernet_interfaces = ap.get("eths") or {}
+                ethernet_interfaces = {name: eth for name, eth in (ap.get("eths") or {}).items() if isinstance(eth, dict)}
 
                 primary_ethernet_name = None
                 primary_ethernet = None
@@ -274,7 +284,7 @@ def wifi_status_worker():
                 uplink_name = None
                 uplink_port = None
 
-                lldp_entries = (ap.get("lldp") or {}).get("entries") or []
+                lldp_entries = [entry for entry in (ap.get("lldp") or {}).get("entries") or [] if isinstance(entry, dict)]
 
                 active_local_interface = str(active_uplink or "").split(".")[0]
 
@@ -689,7 +699,9 @@ def wifi_status_worker():
         except Exception as exc:
 
             log_repeat("wifi", f"Wi-Fi status refresh error: {exc}")
-            equipment_health_no_controller()
+            # A read that failed is the controller's; anything else is a fault
+            # in working through its answer, shown in Dashboard Health.
+            equipment_health_no_controller(None if isinstance(exc, requests.RequestException) else exc)
 
         # AP7 station traffic is used as the primary source for Wi-Fi
         # client RX/TX. Poll frequently enough for the dashboard to feel live.
@@ -779,6 +791,10 @@ def switch_fast_metrics_worker(switch_uid):
                         "reconnects": reconnects,
                         "error": None,
                     })
+            # A stream that ends by itself (every 60 s, or at once when the
+            # controller has nothing to send) waits too before asking again
+            # (27 Nov 2026: it asked again with no pause).
+            time.sleep(1)
         except Exception as exc:
             reconnects += 1
             switch_live_publish(uid, {
@@ -831,7 +847,7 @@ def switch_status_worker():
 
             switch_response.raise_for_status()
 
-            switch_data = switch_response.json().get("info") or {}
+            switch_data = whole_records(switch_response.json().get("info") or {}, "switch")
 
             # ------------------------------------------------
             # Retrieve configured asset names.
@@ -973,7 +989,7 @@ def switch_status_worker():
                 # Ports 9-12 are SFP+ ports.
                 # --------------------------------------------
 
-                ports = switch.get("ports") or []
+                ports = [port for port in switch.get("ports") or [] if isinstance(port, dict)]
 
                 port_map = {}
 
@@ -1241,6 +1257,9 @@ def switch_status_worker():
                 learned_macs_by_port = {}
 
                 for learned in switch.get("mac_addresses") or []:
+
+                    if not isinstance(learned, dict):
+                        continue
 
                     learned_port = learned.get("portId")
 
@@ -1723,7 +1742,7 @@ EH_CAUSES = ("Routine Check-In", "Not Confirmed", "Firmware Update", "Lost Conta
 EH_NOT_REPORTED = "Not Reported"
 EH_ASSESS_VERSION = 7      # raise when eh_assess's rules change: every incident is assessed again once
 eh_lock = threading.Lock()
-eh = {"units": {}, "last_observe": None, "summary": {"needs": [], "units": {}}}
+eh = {"units": {}, "summary": {"needs": [], "units": {}}}
 
 
 def eh_db():
@@ -1942,41 +1961,44 @@ def equipment_health_observe(ap_raw, switch_raw, ap_norm, assets):
                     uid = str(raw_uid).upper()
                     seen.add(uid)
                     raw_by_uid[uid] = raw
-                    norm = norm_all.get(uid) or {}
-                    name = norm.get("name") or raw.get("name") or ((assets.get(uid) or {}).get("sysConfig") or {}).get("name") or uid
-                    version, uptime = eh_version_uptime(raw)
-                    if kind == "ap":
-                        eh.setdefault("ap_clients", {})[uid] = by_id.get(uid, 0) + by_name.get(name, 0)
-                    if uid in removed:   # seen again: it's back on the network
-                        removed.pop(uid)
-                        eh_meta(c, EH_REMOVED_KEY, removed)
-                    unit = eh["units"].get(uid)
-                    if unit is not None:
-                        if version and unit.get("firmware") and version != unit["firmware"]:
-                            c.execute("INSERT INTO firmware (at, unit_id, unit_name, before, after) VALUES (?, ?, ?, ?, ?)",
-                                      (now, uid, name, unit["firmware"], version))
-                            eh_event(c, uid, unit, "firmware", None, unit["firmware"], version, {}, now)
-                            unit["firmware_changed"] = version
-                            unit.setdefault("restarted_at", now)
-                        # Uptime starting again from zero = a restart.
-                        if uptime is not None and unit.get("uptime") is not None and uptime < unit["uptime"] - 60:
-                            unit["restarted_at"] = now
-                            eh_event(c, uid, unit, "restart", None, round(unit["uptime"]), round(uptime), {}, now)
-                        if unit.get("restarted_at") and now - unit["restarted_at"] >= 600:
-                            unit.pop("restarted_at", None)
-                            unit.pop("firmware_changed", None)
-                        if version:
-                            unit["firmware"] = version
-                        if uptime is not None:
-                            unit["uptime"] = uptime
-                    eh_label(c, kind, uid, name, str(raw.get("healthy") or "Unknown"), raw, norm, now)
-                    if unit is None and version:
-                        eh["units"][uid]["firmware"] = version
-                        eh["units"][uid]["uptime"] = uptime
-                    if kind == "ap":
-                        hist = eh["units"][uid].setdefault("clients_hist", [])
-                        hist.append((now, eh["ap_clients"][uid]))
-                        del hist[:-20]   # 20 readings, 2 s apart
+                    try:   # one unit's odd record never stops the pass for the others (27 Nov 2026)
+                        norm = norm_all.get(uid) or {}
+                        name = norm.get("name") or raw.get("name") or ((assets.get(uid) or {}).get("sysConfig") or {}).get("name") or uid
+                        version, uptime = eh_version_uptime(raw)
+                        if kind == "ap":
+                            eh.setdefault("ap_clients", {})[uid] = by_id.get(uid, 0) + by_name.get(name, 0)
+                        if uid in removed:   # seen again: it's back on the network
+                            removed.pop(uid)
+                            eh_meta(c, EH_REMOVED_KEY, removed)
+                        unit = eh["units"].get(uid)
+                        if unit is not None:
+                            if version and unit.get("firmware") and version != unit["firmware"]:
+                                c.execute("INSERT INTO firmware (at, unit_id, unit_name, before, after) VALUES (?, ?, ?, ?, ?)",
+                                          (now, uid, name, unit["firmware"], version))
+                                eh_event(c, uid, unit, "firmware", None, unit["firmware"], version, {}, now)
+                                unit["firmware_changed"] = version
+                                unit.setdefault("restarted_at", now)
+                            # Uptime starting again from zero = a restart.
+                            if uptime is not None and unit.get("uptime") is not None and uptime < unit["uptime"] - 60:
+                                unit["restarted_at"] = now
+                                eh_event(c, uid, unit, "restart", None, round(unit["uptime"]), round(uptime), {}, now)
+                            if unit.get("restarted_at") and now - unit["restarted_at"] >= 600:
+                                unit.pop("restarted_at", None)
+                                unit.pop("firmware_changed", None)
+                            if version:
+                                unit["firmware"] = version
+                            if uptime is not None:
+                                unit["uptime"] = uptime
+                        eh_label(c, kind, uid, name, str(raw.get("healthy") or "Unknown"), raw, norm, now)
+                        if unit is None and version:
+                            eh["units"][uid]["firmware"] = version
+                            eh["units"][uid]["uptime"] = uptime
+                        if kind == "ap":
+                            hist = eh["units"][uid].setdefault("clients_hist", [])
+                            hist.append((now, eh["ap_clients"][uid]))
+                            del hist[:-20]   # 20 readings, 2 s apart
+                    except Exception as exc:
+                        log_repeat("observe-" + uid, f"Equipment health error ({uid}): {exc}")
             # A unit the controller stops listing (while it lists the others).
             if seen:
                 for uid, unit in eh["units"].items():
@@ -1997,9 +2019,12 @@ def equipment_health_observe(ap_raw, switch_raw, ap_norm, assets):
                     log_repeat("verdict-" + uid, f"Equipment verdict error ({unit.get('name')}): {exc}")
             eh_router_pass(c, now)
             eh_raw_sample(ap_raw, switch_raw, now)
-            eh["last_observe"] = now
+        # For Settings › Dashboard Health (27 Nov 2026: a pass that failed was
+        # only a line in the log, while every unit kept its last verdict).
+        state["equipment_health_observe"] = {"at": now, "error": None}
     except Exception as exc:
         print("Equipment health error:", exc)
+        state["equipment_health_observe"] = {"at": (state.get("equipment_health_observe") or {}).get("at"), "error": str(exc)[:200]}
 
 
 def eh_router_pass(c, now):
@@ -2018,8 +2043,9 @@ def eh_router_pass(c, now):
     state["equipment_verdicts"] = equipment_verdicts()
 
 
-def equipment_health_no_controller():
-    """Called by the AP collector when the controller can't be read: the
+def equipment_health_no_controller(fault=None):
+    """Called by the AP collector when the controller can't be read (fault =
+    the error when its answer came but couldn't be worked through): the
     router is off or restarting, its controller is silent, or the router has
     no access points or switches. The router's own verdict is still judged
     (24 Nov 2026: nothing was, so its Outage rule never ran in the one case
@@ -2028,6 +2054,8 @@ def equipment_health_no_controller():
     switches keep their last verdict: without the controller nothing new is
     known about them."""
     now = time.time()
+    state["equipment_health_observe"] = {"at": (state.get("equipment_health_observe") or {}).get("at"), "waiting_at": now,
+                                         "error": str(fault)[:200] if fault else None}
     try:
         with eh_lock, eh_db() as c:
             eh_own_since(c)
@@ -2080,6 +2108,8 @@ EH_OWN_ONLY_HOLD = 30          # two checks failing while Firewalla says Healthy
 # 2026: every device's age climbed to 218 s between batches), so this is a
 # slow backstop, not a quick sign.
 EH_HEARD_LIMIT = {"ap": 420, "switch": 600}
+EH_LIST_FRESH = 300            # no device at all heard this long (batches are 218 s apart at most): the list is old
+EH_ROUTER_SETTLE = 600         # a router up less than this hasn't heard every unit again yet
 EH_CLIENT_HEARD = 60           # a Wi-Fi client in the router's live flow rates within a minute is passing traffic
 EH_STREAM_LIMIT = 30           # a switch's live data missing this long = stopped
 EH_CLIENTS_TO_JUDGE = 2        # fewer active clients than this before: too few to judge by
@@ -2133,7 +2163,20 @@ def eh_checks(kind, uid, unit, raw, norm, now, devices):
     dev = devices.get(uid) or {}
     last = safe_number(dev.get("last_active"))
     if last:
-        add("heard", "Router Hears It", now - last <= EH_HEARD_LIMIT[kind], "last heard " + eh_ago(now - last))
+        # Can't tell while the router's device list is itself old, or the
+        # router has only just started (27 Nov 2026: after a router restart or
+        # a stalled read every unit failed this at once, and with a bad label
+        # that is an Outage). The list is old when nothing in it was heard
+        # within EH_LIST_FRESH.
+        newest = max((safe_number(d.get("last_active")) or 0 for d in devices.values()), default=0)
+        router_up = safe_number((state.get("router_metrics") or {}).get("uptime_seconds"))
+        ok_ = now - last <= EH_HEARD_LIMIT[kind]
+        if not ok_ and now - newest > EH_LIST_FRESH:
+            add("heard", "Router Hears It", None, f"last heard {eh_ago(now - last)}; the router's device list is {fmt_duration_short(now - newest)} old")
+        elif not ok_ and router_up is not None and router_up < EH_ROUTER_SETTLE:
+            add("heard", "Router Hears It", None, f"last heard {eh_ago(now - last)}; the router started {eh_ago(router_up)}")
+        else:
+            add("heard", "Router Hears It", ok_, "last heard " + eh_ago(now - last))
     else:
         add("heard", "Router Hears It", None, "not in the router's device list")
     if kind == "ap":
@@ -3691,12 +3734,14 @@ def eh_router_checks(c, unit, now):
     for p in ports:
         speed = safe_number(p.get("speed")) or 0
         if p.get("carrier"):
-            rec = used.get(p["name"]) or {}
-            if not rec or now - rec.get("seen", 0) > 600 or speed > rec.get("best", 0):
-                used[p["name"]] = {"seen": now, "best": max(speed, rec.get("best", 0))}
+            # Not "rec": note() above keeps its states in rec (27 Nov 2026: the
+            # notes after this loop were saved inside the last port's record).
+            port_rec = used.get(p["name"]) or {}
+            if not port_rec or now - port_rec.get("seen", 0) > 600 or speed > port_rec.get("best", 0):
+                used[p["name"]] = {"seen": now, "best": max(speed, port_rec.get("best", 0))}
                 eh["look_dirty"] = True
-    for name, rec in list(used.items()):
-        if now - rec.get("seen", 0) > 86400:
+    for name, port_rec in list(used.items()):
+        if now - port_rec.get("seen", 0) > 86400:
             used.pop(name)
             eh["look_dirty"] = True
     down = [label(p["name"]) for p in ports if p["name"] in used and not p.get("carrier")]
@@ -3967,7 +4012,9 @@ def eh_verdict(c, kind, uid, raw, norm, now, devices):
     if before != state_ and (unit.get("incident") or unit.get("pending_id")):
         eh_change(c, uid, unit, f"Verdict: {(before or 'healthy').title()}", f"Verdict: {word}", 0,
                   {**eh_snapshot(kind, uid, raw, norm, now), "checks": unit["verdict"]["checks"], "sentence": sentence}, now)
-    if unit.get("own_incident") and label_good and state_ == "healthy" and unit.get("incident"):
+    # Ends once it is no longer an outage: a unit back up with a Needs a Look
+    # item is "look", not "healthy", and its incident never ended (27 Nov 2026).
+    if unit.get("own_incident") and label_good and state_ != "outage" and unit.get("incident"):
         c.execute("UPDATE incidents SET ended=? WHERE id=?", (now, unit["incident"]))
         unit["pending_id"], unit["pending_at"] = unit.pop("incident"), now
         unit.pop("own_incident", None)
@@ -4217,9 +4264,16 @@ def equipment_health_worker():
         # Not Watched was removed (22 Nov 2026, owner): its gap log goes too.
         c.execute("DROP TABLE IF EXISTS watching")
         # Incidents left open by the last run end where the watching stopped.
+        # Never before it began (one opened after the last heartbeat got an end
+        # hours before its start), and one incident that can't be assessed
+        # doesn't stop the worker at every start (27 Nov 2026).
+        c.execute("UPDATE incidents SET ended=started WHERE ended < started")
         for r in c.execute("SELECT id FROM incidents WHERE ended IS NULL OR cause IS NULL").fetchall():
-            c.execute("UPDATE incidents SET ended=COALESCE(ended, ?) WHERE id=?", (beat or now, r["id"]))
-            eh_assess(c, r["id"])
+            c.execute("UPDATE incidents SET ended=COALESCE(ended, MAX(started, ?)) WHERE id=?", (beat or now, r["id"]))
+            try:
+                eh_assess(c, r["id"])
+            except Exception as exc:
+                print(f"Equipment Health: incident {r['id']} could not be assessed:", exc)
         # When the rules change (16 Nov 2026: Lost Contact only when the
         # controller can't reach the unit, routine up to 90 s; 19 Nov 2026:
         # several units at once needs a real loss of contact, a missing power
@@ -4247,8 +4301,12 @@ def equipment_health_worker():
                 done = set()
                 for uid, unit in eh["units"].items():
                     if unit.get("pending_id") and now - unit["pending_at"] > EH_FLAP_MERGE:
-                        eh_assess(c, unit.pop("pending_id"))
+                        pending = unit.pop("pending_id")
                         unit.pop("pending_at", None)
+                        try:
+                            eh_assess(c, pending)
+                        except Exception as exc:   # tried again at the next start (its cause stays empty)
+                            print(f"Equipment Health: incident {pending} could not be assessed:", exc)
                         done.add(uid)
                 for uid in done:
                     eh_patterns(c, uid, now)

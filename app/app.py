@@ -62,7 +62,7 @@ from listcheck import (
     list_check_worker,
 )
 from onboarding import (   # Client Onboarding / Offboarding (its addresses register when it loads)
-    rotation_worker,
+    ob_learning_worker, rotation_worker,
 )
 from assessment import (   # Network Assessment, part 1: Learn (D-1072)
     assessment_worker,
@@ -197,8 +197,14 @@ def startup():
 
     load_blocked_wan_history()
     initialize_flow_history()
-    initialize_local_traffic()
-    initialize_internet_traffic()
+    # A traffic database that can't be opened now (locked, damaged) doesn't
+    # stop the start (27 Nov 2026: it did, and the container restarted in a
+    # loop with no page to say why). Its save worker tries again each minute.
+    for initialize in (initialize_local_traffic, initialize_internet_traffic):
+        try:
+            initialize()
+        except Exception as exc:
+            print(f"{initialize.__name__} failed at the start; tried again at each save:", exc)
     initialize_equipment_health()
     initialize_questions()
 
@@ -238,6 +244,7 @@ def startup():
         accuracy_worker,
         list_check_worker,
         rotation_worker,
+        ob_learning_worker,
         assessment_worker,
     ):
         start_worker(work)
@@ -282,19 +289,31 @@ def _run_native_speedtest(name, uuid):
         "status": "running",
         "started_at": started,
     }
-    response = requests.post(
-        SPEEDTEST_COMMAND_URL,
-        json=payload,
-        headers={"Content-Type": "application/json"},
-        timeout=180,
-    )
-    response.raise_for_status()
-    message = response.json() or {}
-    if int(message.get("code") or 0) != 200:
-        raise RuntimeError(message.get("message") or f"Firewalla speedtest returned code {message.get('code')}")
-    result = (message.get("data") or {}).get("result") or {}
-    if str(result.get("uuid") or "") != uuid:
-        raise RuntimeError(f"Firewalla speedtest WAN UUID mismatch for {name}")
+    try:
+        response = requests.post(
+            SPEEDTEST_COMMAND_URL,
+            json=payload,
+            headers={"Content-Type": "application/json"},
+            timeout=180,
+        )
+        response.raise_for_status()
+        message = response.json() or {}
+        if int(message.get("code") or 0) != 200:
+            raise RuntimeError(message.get("message") or f"Firewalla speedtest returned code {message.get('code')}")
+        result = (message.get("data") or {}).get("result") or {}
+        if str(result.get("uuid") or "") != uuid:
+            raise RuntimeError(f"Firewalla speedtest WAN UUID mismatch for {name}")
+    except Exception as exc:
+        # A test that couldn't be run has failed (27 Nov 2026: it stayed "running").
+        speedtest_scheduler_state["wans"][uuid] = {
+            "name": name,
+            "uuid": uuid,
+            "status": "failed",
+            "started_at": started,
+            "completed_at": time.time(),
+            "error": str(exc),
+        }
+        raise
     speedtest_scheduler_state["wans"][uuid] = {
         "name": name,
         "uuid": uuid,
@@ -311,8 +330,19 @@ def both_wan_speedtest_scheduler():
     # Seed the cadence from Firewalla's own successful native history so a
     # dashboard/container restart never causes an unnecessary immediate cycle.
     time.sleep(90)
+    # No test before the router's own history has been read: a read that
+    # fails is tried again every minute (27 Nov 2026: it was tried once, and
+    # after a failure a test ran however recent the last one was).
+    while True:
+        try:
+            system_data, _ = router_system()   # shared (D-911)
+            speedtest_scheduler_state["last_error"] = None
+            break
+        except Exception as exc:
+            speedtest_scheduler_state["last_error"] = f"the router's speed-test history can't be read: {exc}"
+            print("Speedtest restart seed read failed, trying again in a minute:", exc)
+            time.sleep(60)
     try:
-        system_data = router_system()   # shared (D-911)
         update_interface_metadata(system_data)  # the WAN list, before the first test
         native = system_data.get("internetSpeedtestResults") or []
         latest_by_uuid = {}
@@ -334,6 +364,7 @@ def both_wan_speedtest_scheduler():
             speedtest_scheduler_state["next_cycle_at"] = seeded + SPEEDTEST_INTERVAL_SECONDS
     except Exception as exc:
         print("Speedtest restart seed error:", exc)
+    tested = set()   # connections already tested in a cycle that then failed: left out of its retries
     while True:
         try:
             now = time.time()
@@ -348,10 +379,26 @@ def both_wan_speedtest_scheduler():
                         speedtest_scheduler_state["running"] = True
                         speedtest_scheduler_state["last_error"] = None
                         speedtest_wans = wan_networks()
+                        # Each connection is tested whatever happened to the one
+                        # before (27 Nov 2026: an error on the first skipped the
+                        # second, every time). Any error still makes the cycle a
+                        # failed one, tried again after the usual wait, for the
+                        # connections that failed only: one that was tested isn't
+                        # tested again every 30 minutes while another keeps failing.
+                        errors = []
                         for index, (name, uuid) in enumerate(speedtest_wans):
-                            _run_native_speedtest(name, uuid)
+                            if uuid in tested:
+                                continue
+                            try:
+                                _run_native_speedtest(name, uuid)
+                                tested.add(uuid)
+                            except Exception as exc:
+                                errors.append(f"{name}: {exc}")
                             if index + 1 < len(speedtest_wans):
                                 time.sleep(SPEEDTEST_COOLDOWN_SECONDS)
+                        if errors:
+                            raise RuntimeError("; ".join(errors))
+                        tested.clear()
                         completed = time.time()
                         speedtest_scheduler_state["retry_after"] = None
                         speedtest_scheduler_state["last_cycle_at"] = completed

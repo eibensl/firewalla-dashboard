@@ -130,7 +130,7 @@ LOCAL_PORT_NEEDED = {
     "tcp 2020": "setting up or controlling the camera", "tcp 9999": "controlling the Kasa client (app or Alexa)",
     "tcp 3389": "remote desktop to it", "tcp 5000": "opening the NAS's admin page", "tcp 5001": "opening the NAS's admin page",
     "tcp 6690": "Synology Drive sync", "tcp 7575": "watching recorded video in the phone app",
-    "tcp 873": "Synology backup", "tcp 55443": "Echo multi-room music", "tcp 7000": "AirPlay", "tcp 7100": "AirPlay",
+    "tcp 873": "Synology backup", "tcp 7000": "AirPlay", "tcp 7100": "AirPlay",
     "tcp 32400": "Plex", "tcp 8883": "smart-device messages", "tcp 22": "logging in to it (SSH)",
     "tcp 80": "its web page", "tcp 443": "its web page",
 }
@@ -737,8 +737,10 @@ def policy_build(now=None):
     for c in conns.values():
         c["rules"] = c["pair_rules"]
     # What your rules allow, for local_block_kind (every page's blocked count, D-913).
-    policy_allow_keys.clear()
-    policy_allow_keys.update(c["key"] for c in conns.values() if c["rules"] == "allowed")
+    # A new set put in place in one step (27 Nov 2026): emptied and refilled, a page
+    # counting in between took every unanswered try for a real block.
+    global policy_allow_keys
+    policy_allow_keys = {c["key"] for c in conns.values() if c["rules"] == "allowed"}
 
     # Rule names on the page -> their numbers (the names link to the rule popup).
     rule_pids = {}
@@ -1278,13 +1280,15 @@ def policy_drop_quiet(st, seen90, now):
     """Decisions quiet for 90 days are dropped (owner, 20 Nov 2026): decided
     at least 90 days ago and no traffic between the two devices on that port
     since. Its next traffic comes to New Connections as new. Internet
-    decisions stay (their traffic isn't in the local totals). Returns the
+    decisions stay, and so do Open But Unused ("rule|") and internet country
+    ("v|") ones (27 Nov 2026): their traffic isn't in the local totals, so
+    they would always look quiet. Returns the
     dropped decisions' labels. seen90 None: the totals don't reach back 90
     days yet, so nothing is dropped."""
     if seen90 is None:
         return []
     quiet = sorted((k for k, d in st["decisions"].items()
-                    if d.get("status") == "decided" and not k.startswith("inet|")
+                    if d.get("status") == "decided" and not k.startswith(("inet|", "rule|", "v|"))
                     and (d.get("at") or now) <= now - POLICY_QUIET_DAYS * 86400 and k not in seen90),
                    key=lambda k: st["decisions"][k].get("at") or 0)
     labels = []
@@ -1634,7 +1638,9 @@ def policy_flow_step(st, conns, now):
             for k in keys:
                 d = decisions[k]
                 decisions[k] = {**policy_done(d, d["intent"], "flow:" + fid, d.get("label") or k, now),
-                                **{x: d[x] for x in ("why", "refs", "picked_at") if x in d},
+                                # "inet" / "rule": what an internet or Open But Unused item is about; the
+                                # Decided page has nothing else to show it from (27 Nov 2026).
+                                **{x: d[x] for x in ("why", "refs", "picked_at", "inet", "rule") if x in d},
                                 "how": "make_work" if f["kind"] == "make_work" else "changed", "watch": note,
                                 "refs": f["refs"] + ["flow:" + fid], "tried": f["tried"]}
             del st["flow"][fid]
@@ -2017,6 +2023,14 @@ def policy_page(st, conns, triage, patterns, review, decided, now):
 POLICY_UNDO_SECONDS = 60   # how long a New Connections Allow / Block can be undone
 
 
+def policy_assessment_recheck():
+    """A decision here can settle a Keeps Getting Blocked finding: the
+    assessment works its 7-day findings out again at its next look (within a
+    minute), not after its usual 10 minutes (code review 27 Nov 2026, D-1095)."""
+    from assessment import assessment_traffic   # here: assessment imports policy
+    assessment_traffic["at"] = 0
+
+
 @app.post("/api/policy/decide")
 def api_policy_decide(payload: dict = Body(default={})):
     """New Connections' Allow / Block ({item, keys, pick}) and Concur /
@@ -2029,7 +2043,11 @@ def api_policy_decide(payload: dict = Body(default={})):
     target, joining the one already in Review (an internet item: one Review
     item per site). Rows not picked stay. One note and one Undo for the lot."""
     parts = payload.get("picks") if isinstance(payload.get("picks"), list) else [payload]
-    parts = [p for p in parts[:200] if isinstance(p, dict)]
+    # Over the limit nothing is decided and the ticks stay (the page clears them
+    # only on ok), rather than the rest dropped unsaid (code review 27 Nov 2026).
+    if len(parts) > 200 or any(isinstance(p, dict) and len(p.get("keys") or []) > 400 for p in parts):
+        return {"ok": False, "error": "That's too many at once (more than 200 connections, or 400 rows on one): untick some and press again."}
+    parts = [p for p in parts if isinstance(p, dict)]
     if not parts or any(p.get("pick") not in ("allow", "block") for p in parts):
         return {"ok": False, "error": "Unknown choice"}
     with policy_lock:
@@ -2058,6 +2076,7 @@ def api_policy_decide(payload: dict = Body(default={})):
         policy_message(st, now, text, undo=undo)
         policy_state_save(st)
         policy_data(fresh=True)
+    policy_assessment_recheck()
     return {"ok": True, "message": text}
 
 
@@ -2173,6 +2192,7 @@ def api_policy_undo(payload: dict = Body(default={})):
         policy_message(st, now, text)
         policy_state_save(st)
         policy_data(fresh=True)
+    policy_assessment_recheck()
     return {"ok": True, "message": text}
 
 
@@ -2672,11 +2692,14 @@ def policy_decided_rows(data, st):
     for key, d in st["decisions"].items():
         if d.get("status") != "decided":
             continue
-        c, inet = live.get(key), d.get("inet") or {}
+        c, inet, rule = live.get(key), d.get("inet") or {}, d.get("rule") or {}
         if c:
             src, dst, port = c["src"], c["dst"], c["port"]
         elif inet:
             src, dst, port = {"mac": inet.get("mac") or "", "name": inet.get("name") or "--"}, {"mac": "", "name": f"{inet.get('dest')} ({inet.get('country')})"}, "--"
+        elif rule:
+            # An Open But Unused item: the rule, and what it let in (as on its Review row).
+            src, dst, port = {"mac": "", "name": rule.get("rule") or "--"}, {"mac": "", "name": rule.get("what") or "--"}, rule.get("grants") or "--"
         else:
             # No traffic left in the 7-day recording: its saved label.
             label = str(d.get("label") or key)

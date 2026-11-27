@@ -40,6 +40,7 @@ RULECHECK_INTERNET = {"target_list", "domain", "category", "country", "device_co
 RULECHECK_LOCAL = {"device", "group", "network"}                                          # what a local rule matches
 RULECHECK_NAMES_MAX = 6   # most clients or rules named in one line
 RULECHECK_UNUSED_DAYS = 30
+RULECHECK_RECENT_SECONDS = 86400   # Unused: one of the rule's clients seen this recently
 
 
 def rulecheck_label(rule):
@@ -350,22 +351,28 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
 
     # ---- 8. Allow rules nothing has used for 30 days (owner, 26 Nov 2026) ----
     # Only Allow rules (a Block with no hits may be doing its job), only ones
-    # with a client online, never Device Active Protect's (learned again) or
-    # an Allowed Devices entry (Open But Unused has those). Hits and the last
-    # hit are the router's own count.
+    # with a client seen in the last day (not only online this minute: a rule
+    # on one laptop would come and go as it sleeps, code review 27 Nov 2026),
+    # never Device Active Protect's (learned again) or an Allowed Devices
+    # entry (Open But Unused has those). Hits and the last hit are the
+    # router's own count.
     for r in live if now else ():
         if r.get("action") != "allow" or r.get("purpose") in ("dap", "ap_allow"):
             continue
         made, last = r.get("created_at") or 0, r.get("last_hit_ts") or 0
-        idle = int((now - max(made, last)) // 86400)
-        online = [m for m in on[r.get("pid")] if sides[m].get("online")]
+        # Counted from the newest of made, changed, switched back on and last hit: a rule
+        # paused for months and resumed yesterday is not "unused" (code review 27 Nov 2026).
+        changed = max(r.get("updated_at") or 0, r.get("activated_at") or 0, r.get("last_activated_at") or 0)
+        idle = int((now - max(made, last, changed)) // 86400)
+        online = [m for m in on[r.get("pid")]
+                  if sides[m].get("online") or now - (sides[m].get("last_active") or 0) < RULECHECK_RECENT_SECONDS]
         if not made or idle < RULECHECK_UNUSED_DAYS or not online:
             continue
         add(f"unused|{r.get('pid')}", "unused", f"Rule #{r.get('pid')} hasn't been used for {idle} days",
             [["Rule", rulecheck_label(r)],
              ["Last Used", (f"{int((now - last) // 86400)} days ago ({r.get('hit_count') or 0} hits in all)" if last else
                             f"Never, since it was made {int((now - made) // 86400)} days ago")],
-             ["Clients", f"{len(online)} online now" + (f": {rulecheck_listed(name(m) for m in online)}" if len(online) <= RULECHECK_NAMES_MAX else "")],
+             ["Clients", f"{len(online)} seen in the last day" +(f": {rulecheck_listed(name(m) for m in online)}" if len(online) <= RULECHECK_NAMES_MAX else "")],
              ["Why It Matters", "An Allow that nothing uses is an opening you don't need."],
              ["What To Do", "Delete it. If something only needs it now and then (a yearly job), keep it and decline this."]],
             rulecheck_remove_steps(r), str(r.get("pid")))

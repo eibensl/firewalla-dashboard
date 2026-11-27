@@ -1577,24 +1577,33 @@ def policy_rule_for_pid(pid):
 # GEAR_GONE_SECONDS, unless the router heard it after it left (it came in
 # another way, e.g. a router port). The AP's own timeout (about 6 minutes
 # after power is cut, measured) still comes first. Clients no Firewalla AP
-# or switch has listed since the start keep the 30-minute timer, and
-# nobody is judged while the AP or switch reads are late.
+# or switch has listed since the start keep the 30-minute timer. While
+# the AP or switch reads are late nobody new is judged, and a client
+# already offline by this rule stays offline (it doesn't flip back online
+# for the length of a controller hiccup: code review 27 Nov 2026).
 # ------------------------------------------------
 GEAR_GONE_SECONDS = 120
 GEAR_HEARD_AFTER_SECONDS = 60   # the router's stamp can trail the AP's last listing a little
 gear_seen = {}                  # MAC -> last time an AP listed it or a linked switch port held it
 gear_port = {}                  # MAC -> (switch id, port) a switch last placed it on
+gear_fresh_at = 0               # the last time both reads were fresh enough to judge by
 
 
 def gear_presence(now):
-    """Notes who is on an AP or a linked switch port now; returns gear_seen,
-    or None when the AP or switch reads are too old to judge by. A wired
+    """Notes who is on an AP or a linked switch port now; returns gear_seen.
+    While the AP or switch reads are too old to judge by it returns only the
+    clients that had already left when they were last fresh (judged then,
+    so they stay offline), or None before the first fresh read. A wired
     client stays present while the switch port it was last placed on keeps
     its link: the switch's address table forgets a quiet client (a sleeping
     printer) although its cable is still in, so only a pulled cable or a
     power cut (the link drops) counts as leaving (code review 27 Nov 2026)."""
+    global gear_fresh_at
     if now - float(state.get("wifi_last_update") or 0) > 30 or now - float(state.get("switch_last_update") or 0) > 60:
-        return None
+        if not gear_fresh_at:
+            return None
+        return {m: t for m, t in gear_seen.items() if gear_fresh_at - t >= GEAR_GONE_SECONDS}
+    gear_fresh_at = now
     for mac in state.get("wifi_stations") or {}:
         gear_seen[str(mac).upper()] = now
     wired = {str(m).upper(): w for m, w in (state.get("wired_clients") or {}).items()}
@@ -1660,6 +1669,11 @@ def refresh_hosts():
             )
 
             for host in data.get("hosts", []):
+
+                # An entry that isn't a record is left out, so one odd host
+                # can't stop the devices, rules and groups below (27 Nov 2026).
+                if not isinstance(host, dict):
+                    continue
 
                 flowsummary = host.get("flowsummary") or {}
 
@@ -1872,7 +1886,7 @@ def refresh_hosts():
                 "macs": own_macs or sorted(router_macs()),
             }
 
-            system_data = router_system()   # shared with VPN discovery and router metrics (D-911)
+            system_data, _ = router_system()   # shared with VPN discovery and router metrics (D-911)
             try:
                 record_status_history(system_data)   # Status page history (see STATUS PAGE)
                 status_errors.pop("recorder", None)
@@ -2165,6 +2179,9 @@ def refresh_hosts():
 
             for interface_name, interface_config in phy_interfaces.items():
 
+                if not isinstance(interface_config, dict):
+                    continue
+
                 meta = interface_config.get("meta") or {}
                 display_name = meta.get("name")
 
@@ -2218,7 +2235,10 @@ def vpn_client_sites(system_data):
     return sites
 
 
-def update_vpn_discovery(system_data):
+def update_vpn_discovery(system_data, read_at):
+    """read_at: when system_data was read from the router. The shared copy
+    can be a few seconds old, so the peers' Mbps are timed from one read to
+    the next, not from one look to the next (27 Nov 2026)."""
     vpn_interfaces = {}
     vpn_peers = {}
 
@@ -2423,7 +2443,7 @@ def update_vpn_discovery(system_data):
             if previous_rate is not None:
                 previous_time = float(
                     previous_rate.get("sample_time")
-                    or now
+                    or read_at
                 )
 
                 previous_rx = safe_number(
@@ -2435,7 +2455,7 @@ def update_vpn_discovery(system_data):
                 )
 
                 elapsed = (
-                    now - previous_time
+                    read_at - previous_time
                 )
 
                 counters_reset = (
@@ -2500,7 +2520,7 @@ def update_vpn_discovery(system_data):
                 last_counter_change_at = now
 
             awg_peer_rate_state[rate_key] = {
-                "sample_time": now,
+                "sample_time": read_at,
                 "rx_bytes": rx_bytes,
                 "tx_bytes": tx_bytes,
                 "last_counter_change_at": (
@@ -2659,14 +2679,15 @@ def vpn_discovery_worker():
         started_at = time.time()
 
         try:
-            system_data = router_system()   # shared (D-911)
+            system_data, read_at = router_system()   # shared (D-911)
 
             update_interface_metadata(
                 system_data
             )
 
             update_vpn_discovery(
-                system_data
+                system_data,
+                read_at,
             )
 
         except Exception as exc:
@@ -2698,7 +2719,7 @@ def router_metrics_worker():
     while True:
 
         try:
-            system_data = router_system()   # shared (D-911)
+            system_data, _ = router_system()   # shared (D-911)
 
             sys_metrics = system_data.get("sysMetrics") or {}
 

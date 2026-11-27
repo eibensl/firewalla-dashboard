@@ -1477,6 +1477,7 @@ local_traffic_stats = {
     "connected": False, "started_at": None, "last_record_at": None, "last_flush_at": None,
     "records": 0, "local": 0, "allowed": 0, "blocked": 0, "repeats": 0, "skipped": 0, "error": None,
     "left_to_history": 0,
+    "ready": False,   # the tables are there (initialize_local_traffic has run)
 }
 
 
@@ -1535,6 +1536,7 @@ def initialize_local_traffic():
                 local_connections_open.setdefault(tuple(conn), float(ts))
         except (TypeError, ValueError):
             pass
+    local_traffic_stats["ready"] = True
 
 
 def local_meta_get(connection, name):
@@ -1692,7 +1694,12 @@ def record_local_traffic(records, source="live"):
                 local_traffic_stats["repeats"] += 1
                 continue
             local_traffic_seen[fingerprint] = now
-            row = local_traffic_row(raw)
+            # A record with a number that isn't one is left out; the rest of
+            # its batch is still recorded (27 Nov 2026: it stopped the batch).
+            try:
+                row = local_traffic_row(raw)
+            except (TypeError, ValueError):
+                row = None
             if row is None:
                 local_traffic_stats["skipped"] += 1
                 continue
@@ -1725,7 +1732,14 @@ def record_local_traffic(records, source="live"):
             totals["first_ts"] = min(totals["first_ts"], v["ts"])
             totals["last_ts"] = max(totals["last_ts"], v["ts"])
         if len(local_connections_open) > 20000:
+            # Kept: every connection a record still to come could continue.
+            # The history's records run minutes behind the live stream's, so
+            # the oldest still to come is where the history reads on from
+            # (27 Nov 2026: measured from the newest record alone, a stream
+            # the history hadn't caught up with was dropped and its next
+            # record counted as a start).
             latest = max(local_connections_open.values())
+            latest = min(latest, local_history["cursor"] or latest)
             for conn in [c for c, ts in local_connections_open.items() if ts < latest - LOCAL_CONNECTION_GAP]:
                 del local_connections_open[conn]
         if len(local_traffic_seen) > 20000:
@@ -1793,6 +1807,11 @@ def local_traffic_flush_worker():
     while True:
         time.sleep(LOCAL_TRAFFIC_FLUSH_SECONDS)
         try:
+            # The database couldn't be opened at the start (locked, damaged):
+            # tried again here each minute; what was recorded waits in memory
+            # until a save works (27 Nov 2026: the dashboard didn't start).
+            if not local_traffic_stats["ready"]:
+                initialize_local_traffic()
             flush_local_traffic()
         except Exception as exc:
             local_traffic_stats["error"] = f"save: {exc}"
@@ -1842,7 +1861,8 @@ LOCAL_HISTORY_GIVE_UP = 3                # failed reads in a row (9 minutes) bef
 # cursor: the history is read (or needn't be) up to here. holes: [[from,
 # to], ...] times a give-up left unread, read once the history answers
 # again (24 Nov 2026: they were skipped). Both are kept in the database.
-local_history = {"mode": "live", "cursor": None, "holes": [], "read_at": None, "last_flows": 0, "flows": 0, "error": None}
+local_history = {"mode": "live", "cursor": None, "holes": [], "read_at": None, "last_flows": 0, "flows": 0, "error": None,
+                 "holes_error": None}   # why the unread times couldn't be read, while they can't
 
 
 def local_history_fetch(begin, end):
@@ -1905,17 +1925,26 @@ def local_history_read(begin, end, done):
 def local_history_read_holes(now):
     """The times a give-up left unread, oldest first (nothing older than
     the catch-up limit). Each shrinks as it is read, so a failed read or a
-    restart goes on from where it got to."""
+    restart goes on from where it got to. A read that fails here is only
+    noted and tried again at the next step: it doesn't count as the history
+    being away (27 Nov 2026: three in a row sent recording back to the live
+    stream, which then waited on that same read for up to a day)."""
     added = 0
-    while local_history["holes"]:
-        hole = local_history["holes"][0]
+    try:
+        while local_history["holes"]:
+            hole = local_history["holes"][0]
 
-        def done(upto):
-            hole[0] = upto
+            def done(upto):
+                hole[0] = upto
+                local_history_save_holes()
+            added += local_history_read(max(hole[0], now - LOCAL_HISTORY_CATCH_UP_SECONDS), hole[1], done)
+            local_history["holes"].pop(0)
             local_history_save_holes()
-        added += local_history_read(max(hole[0], now - LOCAL_HISTORY_CATCH_UP_SECONDS), hole[1], done)
-        local_history["holes"].pop(0)
-        local_history_save_holes()
+        local_history["holes_error"] = None
+    except Exception as exc:
+        if local_history["holes_error"] is None:
+            print("Local traffic history: an unread time couldn't be read, trying again at each read:", exc)
+        local_history["holes_error"] = str(exc)[:200]
     return added
 
 
@@ -1928,17 +1957,15 @@ def local_history_step(now=None):
         # would go on from here. The history takes over only once a real
         # read of it works (24 Nov 2026: it took over at once, unasked, so
         # after a give-up the stream was recorded 3 minutes in every 12
-        # until the router answered again). The read is of the unread
-        # times, or of one second when there are none.
+        # until the router answered again). The read is of one second,
+        # only to see that the history answers; the unread times are read
+        # after it has taken over (27 Nov 2026: they were the test, so one
+        # that couldn't be read kept the live stream for up to a day).
         local_history_save_cursor(now)
-        added = 0
-        if local_history["holes"]:
-            added = local_history_read_holes(now)
-        else:
-            local_history_fetch(end - 1, end)   # nothing to read: only to see that the history answers
+        local_history_fetch(end - 1, end)
         local_history["mode"] = "history"
         local_history_save_cursor(time.time())   # the stream was recorded until this moment: nothing read twice
-        return added
+        return local_history_read_holes(now)
     added = local_history_read(max(local_history["cursor"], now - LOCAL_HISTORY_CATCH_UP_SECONDS), end, local_history_save_cursor)
     local_history["mode"] = "history"
     return added + local_history_read_holes(now)
@@ -1962,8 +1989,14 @@ def local_history_give_up(now=None):
 
 
 def local_history_worker():
-    with local_traffic_connection() as connection:
-        cursor, holes = local_meta_get(connection, "history_cursor"), local_meta_get(connection, "history_holes")
+    try:
+        with local_traffic_connection() as connection:
+            cursor, holes = local_meta_get(connection, "history_cursor"), local_meta_get(connection, "history_holes")
+    except Exception as exc:
+        # Dashboard Health shows why (27 Nov 2026); start_worker tries again.
+        local_history["error"] = f"traffic database: {exc}"[:200]
+        state["local_history"] = dict(local_history)
+        raise
     try:
         local_history["holes"] = [[float(a), float(b)] for a, b in json.loads(holes or "[]")]
     except (TypeError, ValueError):
@@ -2021,7 +2054,8 @@ internet_traffic_lock = threading.Lock()
 internet_traffic_pending = {}       # (hour, *key) -> totals not yet written
 internet_traffic_seen = {}          # fingerprint -> time seen (repeat guard)
 internet_traffic_stats = {"records": 0, "added": 0, "repeats": 0, "skipped": 0,
-                          "last_record_at": None, "last_flush_at": None, "error": None}
+                          "last_record_at": None, "last_flush_at": None, "error": None,
+                          "ready": False}   # the tables are there (initialize_internet_traffic has run)
 # Internet connections started (owner, 23 Nov 2026, D-956), as local traffic
 # counts them (D-883): the router writes a fresh record about every minute
 # while a connection stays open, so an allowed record whose client address and
@@ -2096,6 +2130,7 @@ def initialize_internet_traffic():
                     internet_traffic_seen.setdefault(fingerprint, received_at)
     except sqlite3.Error as exc:
         print("Internet traffic: the last minutes' records weren't read back:", exc)
+    internet_traffic_stats["ready"] = True
 
 
 def internet_traffic_row(raw, flow):
@@ -2212,6 +2247,8 @@ def internet_traffic_flush_worker():
     while True:
         time.sleep(INTERNET_TRAFFIC_FLUSH_SECONDS)
         try:
+            if not internet_traffic_stats["ready"]:   # as local_traffic_flush_worker
+                initialize_internet_traffic()
             flush_internet_traffic()
             internet_traffic_stats["error"] = None
         except Exception as exc:

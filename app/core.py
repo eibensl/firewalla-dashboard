@@ -65,15 +65,17 @@ def router_system():
     """The router's system data (host/system: 2 MB at home), read at most once
     per ROUTER_POLL_SECONDS and shared by everything that needs it (D-911:
     three parts read it every 5 s each, 97 GB a day at home). Callers only
-    read it. Raises as requests does when the read fails."""
+    read it. Returns the data and when it was read (27 Nov 2026: a rate
+    worked out from two readings must be timed by the reads, not by when
+    the caller looked). Raises as requests does when the read fails."""
     with router_system_lock:
         if router_system_cache["data"] is not None and time.time() - router_system_cache["at"] < ROUTER_POLL_SECONDS - 0.5:
-            return router_system_cache["data"]
+            return router_system_cache["data"], router_system_cache["at"]
         response = requests.get(SYSTEM_URL, timeout=15, hooks=router_read_hook("host/system"))
         response.raise_for_status()
         data = response.json()
         router_system_cache.update(at=time.time(), data=data)
-        return data
+        return data, router_system_cache["at"]
 
 STATIONS_URL = f"{FWAPC_BASE_URL}/status/station"
 APS_URL = f"{FWAPC_BASE_URL}/status/ap"

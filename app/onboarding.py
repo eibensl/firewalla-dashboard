@@ -124,7 +124,7 @@ def ob_others(ref, mine, sides, groups):
     seen = {}
     for m in members:
         for src, dst, outcome, protocol, port, n, *_ in access_local_rows(OB_OTHERS_DAYS * 24, m):
-            if outcome == "allowed" and protocol and dst == m and src in sides and src != mine:
+            if outcome == "allowed" and protocol and str(port or "").isdigit() and dst == m and src in sides and src != mine:
                 ports = seen.setdefault((own(src), str(protocol).lower()), {})
                 ports[int(port)] = ports.get(int(port), 0) + (n or 0)
     for (who, protocol), ports in sorted(seen.items(), key=lambda t: -sum(t[1].values())):
@@ -154,44 +154,105 @@ def ob_learning_save(items):
 
 OB_LEARNING_DAYS = 7      # after this long the ports seen are offered to narrow to
 OB_LEARNING_PORTS = 20    # most ports of one protocol put on one list line
+OB_LEARNING_NOTE_EVERY = 3600   # how often the ports seen are noted in the Learning Mode file
+
+
+def ob_learning_recorded(i, groups, now):
+    """The ports the recorder holds for one Learning Mode target (allowed
+    connections, in the direction asked, since it started): the client the
+    traffic went to -> protocol -> port -> connections. The hourly table
+    keeps only 7 days."""
+    mine, to = i["mac"], i["side"] == "to"
+    members = set((groups.get(i["ref"][2:]) or {}).get("members") or []) if i["ref"].startswith("g:") else {i["ref"][2:]}
+    hours = min(int((now - i["started"]) // 3600) + 1, 60 * 24)
+    seen = {}
+    for src, dst, outcome, protocol, port, n, _records, _size, last, *_ in access_local_rows(hours, mine):
+        if outcome == "allowed" and protocol and str(port or "").isdigit() and (last or 0) >= i["started"] and (src == mine and dst in members if to else dst == mine and src in members):
+            ports = seen.setdefault(dst, {}).setdefault(str(protocol).lower(), {})
+            ports[int(port)] = ports.get(int(port), 0) + (n or 0)
+    return seen
+
+
+def ob_learning_seen(i, groups, now):
+    """Every port seen since the target started: the ones noted in its own
+    entry ("ports": "client|protocol|port" -> the most connections seen in a
+    week) and the recorder's 7 days. Noting them keeps a weekly or monthly
+    job's port (a backup on day 3) when the list is narrowed on day 20
+    (code review 27 Nov 2026)."""
+    seen = ob_learning_recorded(i, groups, now)
+    for key, n in (i.get("ports") or {}).items():
+        dst, proto, port = key.split("|")
+        ports = seen.setdefault(dst, {}).setdefault(proto, {})
+        ports[int(port)] = max(ports.get(int(port), 0), n)
+    return seen
+
+
+def ob_learning_note():
+    """Notes each Learning Mode target's ports in its entry, before the
+    recorder's 7 days let them go."""
+    _sides, groups = access_sides()
+    now = time.time()
+    with ob_learning_lock:
+        items = ob_learning_load()
+        for i in items:
+            kept = i.setdefault("ports", {})
+            for dst, per in ob_learning_recorded(i, groups, now).items():
+                for proto, ports in per.items():
+                    for port, n in ports.items():
+                        key = f"{dst}|{proto}|{port}"
+                        kept[key] = max(kept.get(key, 0), n)
+        if items:
+            ob_learning_save(items)
+
+
+def ob_learning_worker():
+    time.sleep(300)   # the router's devices and groups are read first
+    while True:
+        if ob_learning_load():
+            try:
+                ob_learning_note()
+            except Exception as exc:
+                print("Learning Mode note error:", exc)
+        time.sleep(OB_LEARNING_NOTE_EVERY)
 
 
 def ob_learning_view(sides, groups):
     """The Learning Mode section (D-1069): each target opened on every port,
-    with the ports the recorder has really seen since (allowed connections,
-    in the direction asked), and from day 7 the steps to narrow its list to
-    them: the list's lines again, each with its ports. A line nothing used
-    is left out. It never closes by itself: Done Learning takes it off."""
+    with the ports really seen since (allowed connections, in the direction
+    asked; noted hourly in its entry, ob_learning_seen), and from day 7 the
+    steps to narrow its list to them: the list's lines again, each with its
+    ports. A line nothing used is left out; a line with more than
+    OB_LEARNING_PORTS ports of one protocol keeps the busiest, and the page
+    names the ports left off. It never closes by itself: Done Learning takes
+    it off."""
     now, out = time.time(), []
     norm = lambda t: str(t or "").strip().lower()
     by_ip = {ip: m for m, s in sides.items() for ip in s.get("ips") or []}
     for i in ob_learning_load():
-        mine, to = i["mac"], i["side"] == "to"
-        members = set((groups.get(i["ref"][2:]) or {}).get("members") or []) if i["ref"].startswith("g:") else {i["ref"][2:]}
-        hours = min(int((now - i["started"]) // 3600) + 1, 60 * 24)
-        seen = {}   # the client the traffic went to -> protocol -> port -> connections
-        for src, dst, outcome, protocol, port, n, _records, _size, last, *_ in access_local_rows(hours, mine):
-            if outcome == "allowed" and protocol and (last or 0) >= i["started"] and (src == mine and dst in members if to else dst == mine and src in members):
-                ports = seen.setdefault(dst, {}).setdefault(str(protocol).lower(), {})
-                ports[int(port)] = ports.get(int(port), 0) + (n or 0)
+        seen = ob_learning_seen(i, groups, now)   # the client the traffic went to -> protocol -> port -> connections
         total = {}
         for per in seen.values():
             for proto, ports in per.items():
                 for port, n in ports.items():
                     total[(proto, port)] = total.get((proto, port), 0) + n
         tl = next((t for t in msp["lists"].values() if norm(t.get("name")) == norm(i.get("list"))), None) if i.get("list") else None
-        lines, dropped = [], []
+        lines, dropped, cut = [], [], []
         for line in (tl or {}).get("targets") or []:
             address, _, ports = str(line).partition(",")
             if ports:
                 lines.append(str(line))   # already narrowed: kept as it is
                 continue
+            who = sides[by_ip[address.strip()]]["name"] if address.strip() in by_ip else address.strip()
             per = seen.get(by_ip.get(address.strip())) or {}
-            new = [f"{address.strip()},{proto}:{','.join(str(p) for p in sorted(sorted(ports, key=lambda p: -ports[p])[:OB_LEARNING_PORTS]))}"
-                   for proto, ports in sorted(per.items())]
+            new = []
+            for proto, ports in sorted(per.items()):
+                busiest = sorted(ports, key=lambda p: -ports[p])
+                new.append(f"{address.strip()},{proto}:{','.join(str(p) for p in sorted(busiest[:OB_LEARNING_PORTS]))}")
+                if len(busiest) > OB_LEARNING_PORTS:
+                    cut.append(f"{who} {proto.upper()} {', '.join(str(p) for p in sorted(busiest[OB_LEARNING_PORTS:]))}")
             lines += new
             if not new:
-                dropped.append(sides[by_ip[address.strip()]]["name"] if address.strip() in by_ip else address.strip())
+                dropped.append(who)
         days = int((now - i["started"]) // 86400)
         narrowed = bool(tl) and all("," in str(line) for line in tl.get("targets") or [])
         ready = days >= OB_LEARNING_DAYS and not narrowed
@@ -199,10 +260,11 @@ def ob_learning_view(sides, groups):
                   "Replace its lines with the lines below (each address now carries the ports that were used)",
                   "Press Save & Apply. The rule stays as it is: from then on only these ports are open",
                   "Come back here and press Done Learning"] if ready and tl and lines else [])
-        out.append({**i, "days": days, "needed": OB_LEARNING_DAYS, "ready": ready, "narrowed": narrowed, "list_found": bool(tl),
+        out.append({**{k: v for k, v in i.items() if k != "ports"}, "days": days, "needed": OB_LEARNING_DAYS, "ready": ready,
+                    "narrowed": narrowed, "list_found": bool(tl),
                     "seen": [{"protocol": proto.upper(), "port": port, "connections": n}
                              for (proto, port), n in sorted(total.items(), key=lambda t: -t[1])[:30]],
-                    "steps": steps, "lines": lines if steps else [], "dropped": dropped if steps else []})
+                    "steps": steps, "lines": lines if steps else [], "dropped": dropped if steps else [], "cut": cut if steps else []})
     return out
 
 

@@ -50,11 +50,16 @@ check("router heard it later: online", router.gear_left_at(g, AC, T("09:02:00"),
 check("lower-case MAC", router.gear_left_at(g, AC.lower(), T("08:59:40"), T("09:02:31")), T("09:00:30"))
 check("never on the gear: timer only", router.gear_left_at(g, PORTDEV, T("09:02:30"), T("09:02:31")), None)
 
+# Reads late (code review 27 Nov 2026): one already offline stays offline, nobody new is judged.
 g = tick(T("09:02:33"), [OTHER], wired, wifi_age=45)
-check("late AP read: nobody judged", g, None)
-check("late AP read: online", router.gear_left_at(g, AC, T("08:59:40"), T("09:02:33")), None)
+check("late AP read: only those gone when last fresh", g, {AC: T("09:00:30")})
+check("late AP read: offline stays offline", router.gear_left_at(g, AC, T("08:59:40"), T("09:02:33")), T("09:00:30"))
+check("late AP read: one still listed isn't judged", router.gear_left_at(g, OTHER, T("09:02:20"), T("09:05:00")), None)
 g = tick(T("09:02:35"), [OTHER], wired, switch_age=90)
-check("late switch read: nobody judged", g, None)
+check("late switch read: offline stays offline", g, {AC: T("09:00:30")})
+fresh, router.gear_fresh_at = router.gear_fresh_at, 0
+check("late before any fresh read: nobody judged", tick(T("09:02:36"), [OTHER], wired, wifi_age=45), None)
+router.gear_fresh_at = fresh
 
 g = tick(T("09:05:00"), [OTHER, AC], wired)
 check("back on an AP: online", router.gear_left_at(g, AC, T("08:59:40"), T("09:05:00")), None)

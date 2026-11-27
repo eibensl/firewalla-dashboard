@@ -1139,6 +1139,11 @@
         };
     }
     const rjs = labels => labels.map(t => ["rj", t]);
+    // ifs = the router interface behind each drawn port, left to right
+    // (27 Nov 2026: the lights sat on the wrong ports). From Firewalla's help
+    // article 33802467824659: Gold series Port 4 = eth0 … Port 1 = eth3;
+    // Purple series WAN = eth0, LAN = eth1. A drawing without ifs (no order
+    // found: Gold Plus SFP, Orange) keeps the order of routerPanelPorts.
     const FW_ART = {
         "fw-gold-pro": { label: "Firewalla Gold Pro", kind: "router", match: /gold\s*pro/i, w: 680, h: 134,
             draw: fwPanel({ w: 680, h: 134, x0: 210, gap: 66, y: 44, wan: 3, ports: rjs(["1 · 10G", "2 · 2.5G", "3 · 2.5G", "4 · 10G"]),
@@ -1146,16 +1151,16 @@
         "fw-gold-plus-sfp": { label: "Firewalla Gold Plus SFP", kind: "router", match: /gold\s*plus\s*sfp/i, w: 640, h: 120,
             draw: fwPanel({ w: 640, h: 120, x0: 120, gap: 62, y: 38, wan: 3, ports: [...rjs(["1 · 10G", "2 · 2.5G", "3 · 2.5G", "4 · 10G"]), ["sfp", "5 · SFP+"]],
                 extras: usbA(470, 48) + usbA(510, 48), status: [580, 52] }) },
-        "fw-gold-plus": { label: "Firewalla Gold Plus", kind: "router", match: /gold\s*plus/i, w: 560, h: 120,
+        "fw-gold-plus": { label: "Firewalla Gold Plus", kind: "router", match: /gold\s*plus/i, w: 560, h: 120, ifs: ["eth3", "eth2", "eth1", "eth0"],
             draw: fwPanel({ w: 560, h: 120, x0: 140, gap: 62, y: 38, wan: 3, ports: rjs(["1 · 2.5G", "2 · 2.5G", "3 · 2.5G", "4 · 2.5G"]),
                 extras: usbA(420, 48) + usbA(460, 48), status: [510, 52] }) },
-        "fw-gold-se": { label: "Firewalla Gold SE", kind: "router", match: /gold\s*se/i, w: 540, h: 110,
+        "fw-gold-se": { label: "Firewalla Gold SE", kind: "router", match: /gold\s*se/i, w: 540, h: 110, ifs: ["eth3", "eth2", "eth1", "eth0"],
             draw: fwPanel({ w: 540, h: 110, x0: 130, gap: 62, y: 32, wan: 3, ports: rjs(["1 · 2.5G", "2 · 1G", "3 · 1G", "4 · 2.5G"]),
                 extras: usbA(410, 42) + usbA(450, 42), status: [496, 46] }) },
         "fw-orange": { label: "Firewalla Orange", kind: "router", match: /orange/i, w: 420, h: 110,
             draw: fwPanel({ w: 420, h: 110, rx: 18, shell: "white", x0: 90, gap: 62, y: 30, wan: 1, ports: rjs(["LAN", "WAN"]),
                 extras: usbA(240, 40) + usbC(300, 42, "PWR"), status: [222, 44] }) },
-        "fw-purple-se": { label: "Firewalla Purple SE", kind: "router", match: /purple/i, w: 330, h: 100,
+        "fw-purple-se": { label: "Firewalla Purple SE", kind: "router", match: /purple/i, w: 330, h: 100, ifs: ["eth1", "eth0"],
             draw: fwPanel({ w: 330, h: 100, rx: 16, shell: "white", x0: 40, gap: 62, y: 26, wan: 1, ports: rjs(["LAN", "WAN"]),
                 extras: usbA(186, 36) + usbC(240, 38, "PWR"), status: [168, 40] }) },
         "fw-switch-x": { label: "Firewalla Switch X", kind: "switch", ports: 12, w: 820, h: 116,
@@ -1196,9 +1201,13 @@
         }
         return null;
     }
-    function fwLights(data, n) {
+    function fwLights(data, n, art) {
         const lit = (up, speed, rx, tx) => ({ up: !!up, speed, act: up && busy(rx, tx) });
-        if (n.kind === "router") return [routerPanelPorts(data).map(p => lit(Number(p.carrier) === 1, p.speed, p.rx_mbps, p.tx_mbps)), D.gearTone("router")];
+        if (n.kind === "router") {
+            // The drawing's own interface order where it has one (FW_ART ifs); a port the router doesn't list stays dark.
+            const all = routerPanelPorts(data), ports = art.ifs ? art.ifs.map(name => all.find(p => p.name === name) || {}) : all;
+            return [ports.map(p => lit(Number(p.carrier) === 1, p.speed, p.rx_mbps, p.tx_mbps)), D.gearTone("router")];
+        }
         if (n.kind === "switch") {
             const sw = (data.switches || {})[n.id.slice(3)] || {};
             return [Object.values(sw.ports || {}).sort((a, b) => String(a.port).localeCompare(String(b.port), undefined, { numeric: true }))
@@ -2214,7 +2223,7 @@
         // A Firewalla unit drawn from its model (D-1075 part 2), with live port lights.
         const model = ["router", "switch", "ap"].includes(n.kind) && fwArtFor(data, n);
         if (model) {
-            const [L, tone] = fwLights(data, n);
+            const [L, tone] = fwLights(data, n, model);
             return `<g transform="translate(${x} ${y}) scale(${fwMapScale(model, n.kind)})">${model.draw(L, tone)}</g>
                 <rect class="ring" x="${x - 5}" y="${y - 5}" width="${n.w + 10}" height="${n.h + 10}" rx="6"/>`;
         }
@@ -2318,19 +2327,17 @@
                         ["Download", `<span class="rx">${F.mbps(p.rx_mbps)}</span>`], ["Upload", `<span class="tx">${F.mbps(p.tx_mbps)}</span>`]]),
                 ["Vendor", F.esc(info?.vendor || "--")]
             ], "", [...related, "n:" + n.id]);
-            // Shorten the name only as far as needed to fit its tile.
-            let name = c.name;
-            while (name.length > 1 && textW(name + (name === c.name ? "" : "…"), 16, 600) > GROUP_CELL[0] - 58) name = name.slice(0, -1);
-            if (name !== c.name) name = name.trimEnd() + "…";
             const dot = onAp ? (w.rssi == null ? "#70757d" : w.rssi >= -60 ? "#22c55e" : w.rssi >= -70 ? "#f59e0b" : "#ef4444") : onRouter ? "#70757d" : speedColor(p.link_speed, true);
             const line = onAp ? `${F.band ? F.band(w.band) : w.band || ""}${w.rssi != null ? ` · ${w.rssi} dBm` : ""}` : onRouter ? (d?.ip || "") : `port ${p.port} · ${speedText(p.link_speed)}`;
+            // The whole name, clipped by the inner svg's edge (27 Nov 2026: a
+            // name cut in code left a piece of the real name under the stand-ins).
             return `<g class="node"${tip}>
                 <rect x="${cx}" y="${cy}" width="${GROUP_CELL[0] - 8}" height="${GROUP_CELL[1] - 8}" rx="6" fill="#1c1d21" stroke="#2b2d33"/>
                 <rect x="${cx + 8}" y="${cy + 9}" width="26" height="18" rx="2" fill="#0d0e11" stroke="#70757d"/>
                 <rect x="${cx + 10}" y="${cy + 11}" width="22" height="14" rx="1" fill="${d?.online === false ? "#26282d" : "#1b2a40"}"/>
                 <path d="M${cx + 15} ${cy + 33}h12M${cx + 21} ${cy + 27}v6" stroke="#70757d" stroke-width="1.5"/>
                 <circle cx="${cx + 30}" cy="${cy + 8}" r="3" fill="${dot}"/>
-                <text class="n-name" x="${cx + 42}" y="${cy + 22}">${F.esc(name)}</text>
+                <svg x="${cx + 42}" y="${cy + 2}" width="${GROUP_CELL[0] - 56}" height="26"><text class="n-name" x="0" y="20">${F.esc(c.name)}</text></svg>
                 <text class="n-sub" x="${cx + 42}" y="${cy + 41}">${F.esc(line)}</text>
                 <rect class="ring" x="${cx - 2}" y="${cy - 2}" width="${GROUP_CELL[0] - 4}" height="${GROUP_CELL[1] - 4}" rx="7"/>
             </g>`;
@@ -2867,8 +2874,10 @@
 
     // The guided tour's stops (D-1078), next to the menu they walk along so a
     // renamed or moved heading keeps its stop. targets = the menu parts lit
-    // up; a stop whose part isn't in the menu is left out (Easy Mode, no
-    // Claude). easy = its lines while Easy Mode is on (only its pages named).
+    // up; a stop whose part isn't in the menu is left out (Easy Mode). The
+    // Claude stop always shows: the status data doesn't say whether a Claude
+    // key is set (27 Nov 2026). easy = its lines while Easy Mode is on (only
+    // its pages named).
     const tourStops = [
         { title: "Welcome", lines: ["This dashboard watches your Firewalla and shows what is happening on your network.",
             "It only reads: it never changes the router. Changes are yours to make, with step-by-step help.", "The tour takes about a minute."] },
@@ -2902,7 +2911,7 @@
         decided: "Your past decisions, newest first. Open one to see why it was decided and what was done.",
         allowed: "Which clients really talk to each other, with their ports. Useful before you tighten a rule.",
         planned: "Changes you have decided on but not made yet. Each has Show Me How.",
-        alarms: "Firewalla's alarms. Start with Needs You at the top; the rest is history.",
+        alarms: "Firewalla's alarms. Start with Needs a Look at the top; the rest is history.",
         outbound: "Internet traffic that looks unusual, assessed for you. Start with the items marked for review.",
         internet: "Both internet connections: which one is in use, speed and outages.",
         network: "Your equipment and how it is wired. Click a unit for its ports and clients.",

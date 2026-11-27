@@ -30,14 +30,16 @@ def traffic_covered(rows, now):
     return 0 if oldest is None else int((now - oldest) // 86400)
 
 
-def traffic_findings(rows, sides, blocked_keys, rules_say, now):
+def traffic_findings(rows, sides, blocked_keys, rules_say, now, week_seen=False):
     """rows: access_local_rows(7 days); sides: access_sides()[0];
     blocked_keys: Policy's "src|dst|port_key" pairs you decided to keep blocking;
     rules_say(src, dst, protocol, port): "allowed", "blocked", "unclear" or
-    "unknown" for that pair and port (Policy's check_local_access verdict).
+    "unknown" for that pair and port (Policy's check_local_access verdict);
+    week_seen: a full week was seen before (a recording gap a week back then
+    doesn't make it wait again).
     -> ({id, kind, tone, title, facts, steps, sig}, ...), or None while the
     rows don't hold a full week yet."""
-    if not rows or now - min((r[8] for r in rows if r[8]), default=now) < TRAFFIC_COVER_SECONDS:
+    if not rows or (not week_seen and now - min((r[8] for r in rows if r[8]), default=now) < TRAFFIC_COVER_SECONDS):
         return None
     rests = f"{TRAFFIC_DAYS} days of your traffic"   # a full week, whatever minute the hour rows start at
     name = lambda mac: (sides.get(mac) or {}).get("name") or mac

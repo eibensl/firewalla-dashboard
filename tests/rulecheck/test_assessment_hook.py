@@ -55,9 +55,12 @@ expect("a changed finding is offered again", back["declined"] is None)
 del RULES[2]
 f = assessment.assessment_findings(st, CLIENTS, 4000)
 expect("finding goes when its rule is deleted", "never_same_network" not in [x["kind"] for x in f])
-expect("its first_seen is dropped", not any(k.startswith("rules|same") for k in st["first_seen"]))
+expect("its first_seen is kept a day (it may come back)", any(k.startswith("rules|same") for k in st["first_seen"]))
 core.state["policy_rules"] = {"rules": []}
 expect("no rules: no findings", assessment.assessment_findings(st, CLIENTS, 5000) == [])
+assessment.assessment_findings(st, CLIENTS, 3000 + 86400 + 1)
+expect("a day after it went, its first_seen is dropped", not any(k.startswith("rules|same") for k in st["first_seen"])
+       and set(st["first_seen"]) == set(st["last_seen"]))
 ou = assessment.assessment_partly_used(6000)
 expect("Open But Unused: only Partly Used rows, one line each", [x["pid"] for x in ou] == ["955"] and ou[0]["used"] == "TCP 554")
 expect("7-day tier waits with no traffic", st.get("traffic", {}).get("ready") is False)
