@@ -3915,12 +3915,44 @@ def patterns_stage(st, gid, on, covered=0):
     Off is next); watching (both in, DAP protects none of them: Monitor)."""
     if not on:
         return None
-    listed = patterns_group_rule(gid, "allow", lambda r: (r.get("matching") or {}).get("kind") == "target_list")
+    group = patterns_group(gid) or {}
+    own = patterns_own_list_ids(group.get("name") or str(gid))
+    # Its own list (28 Nov 2026: G23's Allow rule used Rachio's list, and the
+    # group read as done while its block stopped everything).
+    listed = patterns_group_rule(gid, "allow", lambda r: (r.get("matching") or {}).get("kind") == "target_list"
+                                 and str((r.get("matching") or {}).get("id")) in own)
     if listed and patterns_blocks_internet(gid):
         return "list_in" if covered else "watching"
-    group = patterns_group(gid) or {}
-    name = patterns_list_name(group.get("name") or str(gid), "Allow List")
-    return "list_made" if any(str(tl.get("name") or "") == name for tl in (msp.get("lists") or {}).values()) else "learning"
+    return "list_made" if own else "learning"
+
+
+def patterns_own_list_ids(gname):
+    """The ids of the group's own allow list (by its name, whatever its number)."""
+    name = patterns_list_name(gname, "Allow List")
+    return {lid for lid, tl in (msp.get("lists") or {}).items() if str(tl.get("name") or "") == name}
+
+
+def patterns_rule_warnings(gid, gname):
+    """Rules that look like the group's allow list but aren't set up as one
+    (owner, 28 Nov 2026: G13's Allow rule was On All Devices and G23's used
+    Rachio's list; both groups were blocked until it was fixed)."""
+    own = patterns_own_list_ids(gname)
+    lists = msp.get("lists") or {}
+    out = []
+    for r in (state.get("policy_rules") or {}).get("rules") or []:
+        m, on = r.get("matching") or {}, r.get("applies_on") or {}
+        if r.get("disabled") is True or r.get("action") != "allow" or m.get("kind") != "target_list":
+            continue
+        lid, mine = str(m.get("id")), on.get("kind") == "group" and str(on.get("id")) == str(gid)
+        lname = str((lists.get(lid) or {}).get("name") or lid)
+        if lid in own and not mine:
+            out.append({"pid": str(r.get("pid")), "text": f"Rule #{r.get('pid')} \"{r.get('name') or ''}\" uses its list {lname} but is On "
+                        f"{on.get('label') or on.get('kind') or '?'}: change On to {gname}"})
+        elif mine and lid not in own and lname.endswith("Allow List"):
+            want = patterns_list_name(gname, "Allow List")
+            out.append({"pid": str(r.get("pid")), "text": f"Rule #{r.get('pid')} \"{r.get('name') or ''}\" on {gname} uses {lname}, another "
+                        f"group's list: change its Matching to {want}"})
+    return out
 
 
 def patterns_block_rules(gid):
@@ -4030,19 +4062,44 @@ def patterns_net_others(net, mine):
     return [m for m in protected if m not in mine and m not in locked]
 
 
+PATTERNS_NAMES_FILE = os.environ.get("FIREWALLA_PATTERNS_NAMES_FILE", "/data/patterns_list_names.json")
+patterns_names_lock = threading.Lock()
+
+
 def patterns_list_name(gname, tail):
     """A group's own list, named as your other lists are (D-1061, owner
     28 Nov 2026: Internet Patterns said "G14 TP-Link .20 Allow List"): the
     next T number and the group's short name, "T11 TP-Link Allow List". A
     list already made for it is found whatever its number, so it is never
-    asked for twice."""
+    asked for twice. A name once given is kept (in its own small file) and
+    counts as taken (28 Nov 2026: groups done one after another inside the
+    5 minutes between two MSP reads were each told the same T number)."""
     base = howto_fit([howto_short_name(gname)], tail=tail)
-    for tl in (msp.get("lists") or {}).values():
-        name = str(tl.get("name") or "")
+    lists = [str(tl.get("name") or "") for tl in (msp.get("lists") or {}).values()]
+    for name in lists:
         if name == base or howto_short_name(name) == base:
             return name
-    number = howto_list_number()
-    return howto_fit([howto_short_name(gname)], tail=tail, prefix=number) if number else base
+    with patterns_names_lock:
+        try:
+            given = policy_read_json(PATTERNS_NAMES_FILE) or {}
+        except StateFileError:
+            given = {}
+        mine = given.get(base)
+        number = lambda n: (re.match(r"^([A-Za-z]{1,2}\d{2,3})\s", n) or [None, None])[1]
+        clash = mine and any(number(n) == number(mine) and howto_short_name(n) != base for n in lists)
+        if mine and not clash:
+            return mine
+        prefix = howto_list_number([n for b, n in given.items() if b != base])
+        name = howto_fit([howto_short_name(gname)], tail=tail, prefix=prefix) if prefix else base
+        given[base] = name
+        try:
+            temporary = PATTERNS_NAMES_FILE + ".tmp"
+            with open(temporary, "w", encoding="utf-8") as handle:
+                json.dump(given, handle)
+            os.replace(temporary, PATTERNS_NAMES_FILE)
+        except OSError as exc:
+            print("List names not saved:", exc)
+        return name
 
 
 def patterns_list_way(group, action, lname, wid, lines, rname=None):
@@ -4443,6 +4500,8 @@ def patterns_page(gid, view, st):
         rp["retain"] = {"count": len(retained), "unseen": sorted(d for d in retained if d not in shown)}
         rp["in_progress"] = "lockdown" in (st["doing"].get(str(group["id"])) or {})   # I'm Doing This on its allow list: its picks are held
         gid = str(group["id"])
+        if rp["on"]:
+            rp["warnings"] = patterns_rule_warnings(gid, group.get("name") or gid)
         if rp["stage"] in ("list_in", "watching"):
             rp["blocks"] = [{"pid": p, "name": n} for p, n in patterns_block_rules(gid)]
             # Its allow list and rule, for the Replace DAP box (what is in place).
@@ -4467,16 +4526,12 @@ def patterns_page(gid, view, st):
 
 
 def patterns_group_list_lines(gid, gname):
-    """The lines of the group's own allow list: the lists its Allow rules use,
-    and the one named for it (made, rules not in yet)."""
+    """The lines of the group's own allow list."""
     lists = msp.get("lists") or {}
-    ids = {str((r.get("matching") or {}).get("id")) for r in (state.get("policy_rules") or {}).get("rules") or []
-           if r.get("disabled") is not True and r.get("action") == "allow" and (r.get("applies_on") or {}).get("kind") == "group"
-           and str((r.get("applies_on") or {}).get("id")) == str(gid) and (r.get("matching") or {}).get("kind") == "target_list"}
-    name = patterns_list_name(gname, "Allow List")
+    ids = patterns_own_list_ids(gname)
     lines = set()
     for lid, tl in lists.items():
-        if lid in ids or str(tl.get("name") or "") == name:
+        if lid in ids:
             lines |= {str(x).split(",")[0].strip().lower().lstrip("*.") for x in tl.get("targets") or [] if str(x).strip() and not str(x).startswith("#")}
     return lines
 
@@ -4564,6 +4619,10 @@ def patterns_needs_publish(now=None):
     seen = {str(d.get("mac") or "").upper(): d for d in state.get("devices") or []}
     for g in groups:
         gid = str(g["id"])
+        macs = [str(m).upper() for m in g["members"]]
+        if patterns_replace_switch(st, gid, patterns_dap_cover(macs)[0])["on"]:
+            for w in patterns_rule_warnings(gid, g.get("name") or gid):
+                items.append({"kind": "rule", "group": gid, "group_name": g.get("name"), "pid": w["pid"], "text": w["text"], "at": now})
         since = st["list_in"].get(gid)
         if not since:
             continue

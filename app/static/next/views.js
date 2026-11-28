@@ -8722,13 +8722,14 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ${(r.checks || []).map(c => `<tr><td class="${PT_CHECK[c.ok][1]}">${PT_CHECK[c.ok][0]}</td><td class="nowrap"><b>${F.esc(c.title)}</b></td><td class="pt-ready-text">${F.esc(c.text)}</td></tr>`).join("")}
             </tbody></table>`;
         const listed = ["list_in", "watching"].includes(r.stage);
-        if (!listed) return `<section class="st-box">${head}${ptStepper(r.stage)}
+        const warn = (r.warnings || []).map(w => `<div class="small bad">! ${F.esc(w.text)}. Its clients may be cut off until it is fixed.</div>`).join("");
+        if (!listed) return `<section class="st-box">${head}${ptStepper(r.stage)}${warn}
             <div class="small">${r.stage !== "learning" ? "" : r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
             ${checks}${ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f, true)}
             <div class="pt-allow"><h3>What DAP Allowed</h3>${ptDapKnew(r, g)}</div></section>`;
         // Its list and block are in: what is in place, then a box for each job.
         const rule = x => `<a class="rule-link" href="#" data-rule="${F.esc(x.pid)}">#${F.esc(x.pid)} ${F.esc(x.name)}</a>`;
-        const inPlace = `<section class="st-box">${head}${ptStepper(r.stage)}
+        const inPlace = `<section class="st-box">${head}${ptStepper(r.stage)}${warn}
             <ul class="small pt-notes">
                 <li><b>Next:</b> ${r.stage === "list_in" ? `turn DAP off on the ${F.count(r.dap.covered)} client${r.dap.covered === 1 ? "" : "s"} it still protects (Turn DAP Off, below), once Tried But Not Allowed stays quiet for a few days.` : "nothing: DAP protects none of its clients. Watch Tried But Not Allowed."}</li>
                 <li><b>Emergency Undo:</b> if something stops working, pause or delete ${(r.blocks || []).map(rule).join(", ") || "its block rule"} in the Firewalla app (Rules) or on the MSP. The group reaches every site again; its list stays.</li>
@@ -8840,7 +8841,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     function ptNeeds(needs, f) {
         const items = needs?.items || [];
         if (!items.length) return "";
-        const line = x => x.kind === "tried"
+        const line = x => x.kind === "rule" ? `<li class="bad"><b>${F.esc(x.group_name)}:</b> ! ${F.esc(x.text)}. Its clients may be cut off until it is fixed. ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
+            : x.kind === "tried"
             ? `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.dest)}${x.owner ? ` (${F.esc(x.owner)})` : ""} was blocked by its list · ${F.count(x.devices.length)} client${x.devices.length === 1 ? "" : "s"} tried it, first ${F.dateTime(x.at)}
                 · ${btn("plain", "pt-retain", JSON.stringify([x.group, [x.dest], true]), "Retain", "Add it to the group's list: a Show Me How appears under Tried But Not Allowed")} ${btn("plain", "pt-keep", JSON.stringify([x.group, x.dest, "keep"]), "Keep Blocked", "It may stay blocked")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
             : `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.name)} has been offline since ${F.dateTime(x.at)}, after its group's block went in. Is its list missing something? · ${btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Acknowledge", "You have seen it: it stops counting")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: "blocked" }))}</li>`;
