@@ -935,7 +935,7 @@
         const head = (title, extra) => `<div class="st-head"><span class="pl-dot st-action"></span><h2>${title}</h2><a href="#" class="pl-close" data-view-action="pl-smh-close">✕ Close</a></div>
             <div class="pl-smh-title">${F.esc(f.title)}</div>${extra ? `<div class="small">${extra}</div>` : ""}`;
         const close = btn("pl-act", "pl-smh-close", "", "Close");
-        const doing = f.stage === "review" ? btn("pl-act blue", "pl-doing", f.id, "☑ I'm Doing This", PL_TIPS["pl-doing|☑ I'm Doing This"]) : "";
+        const doing = f.stage === "review" && !(f.kind === "chose" && plSetOf(f)?.nodev) ? btn("pl-act blue", "pl-doing", f.id, "☑ I'm Doing This", PL_TIPS["pl-doing|☑ I'm Doing This"]) : "";
         let body;
         if (plSmh.undo) {
             body = head("Show Me How to Undo", F.esc(plSummary(f)))
@@ -962,7 +962,7 @@
             const e = set.nodev ? null : f.plan && !h ? { data: { plan: f.plan } } : plPlan(set, pf.let);
             const plan = e?.data?.plan, d = plan?.directions?.[0];
             let inner;
-            if (set.nodev) inner = `<div class="small warn">No client answers at that address, so no Firewalla rule can be made for it. Return it to New Connections and choose Block: the router already blocks every try.</div>`;
+            if (set.nodev) inner = `<div class="small warn">No client answers at that address, so no Firewalla rule can be made for it, and the router already blocks every try. It moves to Blocked Internal Traffic Patterns by itself within a minute.</div>`;
             else if (!e.data) inner = e.error ? `<div class="small bad">Couldn't work out the ways.</div>` : `<div class="small muted"><span class="ai-spin"></span> Working out the ways against your rules (a few seconds)…</div>`;
             else if (plan?.error) inner = `<div class="small bad">${F.esc(plan.error)}</div>`;
             else if (!d) inner = `<div class="small bad">Show Me How can't plan this one.</div>`;
@@ -1809,7 +1809,7 @@
                     + `<tr class="dc-open"${open ? "" : " hidden"}><td colspan="8">${open ? dcDetails(r) : ""}</td></tr>`;
             }).join("");
             const r = s.decided_review;
-            const nightly = r ? `Claude's nightly look at Decided (03:00), ${F.dateTime(r.at)}: ${r.changed ? `${F.count(r.changed)} changed, ${F.count(r.asked)} looked at${r.answered_at ? ` · ${F.count(r.carried_on)} carried on` : r.asked ? " · waiting for Claude" : ""}` : "nothing changed"}` : "Claude's nightly look at Decided (03:00) hasn't run yet.";
+            const nightly = r ? `Claude's nightly look at Decided (03:00), ${F.dateTime(r.at)}: ${r.changed ? `${F.count(r.changed)} changed, ${F.count(r.asked)} looked at${r.answered_at ? ` · ${F.count(r.carried_on)} carried on` : r.asked ? " · waiting for Claude" : ""}` : "nothing changed"}${r.to_patterns?.length ? ` · ${F.count(r.to_patterns.length)} at an address no client has, moved to Blocked Internal Traffic Patterns` : ""}` : "Claude's nightly look at Decided (03:00) hasn't run yet.";
             const words = { allow: "Allowed only", block: "Blocked only" }[show];
             // Decisions quiet for 90 days are dropped at night (owner, 20 Nov 2026): the last ones, named.
             const dropped = s.dropped && s.dropped.labels.length ? ` · Dropped ${F.dateTime(s.dropped.at)} (quiet for 90 days): ${s.dropped.labels.map(F.esc).join(", ")}` : "";

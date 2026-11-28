@@ -468,6 +468,15 @@ def bp_candidate(c):
     return local_no_client(dst) or access_is_gear({"mac": dst.upper()}) or c["rules"] == "blocked"
 
 
+def policy_no_client_block(c):
+    """A connection to an address no client has, every try blocked and
+    nothing sent. A Block decided for it never waits in Review (owner,
+    28 Nov 2026, D-1160): no Firewalla rule can be made for it, and Return
+    to New only handed it on, so Blocked Internal Traffic Patterns takes it
+    (bp_candidate) once its decision is let go."""
+    return bool(c["blocked_flows"]) and not c["allowed_flows"] and not c["bytes"] and local_no_client(c["dst"]["mac"])
+
+
 def local_blocked_counts(hours=24, now=None):
     """{"real", "unanswered"}: blocked tries between your clients in the last
     hours (the hourly rows from the hour it began), sorted by local_block_kind."""
@@ -512,6 +521,18 @@ def policy_remove(st, key, now):
     st["decisions"].pop(key, None)
     for item_key in [k for k in st["items"] if k == key or k.startswith(f"v|{key}|")]:
         del st["items"][item_key]
+
+
+def policy_to_patterns(st, keys, label, now):
+    """Blocks at an address no client has, let go to Blocked Internal Traffic
+    Patterns (D-1160): their decisions go, so the next build hands their tries
+    to a pattern (bp_candidate)."""
+    for k in keys:
+        st["decisions"].pop(k, None)
+        st["row_picks"].pop(k, None)
+        st["nc_refs"].pop(k, None)
+    policy_message(st, now, f"{label}: no client has that address, so no rule can be made for it: "
+                            "it moved to Blocked Internal Traffic Patterns.")
 
 
 def policy_query(connection, since, day_start, where="", args=()):
@@ -1334,6 +1355,7 @@ def policy_review_units(data, now, traffic=None):
             continue
         label = pat["title"] if pat else f"{first['src']['name']} → {first['dst']['name']} · {first['port']}"
         units.append({"key": ukey, "keys": [c["key"] for c, _ in members], "label": label, "intent": intent,
+                      "handover": intent == "block" and all(policy_no_client_block(c) for c, _ in members),
                       "signals": signals, "score": (bool(signals[0].startswith("the router")), total / ((average or 0) + 0.5)),
                       "facts": {"key": ukey, "group": pat["title"] if pat else None, "cards": cards[:30],
                                 "your_decision": "Allow" if intent == "allow" else "Block",
@@ -1390,13 +1412,19 @@ def policy_review_due(now):
         return
     traffic = policy_review_traffic(now)
     units = policy_review_units(data, now, traffic)
+    # A Block at an address no client has goes to Blocked Internal Traffic
+    # Patterns, not to Claude and Review (D-1160).
+    handover = [u for u in units if u["handover"]]
+    units = [u for u in units if not u["handover"]]
     from assistant import claude_decided_queue
     asked = claude_decided_queue(units[:POLICY_REVIEW_MAX], now) if units else 0
     with policy_lock:
         st = policy_state_load()
+        for u in handover:
+            policy_to_patterns(st, u["keys"], u["label"], now)
         st["decided_review"] = {"day": today, "at": now, "changed": len(units), "asked": asked,
                                 "not_asked": max(0, len(units) - POLICY_REVIEW_MAX) if asked else len(units),
-                                "carried_on": 0, "reopened": [], "answered_at": None}
+                                "carried_on": 0, "reopened": [], "answered_at": None, "to_patterns": [u["label"] for u in handover]}
         dropped = policy_drop_quiet(st, traffic[3], now)
         if dropped:
             st["dropped"] = {"at": now, "labels": dropped}
@@ -1615,6 +1643,15 @@ def policy_flow_step(st, conns, now):
             continue
         if keys != f["keys"]:
             f["keys"], changed = keys, True
+        # A Block at an address no client has, in Review (reopened, sent
+        # back, or from before D-1160): nothing to do here, so it goes to
+        # Blocked Internal Traffic Patterns.
+        if (f["kind"] == "chose" and f["stage"] == "review" and all(decisions[k]["intent"] == "block" for k in keys)
+                and all(k in conns and policy_no_client_block(conns[k]) for k in keys)):
+            policy_to_patterns(st, keys, f["title"], now)
+            del st["flow"][fid]
+            changed = True
+            continue
         intent = {k: decisions[k]["intent"] for k in keys}
         want = lambda k: "allowed" if intent[k] == "allow" else "blocked"
         if f["kind"] == "internet":
