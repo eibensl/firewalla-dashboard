@@ -1191,7 +1191,7 @@ def rule_end(rule):
     activatedTime / timestamp), or None."""
     expire_ts = normalize_policy_number(rule.get("expireTs"))
     if expire_ts:
-        return expire_ts
+        return expire_ts / 1000 if expire_ts > 1e11 else expire_ts   # milliseconds, should the router send them
     expire = normalize_policy_number(rule.get("expire"))
     base = normalize_policy_number(rule.get("activatedTime")) or normalize_policy_number(rule.get("timestamp"))
     return base + expire if expire and base else None
@@ -1623,7 +1623,8 @@ def routes_read(system_data):
         if key.lower().endswith("vpnclientprofiles") and isinstance(value, list):
             for v in value:
                 if isinstance(v, dict):
-                    profiles.append({"kind": key[: -len("vpnClientProfiles")] or key, **{k: v.get(k) for k in ROUTE_VPN_SAFE_KEYS if k in v}})
+                    kind = key[: -len("vpnClientProfiles")] or key
+                    profiles.append({"kind": "OpenVPN" if kind.lower() in ("o", "ovpn") else kind, **{k: v.get(k) for k in ROUTE_VPN_SAFE_KEYS if k in v}})
     vpn_on = []
     on = lambda pol: isinstance(pol, dict) and isinstance(pol.get("vpnClient"), dict) and pol["vpnClient"].get("state") is True
     box = system_data.get("policy") if isinstance(system_data.get("policy"), dict) else {}
@@ -1661,9 +1662,13 @@ def publish_settings(system_data, now):
     raw_groups = system_data.get("tags") or {}
     if isinstance(raw_groups, list):
         raw_groups = {str(g.get("uid")): g for g in raw_groups if isinstance(g, dict)}
+    # Users too (Firewalla keeps them apart from groups, as userTags): a Wi-Fi
+    # network or personal key tied to a User skips Quarantine the same way.
+    users = system_data.get("userTags") if isinstance(system_data.get("userTags"), dict) else {}
     groups = {str(g.get("uid") or gid): {**settings_policy(g.get("policy")), "on": settings_on(g.get("policy")),
-                                         "wifi_networks": settings_group_ssids(g.get("policy"))}
-              for gid, g in raw_groups.items() if isinstance(g, dict)}
+                                         "wifi_networks": settings_group_ssids(g.get("policy")),
+                                         **({"user": str(g.get("name") or gid)} if gid in users and gid not in raw_groups else {})}
+              for gid, g in {**users, **raw_groups}.items() if isinstance(g, dict)}
     devices = {}
     for host in system_data.get("hosts") or []:
         if not isinstance(host, dict) or not host.get("mac"):

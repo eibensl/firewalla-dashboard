@@ -377,6 +377,7 @@ def both_wan_speedtest_scheduler():
     except Exception as exc:
         print("Speedtest restart seed error:", exc)
     tested = set()   # connections already tested in a cycle that then failed: left out of its retries
+    tested_since = [0]   # when the first of them was tested
     while True:
         try:
             now = time.time()
@@ -398,11 +399,17 @@ def both_wan_speedtest_scheduler():
                         # connections that failed only: one that was tested isn't
                         # tested again every 30 minutes while another keeps failing.
                         errors = []
+                        # A cycle that has kept failing for a whole interval starts over,
+                        # so the connections that work are tested again (28 Nov 2026).
+                        if tested and now - tested_since[0] >= SPEEDTEST_INTERVAL_SECONDS:
+                            tested.clear()
                         for index, (name, uuid) in enumerate(speedtest_wans):
                             if uuid in tested:
                                 continue
                             try:
                                 _run_native_speedtest(name, uuid)
+                                if not tested:
+                                    tested_since[0] = time.time()
                                 tested.add(uuid)
                             except Exception as exc:
                                 errors.append(f"{name}: {exc}")

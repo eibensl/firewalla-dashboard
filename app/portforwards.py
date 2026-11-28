@@ -93,12 +93,14 @@ def pf_port_in(spec, port):
     if not spec:
         return True
     try:
-        p = int(str(port).split("-")[0])
+        first, _, last = str(port).partition("-")
+        first, last = int(first), int(last or first)
     except ValueError:
         return True
+    # Any port of the forward (a forward of 8000-8010 was tried on 8000 only, 28 Nov 2026).
     for part in str(spec).replace(" ", "").split(","):
         low, _, high = part.partition("-")
-        if low.isdigit() and (not high or high.isdigit()) and int(low) <= p <= int(high or low):
+        if low.isdigit() and (not high or high.isdigit()) and int(low) <= last and first <= int(high or low):
             return True
     return False
 
@@ -116,11 +118,17 @@ def pf_blocked_by(m, sides, rules=None):
         if (r.get("direction") or "bidirection") not in ("inbound", "bidirection"):
             continue
         match = r.get("matching") or {}
-        full = match.get("kind") == "device_control"
+        # All of the internet: "All traffic", or a Block of Internet (the rule
+        # From Scratch has you make for "No internet"; 28 Nov 2026: it was
+        # listed as a part block and raised no FORWARD BLOCKED).
+        full = match.get("kind") in ("device_control", "internet") or r.get("type") == "internet"
         if not full and match.get("kind") in PF_LOCAL_KINDS:
             continue   # a rule between your own clients, not the internet
+        if not full and match.get("kind") == "target_list" and str(match.get("id") or "").startswith("TL-"):
+            continue   # one of your own target lists: your own clients' addresses, not the internet (28 Nov 2026)
         # "All traffic for" one client names it twice; for a group it says TAG (the group itself).
-        if not access_covers(r.get("applies_on"), side) or (full and match.get("id") != "TAG" and not access_covers(match.get("object"), side)):
+        if not access_covers(r.get("applies_on"), side) or (match.get("kind") == "device_control" and match.get("id") != "TAG"
+                                                             and not access_covers(match.get("object"), side)):
             continue
         proto = str(r.get("protocol") or "").lower()
         if proto and m["proto"] not in proto.replace(" ", "").split(","):
@@ -151,6 +159,10 @@ def pf_check(now=None):
     now = now or time.time()
     snap = pf_now()
     if snap is None:
+        # The changes waiting for Acknowledge still count (28 Nov 2026: after a
+        # restart they dropped out of Needs You until the router answered).
+        with pf_lock:
+            pf_summary(pf_load(), now)
         return
     sides = access_sides()[0]
     with pf_lock:
@@ -225,7 +237,10 @@ def pf_hits(m, row):
     """Is an inbound row traffic to forward m (its client, on its inside port)?"""
     mac, ip, port = str(row[0] or "").upper(), str(row[1] or ""), str(row[5] or "")
     to_port = str(m.get("to_port") or m["port"])
-    return ((m.get("to_mac") and mac == m["to_mac"]) or (m.get("to_ip") and ip == m["to_ip"])) and port in (to_port, str(m["port"]))
+    # Its own protocol (28 Nov 2026: TCP 443 and UDP 443 to one client each showed the other's traffic).
+    proto = str(row[4] or "").lower()
+    return (((m.get("to_mac") and mac == m["to_mac"]) or (m.get("to_ip") and ip == m["to_ip"])) and port in (to_port, str(m["port"]))
+            and (not proto or proto == m["proto"]))
 
 
 def pf_row(r):

@@ -349,7 +349,10 @@
         return head && body ? { heads: [...head.children], body, rows: [...body.children], cells: r => r.children } : null;
     }
     function sortKeyOf(table, parts) {
-        const heading = table.closest("section, dialog")?.querySelector("h2, h3")?.textContent || "";
+        // The heading's own first words: not a count after them ("Knowledge Base · 10 entries") and not its "?"
+        // help link (28 Nov 2026: with either, the key changed and the table's saved widths, sort and filters were lost).
+        const h = table.closest("section, dialog")?.querySelector("h2, h3");
+        const heading = ((h?.firstChild?.nodeType === Node.TEXT_NODE ? h.firstChild.nodeValue : h?.textContent) || "").replace(/\s*[·(].*$/s, "").replace(/\?\s*$/, "");
         return `${state.page}|${heading.trim()}|${parts.heads.map(h => h.textContent.replace(/[▲▼\d]+$/, "").trim()).join("/")}`;
     }
     // While the pointer is over a table its rows stay where they are: a
@@ -603,7 +606,7 @@
         const page = (document.title || "Dashboard").split(" · ")[0];
         const box = table.closest("section, dialog");
         const heading = (box?.tagName === "DIALOG" ? $("infoTitle")?.textContent : box?.querySelector("h2, h3")?.textContent) || "";
-        const clean = heading.replace(/\s+/g, " ").replace(/·.*$/, "").trim();
+        const clean = heading.replace(/\s+/g, " ").replace(/·.*$/, "").replace(/\?\s*$/, "").trim();   // without the "?" help link
         return clean && clean !== page ? `${page} — ${clean}` : page;
     }
     // ---- Excel: a real .xlsx (zip of a few XML files, stored) ----
@@ -1279,7 +1282,7 @@
     // from links; their * marks leave the menu with them. Remembered per
     // browser, so the owner's own browser keeps the full menu.
     const EASY_KEY = "firewallaEasyMode";
-    const EASY_PAGES = new Set(["status", "internet", "network", "netmanager",
+    const EASY_PAGES = new Set(["credits", "status", "internet", "network", "netmanager",
         "devices", "wifi", "wired", "groups", "onboarding", "offboarding", "trafficpath", "rules", "howto",
         "flows", "alarms", "sitetest", "activity", "questions", "settings"]);
     const easyMode = () => { try { return localStorage.getItem(EASY_KEY) === "1"; } catch (_) { return false; } };
@@ -2381,7 +2384,7 @@
     // Every page file's number, not engine.js's alone (24 Nov 2026: 49 changes
     // that day touched the page files and 3 of them moved engine.js's number,
     // so an open tab kept its old pages with no bar).
-    const versionsIn = text => [...text.matchAll(/(style\.css|cards\.js|views\.js|engine\.js)\?v=(\d+)/g)].map(m => m[1] + " " + m[2]).sort().join(", ");
+    const versionsIn = text => [...text.matchAll(/(style\.css|cards\.js|views\.js|help\.js|engine\.js)\?v=(\d+)/g)].map(m => m[1] + " " + m[2]).sort().join(", ");
     const LOADED_VERSION = versionsIn([...document.querySelectorAll('script[src], link[rel="stylesheet"]')].map(el => el.src || el.href).join(" ")) || null;
 
     async function checkForUpdate() {

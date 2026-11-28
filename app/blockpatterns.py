@@ -209,6 +209,7 @@ def bp_absorb(cards, now=None, elsewhere=()):
         # What a pattern already collects: its own sources and addresses
         # first, then by its scope (the rest of its sources' groups).
         groups = bp_groups()
+        taken = {}   # connection -> the pattern that took it in this build
         for p in pats.values():
             bp_scope(p, groups)
         for c in list(left.values()):
@@ -216,6 +217,7 @@ def bp_absorb(cards, now=None, elsewhere=()):
                       if p["kind"] == kind and bp_takes(p, c, groups, wide)), None)
             if p:
                 bp_add_card(p, c, now)
+                taken[c["key"]] = p["id"]
                 del left[c["key"]]
         # New patterns: a search first (a sweep of empty addresses is one
         # search, not a stale address each), then a port scan, then a stale address.
@@ -242,6 +244,18 @@ def bp_absorb(cards, now=None, elsewhere=()):
                 found.append(bp_new(st, "stale", cs, now))
                 for c in cs:
                     left.pop(c["key"], None)
+        # One place per connection (D-1107; 28 Nov 2026: a pattern kept a
+        # connection it no longer takes, say after its client changed group,
+        # while New Connections showed it too, and a Stale Address connection
+        # a Search later took sat in both patterns, counted twice).
+        for p in found:
+            taken.update({k: p["id"] for k in p["cards"]})
+        for p in pats.values():
+            out = [k for k in p["cards"] if k in left or taken.get(k, p["id"]) != p["id"]]
+            for k in out:
+                del p["cards"][k]
+            if out:
+                bp_note(p, now, f"{len(out)} connection{'s' if len(out) != 1 else ''} left it: shown on New Connections or under another pattern.")
         bp_statuses(st, now)
         ask = bp_claude_due(st, now)
         bp_save(st)

@@ -7,7 +7,7 @@
     const pages = {
         status: ["Answers: is anything down right now?",
             "The banner at the top is green when all is well; amber or red names what isn't. Click it to jump there.",
-            "Needs You lists everything waiting for you, from every page, newest first.",
+            "Needs You lists everything waiting for you, from every page, under its menu heading: red first, then the longest waiting.",
             "Below: the internet, your equipment, and each page at a glance.",
             "Start here every day."],
         policy: ["Answers: is traffic between your own clients what you want?",
@@ -170,7 +170,7 @@
     // bullets on how to use that section. Only sections with something to do.
     const sections = {
         status: {
-            "Needs You": ["Everything waiting for you, from every page, newest first.",
+            "Needs You": ["Everything waiting for you, from every page, under its menu heading: red first, then the longest waiting.",
                 "Red: new since you last looked at its page. Yellow: seen, still open.",
                 "Click a row to go to it; some can be acknowledged right here."],
         },
@@ -252,7 +252,7 @@
                 "When one joins it lands in Quarantine: Onboard it and say it is this planned client; its Needs come along."],
             "In Quarantine": ["New clients, fenced off from the internet and your other clients.",
                 "Press Onboard on one to set it up.",
-                "A Wi-Fi network tied to a group sends its new clients straight into that group: they skip Quarantine and don't show here (the Quarantine Check names any)."],
+                "A Wi-Fi network tied to a group sends its new clients straight into that group: they skip Quarantine (the Quarantine Check names any)."],
             "Quarantine Check": ["Checked every minute: Quarantine on for every network, its two blocking rules, VqLAN and Isolation, and any Wi-Fi network tied to a group.",
                 "Each problem shows in Needs You and the menu's * until it is fixed, then clears itself.",
                 "Acknowledge one you know about; it counts again if it is fixed and comes back."],

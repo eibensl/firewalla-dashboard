@@ -21,7 +21,7 @@ import os
 import threading
 import time
 
-from core import app, policy_read_json, state
+from core import app, policy_read_json, router_ready, state
 from access import (
     access_isolated, access_local_rows, access_local_rules, access_paused, access_rule_text,
     access_sides, check_local_access,
@@ -143,7 +143,14 @@ def accuracy_worker():
     # First report a few minutes after a start, so the router reads are in.
     time.sleep(180)
     while True:
-        accuracy_run()
+        # Not before the router is read (an empty report stood in for today's
+        # for an hour), and a fault in one run doesn't stop the next (28 Nov 2026).
+        while not router_ready():
+            time.sleep(30)
+        try:
+            accuracy_run()
+        except Exception as exc:
+            print("Model accuracy error:", exc)
         time.sleep(ACCURACY_EVERY)
 
 

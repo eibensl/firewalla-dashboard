@@ -1308,6 +1308,9 @@ def switch_status_worker():
                     port_record["direct_client_count"] = 0
                 for neighbor in switch.get("lldps") or []:
 
+                    if not isinstance(neighbor, dict):
+                        continue   # an odd record never stops the collector (28 Nov 2026)
+
                     chassis_id = normalize_identifier(neighbor.get("chassis_id"))
 
                     lldp_port = neighbor.get("port")
@@ -1415,6 +1418,9 @@ def switch_status_worker():
                 learned_macs = switch.get("mac_addresses") or []
 
                 for learned in learned_macs:
+
+                    if not isinstance(learned, dict):
+                        continue
 
                     mac = learned.get("mac")
 
@@ -1957,6 +1963,7 @@ def equipment_health_observe(ap_raw, switch_raw, ap_norm, assets):
         elif st.get("ap_name"):
             by_name[st["ap_name"]] += 1
     try:
+        failed = []   # the units whose check raised in this pass
         with eh_lock, eh_db() as c:
             seen, raw_by_uid = set(), {}
             removed = eh_meta(c, EH_REMOVED_KEY) or {}
@@ -2002,6 +2009,7 @@ def equipment_health_observe(ap_raw, switch_raw, ap_norm, assets):
                             hist.append((now, eh["ap_clients"][uid]))
                             del hist[:-20]   # 20 readings, 2 s apart
                     except Exception as exc:
+                        failed.append(f"{uid}: {exc}")
                         log_repeat("observe-" + uid, f"Equipment health error ({uid}): {exc}")
             # A unit the controller stops listing (while it lists the others).
             if seen:
@@ -2020,12 +2028,16 @@ def equipment_health_observe(ap_raw, switch_raw, ap_norm, assets):
                 try:   # one unit's fault never freezes the others (22 Nov 2026)
                     eh_verdict(c, kind, uid, raw_by_uid.get(uid) or {}, norm, now, devices)
                 except Exception as exc:
+                    failed.append(f"{unit.get('name') or uid}: {exc}")
                     log_repeat("verdict-" + uid, f"Equipment verdict error ({unit.get('name')}): {exc}")
             eh_router_pass(c, now)
             eh_raw_sample(ap_raw, switch_raw, now)
         # For Settings › Dashboard Health (27 Nov 2026: a pass that failed was
         # only a line in the log, while every unit kept its last verdict).
-        state["equipment_health_observe"] = {"at": now, "error": None}
+        # A unit whose own check raised keeps its last verdict: said here too
+        # (28 Nov 2026: the line stayed green when every unit's check failed).
+        state["equipment_health_observe"] = {"at": now, "error": (f"{len(failed)} unit{'s' if len(failed) != 1 else ''} could not be checked "
+                                                                  f"({failed[0]})"[:200] if failed else None)}
     except Exception as exc:
         print("Equipment health error:", exc)
         state["equipment_health_observe"] = {"at": (state.get("equipment_health_observe") or {}).get("at"), "error": str(exc)[:200]}
@@ -3688,7 +3700,15 @@ def eh_router_checks(c, unit, now):
         if rec.get(key) != value:
             rec[key] = value
             eh["look_dirty"] = True
-    note("tunnel", tunnel_ok, "link", lambda was: "up" if was else "down", "up" if tunnel_ok else "down")
+    # Down only once it has been down for the 6 s the verdict waits too (28 Nov
+    # 2026: every two-second reconnect of the live stream was recorded, and the
+    # History read "the dashboard lost touch with it 147 times").
+    if tunnel_ok:
+        rec.pop("tunnel_down_at", None)
+    else:
+        rec.setdefault("tunnel_down_at", now)
+    tunnel_steady = tunnel_ok or now - rec["tunnel_down_at"] < EH_FAIL_HOLD
+    note("tunnel", tunnel_steady, "link", lambda was: "up" if was else "down", "up" if tunnel_steady else "down")
     # 5 GHz DFS for every access point (D-996): off, the APs leave saved DFS
     # channels (52-144) for others, as they did before 24 Nov 2026.
     wifi = state.get("wifi_settings") or {}
@@ -3814,8 +3834,11 @@ def eh_router_verdict(c, now):
         said = []
         for ch in bad:
             if ch["key"] == "tunnel":
-                said.append("the dashboard can't reach it (" + ", ".join(x for x in ("Firewalla's cloud still sees it" if not held("cloud", 1) else "",
-                            "traffic still flows" if not held("routing", 1) else "") if x) + ")")
+                # Each said only when its check really holds (28 Nov 2026: one not
+                # measured yet, or never, read as "still").
+                holds = lambda key: any(c_["key"] == key and c_["ok"] is True for c_ in checks)
+                signs = [x for x in ("Firewalla's cloud still sees it" if holds("cloud") else "", "traffic still flows" if holds("routing") else "") if x]
+                said.append("the dashboard can't reach it" + (" (" + ", ".join(signs) + ")" if signs else ""))
             else:
                 said += eh_short_router(ch)
         wan_checks = [ch for ch in checks if ch["key"].startswith("wan_")]
@@ -4296,7 +4319,10 @@ def equipment_health_worker():
         # afresh. Done once per EH_ASSESS_VERSION.
         if (eh_meta(c, "assess_version") or 1) < EH_ASSESS_VERSION:
             for r in c.execute("SELECT id FROM incidents WHERE ended IS NOT NULL").fetchall():
-                eh_assess(c, r["id"])
+                try:   # one incident that can't be assessed must not stop the worker at every start (24 Nov 2026's fault)
+                    eh_assess(c, r["id"])
+                except Exception as exc:
+                    print("Equipment health: incident", r["id"], "could not be assessed again:", exc)
             for p in c.execute("SELECT id, incidents FROM patterns").fetchall():
                 ids = json.loads(p["incidents"] or "[]")
                 if ids and not c.execute(f"SELECT 1 FROM incidents WHERE routine=0 AND id IN ({','.join('?' * len(ids))})", ids).fetchone():

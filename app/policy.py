@@ -719,7 +719,10 @@ def policy_build(now=None):
             # records, policy_summary_only) is counted as blocked tries on the
             # cards too, as by the violation check (owner, 19 Nov 2026; D-916:
             # 23 Nov, Tapo cameras -> Phone B read "13% let through").
-            if policy_summary_only(p):
+            # Only where your rules block the pair (28 Nov 2026: after a Block was
+            # changed to Allow, a quiet pair's first small allowed records were
+            # turned into blocked tries, a false "the router blocked some").
+            if p["rules"] != "allowed" and policy_summary_only(p):
                 n, n_24h = p["allowed_flows"], c["allowed_24h"]
                 p.update(allowed_flows=0, blocked_flows=p["blocked_flows"] + n, summary_lines=n,
                          last_blocked=max(p["last_blocked"], p["last_allowed"]), last_allowed=0)
@@ -853,6 +856,11 @@ def policy_build(now=None):
             return None
         good, bad = ("last_allowed", "last_blocked") if c["rules"] == "allowed" else ("last_blocked", "last_allowed")
         if any((p[bad] or 0) > at for p in c["pair_list"]):
+            return None
+        # A row with no try that went the other way saw no change: a Block paused
+        # for ten minutes and resumed flips twice, and rows whose tries were all
+        # blocked read "was Allow, now Block" (28 Nov 2026).
+        if not any(0 < (p[bad] or 0) <= at for p in c["pair_list"]):
             return None
         return {"at": at, "was": "blocked" if c["rules"] == "allowed" else "allowed", "now": c["rules"],
                 "by": (c["pair_list"][0].get("deciding") or {}).get("text"), "proved": any((p[good] or 0) > at for p in c["pair_list"])}

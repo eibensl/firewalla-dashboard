@@ -23,7 +23,7 @@ import time
 
 from fastapi import Body
 
-from core import Fields, app, policy_read_json, router_ready, state
+from core import Fields, INTERFACE_METADATA, app, policy_read_json, router_ready, state
 from router import feature_settings
 from access import access_rule_text, access_sides
 
@@ -72,7 +72,10 @@ def route_rule_words(r):
     via = r.get("wanUUID") or r.get("wan") or r.get("vpnProfile") or r.get("profileId") or r.get("routeIntf") or r.get("intf") or "?"
     strict = r.get("routeType")
     who = ", ".join(f"{k}: {r.get(k)}" for k in ("scope", "tag", "intfs", "guids") if r.get(k)) or "everyone"
-    return (f"rule #{r.get('pid')}: {r.get('target') or 'all traffic'} for {who} → {route_wan(via) if str(via).startswith('eth') else via}"
+    # The way out by its name: a connection's interface ("eth1") or its network id (28 Nov 2026: an id was shown as it is).
+    known = next((meta for uuid, meta in INTERFACE_METADATA.items() if str(via) in (uuid, meta.get("interface"))), None)
+    via_name = route_wan(via) if str(via).startswith("eth") else (known.get("display_name") or via) if known else via
+    return (f"rule #{r.get('pid')}: {r.get('target') or 'all traffic'} for {who} → {via_name}"
             + (f" ({'blocked if that way is down' if strict == 'hard' else 'falls back if that way is down' if strict == 'soft' else strict})" if strict else ""))
 
 
@@ -81,7 +84,7 @@ def routes_now():
     r = feature_settings.get("routes")
     if not r or not r.get("read") or not router_ready():
         return None
-    rules = {str(x.get("pid")): {k: x.get(k) for k in sorted(x) if k not in ("hitCount", "lastHitTs", "updateTime", "timestamp", "hit_count", "last_hit_ts")}
+    rules = {str(x.get("pid")): {k: x.get(k) for k in sorted(x) if k not in ("hitCount", "lastHitTs", "lastHitFlow", "statsResetTs", "updateTime", "updatedTime", "timestamp", "hit_count", "last_hit_ts")}
              for x in r["rules"]}
     return {"default": r["default"], "other": {**r["other"], **({"global": r["global_other"]} if r["global_other"] else {})}, "mroute": r["mroute"],
             "wan_groups": r["wan_groups"], "rules": rules,
@@ -100,6 +103,8 @@ def routes_check(now=None):
     now = now or time.time()
     snap = routes_now()
     if snap is None:
+        with routes_lock:   # as Port Forwards: the changes waiting still count
+            routes_summary(routes_load(), now)
         return
     sides, groups = access_sides()
     with routes_lock:

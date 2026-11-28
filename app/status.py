@@ -1085,7 +1085,11 @@ def wan_uptime_worker():
                 except StateFileError:
                     pass
             wans = (state.get("internet") or {}).get("wans") or {}
-            if wans and wan_uptime_record(wans, time.time()) and readable:
+            # Only while the router is being read: its last answer stays in place
+            # when it can't be, and counted as up (28 Nov 2026). Not looked =
+            # a gap, as when the dashboard is off.
+            fresh = time.time() - ((state.get("internet") or {}).get("updated_at") or 0) < 120
+            if wans and fresh and wan_uptime_record(wans, time.time()) and readable:
                 with wan_uptime_lock:
                     text = json.dumps(wan_uptime)
                 temporary = WAN_UPTIME_FILE + ".tmp"
@@ -1872,8 +1876,10 @@ def dashboard_health(now):
     return [
         {"name": "Router (SSH tunnel, live statistics)", "ok": bool(state.get("connected")) and not (state.get("live_stats_health") or {}).get("stale"),
          "detail": f"last data {_ago(now, state.get('last_update'))}" if state.get("connected") else "not connected"},
-        {"name": "Local traffic (router history)", "ok": (state.get("local_history") or {}).get("mode") == "history",
+        {"name": "Local traffic (router history)", "ok": (state.get("local_history") or {}).get("mode") == "history"
+                                                         and not (state.get("local_history") or {}).get("holes_error"),
          "detail": (lambda h: f"last read {_ago(now, h.get('read_at'))} · {h.get('last_flows', 0)} flows"
+                    + (" · a gap from an earlier outage can't be read yet (given up after a day)" if h.get("holes_error") else "")
                     if h.get("mode") == "history" else
                     f"using the live stream only (misses about a third) · {h.get('error') or 'starting'}")(state.get("local_history") or {})},
         {"name": "Switch live metrics", "ok": (state.get("switch_fast_metrics_health") or {}).get("healthy") is not False,

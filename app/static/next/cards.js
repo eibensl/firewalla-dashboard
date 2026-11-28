@@ -2828,7 +2828,7 @@
         // "cards" (the old card catalogue) opens Settings (engine PAGE_ALIASES).
         { id: "questions", label: "Questions", icon: "help-bubble", view: "questions", subtitle: "What you ask Claude here, with the answers · a question about an item stays on that item" },
         { id: "knowledge", label: "Knowledge Base", icon: "open-book", view: "knowledge", subtitle: "What you've settled about your network · one short entry each, no history · Claude reads these as known facts" },
-        { id: "credits", label: "Credits and Licences", icon: "open-book", view: "credits", subtitle: "The software, lists and services this dashboard uses, and their licences" },
+        { id: "credits", label: "Credits and Licences", icon: "open-book", view: "credits", hidden: true, subtitle: "The software, lists and services this dashboard uses, and their licences" },
         { id: "settings", label: "Settings", icon: "sliders", view: "settings", subtitle: "The dashboard's own health · Claude, the daily digest, owner lists, data on the NAS" }
     ];
 

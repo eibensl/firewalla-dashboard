@@ -1918,6 +1918,16 @@ def howto_asked_set(port, suffix):
     return set(howto_suffix_ends(suffix)[0].split(":", 1)[1].split(","))
 
 
+def howto_ports_real(text):
+    """Every number 1 to 65535, every range low to high (28 Nov 2026:
+    "70000" and "9999-1" were taken as they were)."""
+    for part in str(text).split(","):
+        low, _, high = part.partition("-")
+        if not (1 <= int(low) <= int(high or low) <= 65535):
+            return False
+    return True
+
+
 def howto_port(proto, port):
     """(checker port or None, list-line suffix, words). proto "mixed" (owner,
     27 Nov 2026, D-1116: a Need's TCP 445 and UDP 137 are one change) takes
@@ -1928,7 +1938,7 @@ def howto_port(proto, port):
         parts = {}
         for part in port.split(";"):
             p, _, nums = part.partition(":")
-            if p in ("tcp", "udp") and re.fullmatch(HOWTO_PORT_LIST, nums):
+            if p in ("tcp", "udp") and re.fullmatch(HOWTO_PORT_LIST, nums) and howto_ports_real(nums):
                 parts[p] = ",".join(dict.fromkeys((parts.get(p, "") + "," + nums).strip(",").split(",")))
         if len(parts) == 1:
             return howto_port(*next(iter(parts.items())))
@@ -1943,7 +1953,7 @@ def howto_port(proto, port):
     # TCP or UDP with no port: every port of that protocol only (18 Nov 2026:
     # it was checked, and listed, as every protocol, so a TCP-only list looked
     # like it opened UDP too).
-    if not re.fullmatch(r"\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*", port):
+    if not re.fullmatch(r"\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*", port) or not howto_ports_real(port):
         return (proto, "any"), f",{proto}:1-65535", f"every {proto.upper()} port"
     # A port, a range, or several: "445", "8000-8100", "80,443,8000-8100".
     # The rule checker tries the first one.
@@ -1991,7 +2001,15 @@ def howto_asked_probes(port, suffix, want=None, rules=()):
         for p, n in named:
             if (p, n) not in out and any(sp == p and low < n < high for sp, low, high in spans):
                 out.append((p, n))
-    return out[:HOWTO_PROBES_MAX] or [port]
+    if len(out) > HOWTO_PROBES_MAX:
+        # Each protocol asked for in turn (28 Nov 2026: the first 12 were taken,
+        # so 12 TCP ports and UDP 137 were checked on TCP alone).
+        by_proto = {}
+        for p in out:
+            by_proto.setdefault(p[0], []).append(p)
+        take = [p for i in range(HOWTO_PROBES_MAX) for ps in by_proto.values() for p in ps[i:i + 1]][:HOWTO_PROBES_MAX]
+        out = [p for p in out if p in take]
+    return out or [port]
 
 
 def howto_rule_ports(rule):
@@ -2131,6 +2149,8 @@ def howto_existing_list(unit, action, direction, suffix="", ips=()):
     for r in (state.get("policy_rules") or {}).get("rules") or []:
         if r.get("disabled") is True or r.get("action") != action or access_target_list_side(r) != "matching":
             continue
+        if r.get("schedule"):
+            continue   # its list opens only in the rule's hours: "no new rule is needed" would be untrue (28 Nov 2026)
         on = r.get("applies_on") or {}
         if on.get("kind") == unit["kind"] and str(on.get("id")).upper() == str(unit["id"]).upper() \
                 and (r.get("direction") or "bidirection") == direction:
@@ -2193,6 +2213,8 @@ def howto_line_parts(line):
 def howto_port_in(number, ports):
     """Is this port (or range) in a line's ports, as a number or inside a range there?"""
     lo, _, hi = str(number).partition("-")
+    if not lo.strip().isdigit() or not (hi or lo).strip().isdigit():
+        return False   # a line whose port isn't a number (28 Nov 2026: it raised, and Show Me How answered an error on every look)
     lo, hi = int(lo), int(hi or lo)
     for p in ports:
         a, _, b = p.partition("-")
@@ -2241,6 +2263,8 @@ def howto_lines_with(targets, lines):
         base = edits.get(old, str(old).strip())
         a, p, have = howto_line_parts(base)
         merged = sorted(dict.fromkeys(have + [x for x in ports if not howto_port_in(x, have)]), key=order)
+        # A range that holds another entry says it already ("1-65535,445" is "1-65535").
+        merged = [x for x in merged if not any(y != x and howto_port_in(x, [y]) for y in merged)]
         edits[old] = f"{base.split(',')[0]},{base.split(',', 1)[1].partition(':')[0]}:{','.join(merged)}"
     return list(edits.items()), adds
 
@@ -2554,6 +2578,14 @@ def howto_matching(rule):
     return (label.partition(":")[0].strip() or "Target"), (m.get("name") or mid or label)
 
 
+def howto_schedule_words(rule):
+    """A rule's Schedule as a step writes it: "Always", or its hours (D-1146;
+    28 Nov 2026: a copy of a scheduled rule was written with Always, so the
+    new group would have had it all day)."""
+    text = str((rule.get("schedule") or {}).get("text") or "")
+    return text.replace("Scheduled: ", "", 1) if text else "Always"
+
+
 def howto_rule_step(rule, old_name, new_name, on_side, moving):
     """Making a copy of a rule for a new group, as a step that stands on its
     own (owner, 23 Nov 2026: no "like G06" or "the same as #943"; every value
@@ -2581,7 +2613,7 @@ def howto_rule_step(rule, old_name, new_name, on_side, moving):
     if on_side:
         title = f"Create the rule \"{name}\": {action.title()} {menu} {value} On \"{new_name}\""
         fields = [["Name", name, name], ["Action", action.title(), None], ["Matching", f"{menu} › {value}", value],
-                  ["On", f"FWG Pro (Router) + {new_name}", None], ["Direction", dir_words, None], ["Schedule", "Always", None]]
+                  ["On", f"FWG Pro (Router) + {new_name}", None], ["Direction", dir_words, None], ["Schedule", howto_schedule_words(rule), None]]
         app = howto_app("rule", name=name, action=action, matching_path=f"Set a target › {menu} › {value}", matching_label=menu,
                         matching_value=value, target=f"{menu} {value}", list=menu == "Target List",
                         on_kind="group", on=new_name, direction=direction)
@@ -2590,12 +2622,13 @@ def howto_rule_step(rule, old_name, new_name, on_side, moving):
         on_name = on.get("name") or on.get("id") or "its scope"
         title = f"Create the rule \"{name}\": {action.title()} On {on_name}, Matching the group \"{new_name}\""
         fields = [["Name", name, name], ["Action", action.title(), None], ["Matching", f"Group › {new_name}", None],
-                  ["On", f"FWG Pro (Router) + {on_name}", None], ["Direction", dir_words, None], ["Schedule", "Always", None]]
+                  ["On", f"FWG Pro (Router) + {on_name}", None], ["Direction", dir_words, None], ["Schedule", howto_schedule_words(rule), None]]
         app = {"note": f"Only in the Firewalla app: Rules › Add Rule, ACTION {action.title()}, MATCHING Device › the group {new_name}, ON {on_name}."}
     far = rule.get("matching" if on_side else "applies_on") or {}
     return {"title": title, "copy": True, "msp": {"path": ["Rules", "Create Rule"], "fields": fields}, "app": app,
             "note": "Then Create." + (" Direction appears once Matching is set." if on_side else "")
                     + (f" Limit it to {limit}: rule #{rule.get('pid')}, which it copies, is." if limit else "")
+                    + (f" Give it the same schedule as rule #{rule.get('pid')}: {howto_schedule_words(rule)}." if rule.get("schedule") else "")
                     + f" ({old_name} keeps its own rule; this one is for \"{new_name}\".)",
             "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{name}\".",
             # Seen once the new group has this rule: same action, the group
@@ -2620,11 +2653,12 @@ def howto_list_copy_steps(rule, lname, lines, new_name):
              "copy": True, "msp": {"path": ["Rules", "Create Rule"], "fields": [
                  ["Name", lname, lname], ["Action", action.title(), None], ["Matching", f"Target List › {lname}", None],
                  ["On", f"FWG Pro (Router) + {new_name}", None], ["Direction", {"outbound": "Outbound only", "inbound": "Inbound only"}.get(rule.get("direction"), "Bi-directional"), None],
-                 ["Schedule", "Always", None]]},
+                 ["Schedule", howto_schedule_words(rule), None]]},
              "app": howto_app("rule", name=lname, action=action, matching_path=f"Set a target › Target List › {lname}",
                               matching_label="Target List", matching_value=lname, target=f"Target List {lname}", list=True,
                               on_kind="group", on=new_name, direction=rule.get("direction") or "bidirection"),
-             "note": "Then Create.", "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{lname}\".",
+             "note": "Then Create." + (f" Give it the same schedule as rule #{rule.get('pid')}: {howto_schedule_words(rule)}." if rule.get("schedule") else ""),
+             "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{lname}\".",
              "watch": {"kind": "rule", "action": action, "on": ["group", "*"], "list": lname}}]
 
 
@@ -3333,9 +3367,13 @@ def howto_side_pairs(fix, rules, sides, skip):
                         have = ports.setdefault(k, [])
                         have.extend(p for p in named if p not in have)
     moved = (fix.get("groups") or {}).get("move") or {}
+    # (28 Nov 2026: a way that turns Monitoring back on, or Emergency Access
+    # off, wasn't among these, so the client's other pairs, which your rules,
+    # VqLAN and Isolation decide again, were never listed.)
     for m, label in [(m, f"{sides[m]['name']} moves to a new group") for m in moved if m in sides] \
             + [(m, f"Isolation off on {sides[m]['name']}") for m in fix.get("unisolate") or () if m in sides] \
-            + [(m, f"Isolation on {sides[m]['name']}") for m in fix.get("isolate") or () if m in sides]:
+            + [(m, f"Isolation on {sides[m]['name']}") for m in fix.get("isolate") or () if m in sides] \
+            + [(m, f"Firewalla enforces your rules for {sides[m]['name']} again") for m in fix.get("unpause") or () if m in sides]:
         for x in sides:
             if x != m:
                 cause.setdefault((m, x), label)
@@ -3652,6 +3690,37 @@ def howto_keep(fix, idx, let, rules, groups, pairs, probes, iso, want, sides, pa
 HOWTO_EXPECT_MAX = 1000   # most pairs a change's before-and-after check records
 
 
+def howto_asked_more(fix, rules, groups, pairs, probes, iso, sides, paused):
+    """Between the pairs asked for, the ports that change although they
+    weren't asked: tried on every port the way's own rules and lists name
+    for the pair, and on a port nothing names (28 Nov 2026: only the asked
+    ports were tried, so "A group of their own" could wake a copied rule
+    that did nothing inside the old group, or cut a client off from its old
+    group's other ports, and still read "only them"). -> [text], at most 4,
+    and how many there are."""
+    trial, t_groups, moved, t_iso, trial_paused = howto_trial(fix, rules, groups, sides, iso, paused)
+    # Every port the way's rules and lists name (a rule On a group the way
+    # makes has no members yet, so the ports aren't sorted by pair).
+    # The way's own first, then your other rules' (one that did nothing inside
+    # an isolated group applies once the client is out of it).
+    named = []
+    for r in fix["add"] + list(fix["replace"].values()) + [r for r in rules if r.get("disabled") is not True]:
+        named += [p for p in howto_rule_ports(r) if p not in named]
+    whole = {p[0] for p in probes if p and p[1] == "any"}   # a protocol asked for on every port
+    out = []
+    for a, b in pairs[:HOWTO_MAX_PAIRS]:
+        ma, mb = moved(a, b)
+        for p in named[:4 * HOWTO_PROBES_MAX] + list(HOWTO_REST_PORTS):
+            if p in probes or p[0] in whole:
+                continue
+            before = check_local_access(a, b, groups, rules, port=p, isolated=iso, paused=paused)["verdict"]
+            after = check_local_access(ma, mb, t_groups, trial, port=p, isolated=t_iso, paused=trial_paused)["verdict"]
+            if before != after:
+                out.append(f"{a['name']} → {b['name']} {p[0].upper()} {p[1] if p not in HOWTO_REST_PORTS else 'other ports'}: {before} → {after}")
+                break
+    return out[:4], len(out)
+
+
 def howto_expect(fix, rules, groups, pairs, probes, iso, sides, paused):
     """Before-and-after check, part 1 (part 4 of the safety plan, 24 Nov
     2026): every pair the way touches (the pairs asked for and every other
@@ -3673,6 +3742,44 @@ def howto_expect(fix, rules, groups, pairs, probes, iso, sides, paused):
         out.append({"a": a["mac"], "b": b["mac"], "an": a["name"], "bn": b["name"], "ports": [list(p) if p else None for p in ports],
                     "before": [check_local_access(a, b, groups, rules, port=p, isolated=iso, paused=paused)["verdict"] for p in ports],
                     "expect": [check_local_access(ma, mb, t_groups, trial, port=p, isolated=t_iso, paused=trial_paused)["verdict"] for p in ports]})
+    return out
+
+
+def howto_expect_join(parts):
+    """The expectations of several ways done together (the two directions of
+    "both ways", the rows of a Need) as one: each records what every pair it
+    touches should be after that way alone, so a pair one way leaves as it
+    is and another changes was listed twice, with two answers, and a change
+    done right read "aren't as expected" (28 Nov 2026). A change wins over
+    "as today"; a port two ways change differently is left out. A way that
+    doesn't name a port speaks for it through its "other ports" answer (an
+    Allowed Devices entry opens every port, though it was tried on few)."""
+    rows = {}
+    for e in parts or []:
+        row = rows.setdefault((e["a"], e["b"]), {"a": e["a"], "b": e["b"], "an": e["an"], "bn": e["bn"], "ports": {}, "says": []})
+        said = {}
+        for port, before, want in zip(e.get("ports") or [], e.get("before") or [], e.get("expect") or []):
+            key = tuple(port) if port else None
+            said[key] = (before, want)
+            row["ports"].setdefault(key, (port, before))
+        row["says"].append(said)
+    rest = {p[0]: p for p in HOWTO_REST_PORTS}
+    out = []
+    for row in rows.values():
+        ports, before, expect = [], [], []
+        for key, (port, was) in row["ports"].items():
+            wants = set()
+            for said in row["says"]:
+                b, w = said.get(key) or (said.get(rest.get(key[0])) if key and isinstance(key[1], int) else None) or (None, None)
+                if w is not None and w != b:
+                    wants.add(w)
+            if len(wants) > 1:
+                continue
+            ports.append(port)
+            before.append(was)
+            expect.append(wants.pop() if wants else was)
+        if ports:
+            out.append({"a": row["a"], "b": row["b"], "an": row["an"], "bn": row["bn"], "ports": ports, "before": before, "expect": expect})
     return out
 
 
@@ -3834,6 +3941,12 @@ def howto_direction(act, a_refs, b_refs, port, suffix, words, sides, groups, rul
         for f in fixes:
             howto_keep(f, idx, let, rules, groups, pairs, probes, iso, want, sides, paused, both, before_cache, suffix, words, today_cache)
             howto_lookalike_notes(f)
+            if probes and probes[0] and not f.get("broader") and f["result"]["ok"]:
+                more, count = howto_asked_more(f, rules, groups, pairs, probes, iso, sides, paused)
+                if more:
+                    f["broader"] = True
+                    f["detail"] = (f.get("detail") or "") + " · it also changes ports you didn't ask for between them: " + "; ".join(more) \
+                        + (f"; and {count - len(more)} more" if count > len(more) else "")
             if model:   # I'm Doing This: what every pair it touches should be afterwards (part 4)
                 f["expect"] = howto_expect(f, rules, groups, pairs, probes, iso, sides, paused)
                 # What the way changes, for a caller that adds ways together (Client Onboarding).
@@ -4254,14 +4367,14 @@ def howto_request_steps(req, chosen):
                     "Look at the ways again and tick one." if want else "Tick one of the ways under How To Make It True first.")
         picked.append((fix or {}).get("id"))
         expect += (fix or {}).get("expect") or []
-        for s in (fix or {}).get("steps") or []:
+        for s in howto_renumber_lists((fix or {}).get("steps") or [], steps):
             # The whole step, saved (owner, 23 Nov 2026): the plan is worked out
             # again from the network as it is, so once the first steps are done
             # the way picked can drop out of it; Changes shows these instead.
             steps.append({**{k: s.get(k) for k in HOWTO_STEP_KEYS if s.get(k) is not None},
                           "title": f"{d['label']}: {s['title']}" if plan["both"] else s["title"], "watch": s["watch"]})
             undo.insert(0, s.get("undo"))
-    return steps, undo, picked, expect
+    return steps, undo, picked, howto_expect_join(expect)
 
 
 def howto_steps_join(steps):
@@ -4320,6 +4433,31 @@ def howto_steps_join(steps):
     return [x for x in out if x]
 
 
+def howto_new_lists(steps):
+    """The names of the target lists these steps create."""
+    return [s["watch"]["name"] for s in steps if (s.get("watch") or {}).get("kind") == "list" and not s["watch"].get("id")
+            and str(s.get("title") or "").startswith("Create the target list")]
+
+
+def howto_renumber_lists(steps, earlier):
+    """A row's steps with its new lists numbered after the lists the earlier
+    rows' steps make: each row is planned alone, from today's lists, so two
+    rows that each need a new list were both told "T13 …" (28 Nov 2026). A
+    list of the same name is the same list (the rows share it) and is left."""
+    taken = howto_new_lists(earlier)
+    number = lambda name: (re.match(r"^([A-Za-z]{1,2}\d{2,3})\s", name) or [None, None])[1]
+    for name in howto_new_lists(steps):
+        if name in taken or not number(name) or number(name) not in {number(t) for t in taken}:
+            taken.append(name)
+            continue
+        new = howto_list_number(taken) + name[len(number(name)) + 1:]
+        swap = lambda v: (v.replace(name, new) if isinstance(v, str) else [swap(x) for x in v] if isinstance(v, (list, tuple))
+                          else {k: swap(x) for k, x in v.items()} if isinstance(v, dict) else v)
+        steps = [swap(s) for s in steps]
+        taken.append(new)
+    return steps
+
+
 def howto_need_steps(parts):
     """Every row of a Need (each a request with the ways ticked, "fixes") as one
     set of steps -> (steps, undo, expect, problems)."""
@@ -4329,10 +4467,10 @@ def howto_need_steps(parts):
         if isinstance(r, str):
             problems.append(f"Row {p.get('row') or i}: {r}")
             continue
-        steps += r[0]
+        steps += howto_renumber_lists(r[0], steps)
         undo += [u for u in r[1] if u and u not in undo]
         expect += r[3]
-    return howto_steps_join(steps), undo, expect, problems
+    return howto_steps_join(steps), undo, howto_expect_join(expect), problems
 
 
 @app.post("/api/howto/need-steps")

@@ -4416,31 +4416,42 @@ def client_usage(hours):
             rows = connection.execute("""
                 SELECT COALESCE(device, device_ip, device_mac, '--') AS client, MAX(device_mac),
                        CAST(event_at / 3600 AS INTEGER) AS hour,
-                       COALESCE(SUM(download_bytes), 0), COALESCE(SUM(upload_bytes), 0), COALESCE(SUM(COALESCE(starts, count)), 0)
+                       COALESCE(SUM(download_bytes), 0), COALESCE(SUM(upload_bytes), 0), COALESCE(SUM(COALESCE(starts, count)), 0),
+                       CASE WHEN device_mac IS NULL OR device_mac = '' OR device_mac LIKE 'IF:%'
+                            THEN COALESCE(device, device_ip, '--') ELSE device_mac END AS who, MAX(event_at)
                 FROM flow_records WHERE event_at >= ? AND kind = 'normal'
-                GROUP BY client, hour""", (start,)).fetchall()
+                GROUP BY who, client, hour""", (start,)).fetchall()
     except Exception as exc:
         return {"healthy": False, "error": public_error("Client usage", exc), "clients": []}
-    clients = {}
-    for client, mac, hour, down, up, flows in rows:
-        c = clients.setdefault(client, {
+    # One row per client (its MAC), under the name on its newest record (28 Nov
+    # 2026: by name, so a renamed client was split in two and two clients with
+    # one name were merged).
+    clients, named_at = {}, {}
+    for client, mac, hour, down, up, flows, who, newest in rows:
+        c = clients.setdefault(who, {
             "client": client, "mac": None, "download_bytes": 0, "upload_bytes": 0, "flows": 0,
             "busiest_hour_at": None, "busiest_hour_bytes": 0,
             "busiest_hour_download_bytes": 0, "busiest_hour_upload_bytes": 0,
         })
         if mac and not str(mac).startswith("IF:"):
             c["mac"] = mac
+        if (newest or 0) >= named_at.get(who, 0):
+            named_at[who], c["client"] = newest or 0, client
         c["download_bytes"] += int(down)
         c["upload_bytes"] += int(up)
         c["flows"] += int(flows)
-        if int(down) + int(up) > c["busiest_hour_bytes"]:
-            c["busiest_hour_bytes"] = int(down) + int(up)
-            c["busiest_hour_download_bytes"] = int(down)
-            c["busiest_hour_upload_bytes"] = int(up)
+        # (An hour in which the client had two names is two rows: added up.)
+        hours_ = c.setdefault("_hours", {})
+        h = hours_[hour] = [x + y for x, y in zip(hours_.get(hour, [0, 0]), [int(down), int(up)])]
+        if sum(h) > c["busiest_hour_bytes"]:
+            c["busiest_hour_bytes"] = sum(h)
+            c["busiest_hour_download_bytes"] = h[0]
+            c["busiest_hour_upload_bytes"] = h[1]
             c["busiest_hour_at"] = int(hour) * 3600
     ranked = sorted((c for c in clients.values() if c["download_bytes"] + c["upload_bytes"] > 0),
                     key=lambda c: -(c["download_bytes"] + c["upload_bytes"]))[:50]
     for c in ranked:
+        c.pop("_hours", None)
         c["busiest_hour_mbps"] = round(c["busiest_hour_bytes"] * 8 / 3600 / 1_000_000, 3)
         c["busiest_hour_download_mbps"] = round(c["busiest_hour_download_bytes"] * 8 / 3600 / 1_000_000, 3)
         c["busiest_hour_upload_mbps"] = round(c["busiest_hour_upload_bytes"] * 8 / 3600 / 1_000_000, 3)

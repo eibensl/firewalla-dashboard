@@ -293,36 +293,40 @@ def ob_private(mac):
 
 def ob_quarantine_check():
     """Is Quarantine the safe starting point it should be (D-932)? ->
-    {"ok", "notes": [problems]}."""
+    {"ok", "notes": [problems], "keys": [what each problem is]}. A key stays
+    the same whatever the note's words are (28 Nov 2026: an acknowledgement
+    was kept under the words, which hold a Wi-Fi network's name, so a name
+    read late after a restart, or a rename, brought the problem back)."""
     q = api_quarantine_settings()
-    notes = []
+    found = []   # (key, note)
     box = (q.get("box") or {}).get("newDeviceTag") or {}
     if not box.get("state"):
-        notes.append("New Device Quarantine is off for the box: new clients don't start in Quarantine. Turn it on in the Firewalla app (main page › + › New Device Quarantine).")
-    for name, setting in (q.get("networks") or {}).items():
-        tag = (setting or {}).get("newDeviceTag")
+        found.append(("box-off", "New Device Quarantine is off for the box: new clients don't start in Quarantine. Turn it on in the Firewalla app (main page › + › New Device Quarantine)."))
+    for uuid, setting in sorted((feature_settings.get("networks") or {}).items()):
+        tag = ((setting or {}).get("new_device") or {}).get("newDeviceTag")
         if isinstance(tag, dict) and tag.get("state") is False:
-            notes.append(f"New Device Quarantine is off on {name}: new clients there skip Quarantine. Turn it on for {name} in the Firewalla app (main page › + › New Device Quarantine).")
+            name = internet_interface_name(uuid) or uuid
+            found.append((f"net-off|{uuid}", f"New Device Quarantine is off on {name}: new clients there skip Quarantine. Turn it on for {name} in the Firewalla app (main page › + › New Device Quarantine)."))
     g = q.get("group") or {}
     texts = " ".join(str(r.get("matching") or "") for r in g.get("rules") or [] if r.get("action") == "block" and not r.get("disabled"))
     if "Local Networks" not in texts:
-        notes.append("The Quarantine group has no rule blocking Local Networks: quarantined clients may reach your other clients.")
+        found.append(("no-local-block", "The Quarantine group has no rule blocking Local Networks: quarantined clients may reach your other clients."))
     if "All traffic" not in texts and "Internet" not in texts:
-        notes.append("The Quarantine group has no rule blocking the internet.")
+        found.append(("no-internet-block", "The Quarantine group has no rule blocking the internet."))
     if not g.get("vqlan") or not g.get("isolation"):
-        notes.append("Turn on VqLAN and Device Isolation for the Quarantine group, so quarantined clients can't reach each other on one network.")
-    # A Wi-Fi network tied to a group (to-do item 20, D-1150): its new clients
-    # go straight into that group and skip Quarantine.
+        found.append(("no-fence", "Turn on VqLAN and Device Isolation for the Quarantine group, so quarantined clients can't reach each other on one network."))
+    # A Wi-Fi network tied to a group or a User (to-do item 20, D-1150): its
+    # new clients go straight into it and skip Quarantine.
     names = {str(x.get("id")): x.get("name") for x in (state.get("groups") or {}).get("groups") or []}
     ssids = state.get("wifi_profiles") or {}
     for gid, gset in sorted((feature_settings.get("groups") or {}).items()):
         if gid == QUARANTINE:
             continue
         for uid in gset.get("wifi_networks") or []:
-            notes.append(f"Wi-Fi network {ssids.get(uid) or 'with id ' + uid} puts new clients straight into the group {names.get(gid) or gid}: "
-                         "they skip Quarantine. If that isn't meant, untie the Wi-Fi network from the group in the Firewalla app.")
-    return {"ok": not notes, "notes": notes, "members": g.get("members") or []}
-
+            into = f"the User {gset['user']}" if gset.get("user") else f"the group {names.get(gid) or gid}"
+            found.append((f"wifi|{gid}|{uid}", f"Wi-Fi network {ssids.get(uid) or 'with id ' + uid} puts new clients straight into {into}: "
+                          f"they skip Quarantine. If that isn't meant, untie the Wi-Fi network from {'the User' if gset.get('user') else 'the group'} in the Firewalla app."))
+    return {"ok": not found, "notes": [n for _, n in found], "keys": [k for k, _ in found], "members": g.get("members") or []}
 
 # The Quarantine check in Needs You and the menu's * (to-do item 15, owner,
 # 27 Nov 2026, D-1145): checked every minute with the changed-address check,
@@ -330,8 +334,10 @@ def ob_quarantine_check():
 # Isolation switched off is noticed without opening Client Onboarding. Each
 # problem counts until it is fixed (it then clears itself) or acknowledged on
 # Client Onboarding; an acknowledged one counts again if it is fixed and comes
-# back. Kept in quarantine_check.json: {"first": {note: when first seen},
-# "acked": [notes]}.
+# back. Kept in quarantine_check.json: {"first": {key: when first seen},
+# "acked": [keys]}, by each problem's key (ob_quarantine_check); a file
+# from before 28 Nov 2026 holds the notes' words, which still match while
+# the words are the same.
 QCHECK_FILE = os.environ.get("FIREWALLA_QCHECK_FILE", "/data/quarantine_check.json")
 qcheck_lock = threading.Lock()
 
@@ -344,20 +350,22 @@ def qcheck_update(now=None):
     if (feature_settings.get("box") or {}).get("new_device") is None or not (state.get("policy_rules") or {}).get("rules"):
         return
     now = now or time.time()
-    notes = ob_quarantine_check()["notes"]
+    check = ob_quarantine_check()
+    notes, keys = check["notes"], check["keys"]
     with qcheck_lock:
         st = policy_read_json(QCHECK_FILE) or {}
-        first = {n: (st.get("first") or {}).get(n) or now for n in notes}
-        acked = [n for n in st.get("acked") or [] if n in notes]
-        if first != st.get("first") or acked != st.get("acked"):
+        old_first, old_acked = st.get("first") or {}, st.get("acked") or []
+        # By key; a note's own words stand in for a file saved before the keys.
+        first = {k: old_first.get(k) or old_first.get(n) or now for k, n in zip(keys, notes)}
+        acked = [k for k, n in zip(keys, notes) if k in old_acked or n in old_acked]
+        if first != old_first or acked != old_acked:
             temporary = QCHECK_FILE + ".tmp"
             with open(temporary, "w", encoding="utf-8") as handle:
                 json.dump({"first": first, "acked": acked}, handle)
             os.replace(temporary, QCHECK_FILE)
-    open_ = [n for n in notes if n not in acked]
-    state["quarantine_check"] = {"open": len(open_), "newest_at": max((first[n] for n in open_), default=0),
-                                 "notes": [{"text": n, "at": first[n], "acked": n in acked} for n in notes], "at": now}
-
+    open_ = [k for k in keys if k not in acked]
+    state["quarantine_check"] = {"open": len(open_), "newest_at": max((first[k] for k in open_), default=0),
+                                 "notes": [{"text": n, "at": first[k], "acked": k in acked} for k, n in zip(keys, notes)], "at": now}
 
 @app.post("/api/onboarding/quarantine-ack")
 def api_quarantine_ack(payload: dict = Body(default={})):
@@ -365,12 +373,14 @@ def api_quarantine_ack(payload: dict = Body(default={})):
     true counts it again)."""
     fields = Fields(payload)
     text = fields.text("text", 400, strip=False)
-    notes = ob_quarantine_check()["notes"]
+    check = ob_quarantine_check()
+    pick = check["keys"] if payload.get("all") else [k for k, n in zip(check["keys"], check["notes"]) if n == text]
+    if not pick:
+        return {"ok": False, "error": "That problem isn't listed any more: the page shows what is there now."}
     with qcheck_lock:
         st = policy_read_json(QCHECK_FILE) or {}
-        acked = [n for n in st.get("acked") or [] if n in notes]
-        pick = notes if payload.get("all") else [n for n in notes if n == text]
-        acked = [n for n in acked if n not in pick] if payload.get("undo") else acked + [n for n in pick if n not in acked]
+        acked = [k for k in st.get("acked") or [] if k in check["keys"]]
+        acked = [k for k in acked if k not in pick] if payload.get("undo") else acked + [k for k in pick if k not in acked]
         st["acked"] = acked
         temporary = QCHECK_FILE + ".tmp"
         with open(temporary, "w", encoding="utf-8") as handle:
@@ -378,7 +388,6 @@ def api_quarantine_ack(payload: dict = Body(default={})):
         os.replace(temporary, QCHECK_FILE)
     qcheck_update()
     return {"ok": True}
-
 
 def ob_group_gives(gid, groups, sides):
     """What a group gives its clients, in words: its switches, settings,
@@ -601,7 +610,10 @@ def rotation_check():
 def rotation_worker():
     time.sleep(120)
     while True:
-        rotation_check()
+        try:
+            rotation_check()
+        except Exception as exc:   # an unreadable mac_rotation.json must not stop the Quarantine check below (28 Nov 2026)
+            print("Changed-address check error:", exc)
         try:
             qcheck_update()
         except Exception as exc:
@@ -1464,7 +1476,10 @@ def off_group_steps(gid, groups, rules_all):
                           "picture": "msp-rule-details.jpg", "undo": f"Make the rule again: {text}.", "watch": {"kind": "gone", "pid": str(r.get("pid"))}})
     pids = {str(r.get("pid")) for r in mine}
     users = {}
-    for r in rules_all:
+    # Every rule, paused ones too: a rule you paused still uses its list
+    # (28 Nov 2026: the list was offered for deleting, and resuming the rule
+    # would have found it gone).
+    for r in (state.get("policy_rules") or {}).get("rules") or []:
         side = access_target_list_side(r)
         if side:
             users.setdefault(str((r.get(side) or {}).get("id")), set()).add(str(r.get("pid")))
@@ -1636,6 +1651,11 @@ def api_offboarding_start(payload: dict = Body(default={})):
     paused = {m: why for m, sd in sides.items() if (why := access_paused(sd))}
     expect = howto_expect(plan["_fix"], rules, groups, [], [None], iso, sides, paused)
     steps = [{**{k: s.get(k) for k in HOWTO_STEP_KEYS if s.get(k) is not None}, "title": s["title"], "watch": s["watch"]} for s in plan["steps"]]
+    # Keep the Group, said here, holds afterwards too (28 Nov 2026: the group
+    # was listed again under empty groups, with its delete steps).
+    mine = (sides.get(plan["mac"]) or {}).get("groups") or []
+    if keep and mine and set((groups.get(mine[0]) or {}).get("members") or []) <= {plan["mac"]}:
+        api_offboarding_keep_group({"id": mine[0]})
     change = {"id": os.urandom(6).hex(), "title": f"Offboard {plan['client']['name']}", "source": "Client Offboarding",
               "started": time.time(), "status": "in_progress", "request": {"kind": "offboard", "mac": plan["mac"], "keep": keep},
               "steps": steps, "undo": [s.get("undo") for s in reversed(plan["steps"]) if s.get("undo")], "expect": expect}

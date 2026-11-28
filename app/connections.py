@@ -50,6 +50,7 @@ from flows import (
     local_traffic_connection, past_days_written,
 )
 from access import (
+    HOWTO_REST_PORTS, howto_asked_probes, howto_lock, howto_save,
     access_is_gear, access_isolated, access_local_rules, access_rule_text, access_sides,
     check_local_access, howto_load, howto_plan, howto_seen, HOWTO_STEP_KEYS,
 )
@@ -407,10 +408,13 @@ def need_swap_side(need, old, new):
 def need_line_ports(line):
     """One line as single ports ({protocol, port, direction}, as need_port
     takes them): TCP and UDP is both; "445, 5510, 5000-5010" is three."""
-    if line["protocol"] in ("icmp", "any"):
-        return [{"protocol": "icmp" if line["protocol"] == "icmp" else "tcp", "port": "any", "direction": line["direction"]}]
+    if line["protocol"] == "icmp":
+        return [{"protocol": "icmp", "port": "any", "direction": line["direction"]}]
+    if line["protocol"] == "any":   # every port, TCP and UDP ("every": need_port's label and need_line_check's ports)
+        return [{"protocol": "tcp", "port": "any", "direction": line["direction"], "every": True}]
     protocols = ("tcp", "udp") if line["protocol"] == "tcpudp" else (line["protocol"],)
-    return [{"protocol": pr, "port": n, "direction": line["direction"]} for pr in protocols for n in need_port_list(line["ports"])]
+    # (An older Need whose port isn't one any more, "0" or "600-500", gives no port: it stopped both pages, 28 Nov 2026.)
+    return [{"protocol": pr, "port": n, "direction": line["direction"]} for pr in protocols for n in need_port_list(line["ports"]) or []]
 
 
 def need_port_list(text):
@@ -438,7 +442,7 @@ def need_port(line):
     if protocol == "icmp":
         return "icmp", "ICMP (ping)", None
     if port == "any":
-        return f"{protocol} any", f"{protocol.upper()} all ports", None
+        return f"{protocol} any", "All ports" if line.get("every") else f"{protocol.upper()} all ports", None
     low, _, high = port.partition("-")
     low = int(low)
     number = f"{low}-{high}" if high else str(low)
@@ -795,11 +799,28 @@ def need_facts(need_id):
     return facts
 
 
+def need_probes(line, rules, want):
+    """The ports a Need's line is checked on (28 Nov 2026: "Any" was asked as
+    the pair as a whole, where a list that opens one port counts; a range
+    was tried on its first port only; a port from 32768 up as "any high
+    port"). Every port of a protocol: to be allowed, a port nothing names
+    must be open; to be blocked, no port may be. A range: both ends and
+    every port inside it that a rule or list names, as Show Me How does."""
+    protocol, port = line.get("protocol") or "tcp", str(line.get("port") or "any")
+    if protocol == "icmp":
+        return [None]
+    if port == "any":
+        protocols = ("tcp", "udp") if line.get("every") else (protocol,)
+        return [(p, "any") for p in protocols] if want == "blocked" else [p for p in HOWTO_REST_PORTS if p[0] in protocols]
+    return howto_asked_probes((protocol, int(port.partition("-")[0])), f",{protocol}:{port}", want, rules)
+
+
 def need_line_check(line, need, src, dst, groups, rules, isolated, seen):
     """The dashboard's own check of one proposed line (not Claude): what it
     does today, what else opening it would open, and what setup can
     enforce it. seen = {(from MAC, to MAC, port key)} allowed in a year."""
-    key, port = need_seen_key(line), need_port(line)[2]
+    key = need_seen_key(line)
+    probes = need_probes(line, rules, "blocked" if need.get("action") == "block" else "allowed")
     if not router_ready():
         return {"today": "unknown", "today_text": "Not checked yet: the dashboard is still reading the router after a start",
                 "opens": "--", "setup": "later", "setup_text": "Checked again in a minute"}
@@ -812,9 +833,15 @@ def need_line_check(line, need, src, dst, groups, rules, isolated, seen):
     pairs = [(a, b) for a in src for b in dst if a["mac"] != b["mac"]][:NEED_CHECK_PAIRS]
     ways = [p for a, b in pairs for p in ([(a, b)] if line["direction"] == "source_starts" else [(b, a)]
                                            if line["direction"] == "target_starts" else [(a, b), (b, a)])]
-    results = [(x, y, check_local_access(x, y, groups, rules, port=port, isolated=isolated)) for x, y in ways]
+    def judge(x, y):
+        """Open on every port asked ("allowed"), on none ("blocked"), or on some ("partly": the first one that isn't)."""
+        got = [check_local_access(x, y, groups, rules, port=p, isolated=isolated) for p in probes]
+        shut = [r for r in got if r["verdict"] != "allowed"]
+        return got[0] if not shut else shut[0] if len(shut) == len(got) else {**shut[0], "verdict": "partly"}
+    results = [(x, y, judge(x, y)) for x, y in ways]
     allowed = [(x, y) for x, y, r in results if r["verdict"] == "allowed"]
     blocked = [r for _, _, r in results if r["verdict"] != "allowed"]
+    partly = [r for r in blocked if r["verdict"] == "partly"]
     used = [1 for x, y in allowed if (x["mac"], y["mac"], key) in seen or (x["mac"], y["mac"], "same") in seen]
     same_net = all(x.get("network") == y.get("network") for x, y, _ in results)
     if not results:
@@ -822,6 +849,8 @@ def need_line_check(line, need, src, dst, groups, rules, isolated, seen):
     elif not blocked:
         today = "used" if used else "unused"
         text = "Allowed today, in use" if used else "Allowed today, not used in a year"
+    elif partly and not allowed:
+        today, text = "partly", f"Open on some of these ports only ({partly[0]['deciding'].get('text') or 'a rule'} decides the rest)"
     elif not allowed:
         today, text = "blocked", "Blocked today by " + (blocked[0]["deciding"].get("text") or "a rule")
         # Your rules say blocked, yet the router let it through this year. Not for
@@ -1280,6 +1309,7 @@ def api_connections_need(payload: dict = Body(default={})):
         st = details_load()
         if action == "remove":
             st["needs"] = [n for n in st["needs"] if n["id"] != need_id]
+            need_changes_drop([need_id])
         else:
             if not text:
                 return {"ok": False, "error": "Write the need first."}
@@ -1415,6 +1445,22 @@ def api_connections_check_now():
     return result
 
 
+def need_changes_drop(need_ids):
+    """A Need that is finished or deleted takes its change in progress off
+    Show Me How's Changes (28 Nov 2026: it stayed there for ever, worked out
+    again every minute, its link opening a Need that was gone). A change
+    already done stays in the history."""
+    items = {f"n|{i}" for i in need_ids}
+    if not items:
+        return
+    with howto_lock:
+        st = howto_load()
+        keep = [c for c in st["changes"] if c.get("item") not in items or c.get("status") == "done"]
+        if len(keep) != len(st["changes"]):
+            st["changes"] = keep
+            howto_save(st)
+
+
 def connections_finish():
     """(owner, 27 Nov 2026, D-1125) A Need in Awaiting Configuration whose rows
     the router all does is gone entirely, once two looks at least a minute
@@ -1424,7 +1470,7 @@ def connections_finish():
     if not data or not router_ready():
         return
     done = {n["id"] for n in data.get("needs") or [] if n.get("awaiting") and n.get("done")}
-    now, changed = time.time(), False
+    now, changed, finished = time.time(), False, []
     with details_lock:
         st = details_load()
         keep = []
@@ -1434,6 +1480,7 @@ def connections_finish():
                     need["done_seen_at"], changed = data.get("updated_at") or now, True
                 elif now - need["done_seen_at"] >= NEED_FINISH_SECONDS and (data.get("updated_at") or 0) > need["done_seen_at"]:
                     changed = True
+                    finished.append(need["id"])
                     continue
             elif need.get("done_seen_at"):
                 need.pop("done_seen_at")
@@ -1442,6 +1489,7 @@ def connections_finish():
         if changed:
             st["needs"] = keep
             details_save(st)
+    need_changes_drop(finished)
 
 
 @app.get("/api/connections-page")

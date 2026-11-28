@@ -1723,7 +1723,10 @@ def record_local_traffic(records, source="live"):
             totals["flows"] += v["flows"]
             conn = v["connection"]
             before = local_connections_open.get(conn) if conn else None
-            if before is None or abs(v["ts"] - before) > LOCAL_CONNECTION_GAP:
+            # A record older than the connection's newest one is more of the same
+            # connection (28 Nov 2026: read late from a gap, each such record of a
+            # stream still open counted as a new start).
+            if before is None or v["ts"] - before > LOCAL_CONNECTION_GAP:
                 totals["starts"] += v["flows"]
             if conn:
                 local_connections_open[conn] = max(before or 0, v["ts"])
@@ -1782,6 +1785,7 @@ def flush_local_traffic():
         # them (24 Nov 2026: the table was only in memory, so after every
         # restart each stream still open counted as a new start).
         latest = max(local_connections_open.values(), default=0)
+        latest = min(latest, local_history["cursor"] or latest)   # as the trim below: a stream the history hasn't caught up with is kept
         open_now = [[list(conn), ts] for conn, ts in local_connections_open.items() if ts >= latest - LOCAL_CONNECTION_GAP]
     try:
         with local_traffic_connection() as connection:

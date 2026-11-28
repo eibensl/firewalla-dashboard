@@ -219,7 +219,8 @@
                 if (!s || !s.wans || !s.health) return F.empty("Waiting for data…");
                 const wans = data.internet?.wans || {};
                 const inUse = Object.entries(s.wans || {}).find(([, w]) => w.in_use);
-                const reachable = !!inUse && Object.values(inUse[1].tests).every(Boolean);
+                // A test the router didn't report (null) is not a failed one (28 Nov 2026: it read Internet DOWN).
+                const reachable = !!inUse && (t => t.some(v => v === true) && !t.some(v => v === false))(Object.values(inUse[1].tests));
                 const gear = equipment(data);
                 const gearOk = gear.filter(t => t[0]).length;
                 const devices = data.devices || [];
@@ -979,7 +980,15 @@
             box.innerHTML = `<div class="pl-dlg-text">${F.esc(text)}</div><div class="q-ask-row">${choices.map(([v, label, primary]) =>
                 `<button type="button" class="btn${primary ? " primary" : ""}" data-pl-choice="${F.esc(v)}">${F.esc(label)}</button>`).join("")}</div>`;
             let done = false;
-            const finish = v => { if (done) return; done = true; if (dlg.open) dlg.close(); resolve(v); };
+            // Answered only once this box has really closed (28 Nov 2026: its close event came late, after the next
+            // notice had opened, and shut that one at once).
+            const finish = v => {
+                if (done) return;
+                done = true;
+                if (!dlg.open) return resolve(v);
+                dlg.addEventListener("close", () => resolve(v), { once: true });
+                dlg.close();
+            };
             box.querySelectorAll("[data-pl-choice]").forEach(b => b.addEventListener("click", () => finish(b.dataset.plChoice)));
             dlg.addEventListener("close", () => finish(null), { once: true });
             if (!dlg.open) dlg.showModal();
@@ -1902,7 +1911,7 @@
     function ctPorts(r, iso) {
         const chip = p => {
             if (p.status === "planned") {
-                return `<div class="ct-port ct-planned" title="${F.esc(`Planned for your Need: ${p.planned} · accepted, waiting for setup`)}"><span class="pl-tag warn">Planned</span> ${F.esc(p.label)} <span class="ct-arrow">${CT_ARROW[p.dir]}</span></div>`;
+                return `<div class="ct-port ct-planned" title="${F.esc(`Planned for your Need: ${p.planned} · waiting for setup`)}"><span class="pl-tag warn">Planned</span> ${F.esc(p.label)} <span class="ct-arrow">${CT_ARROW[p.dir]}</span></div>`;
             }
             if (p.status === "expected") {
                 return `<div class="ct-port" title="${F.esc(`Set up for your Need: ${p.need} · the router allows it, no traffic has used it yet`)}"><span class="pl-tag muted">Expected, Not Seen Yet</span> ${F.esc(p.label)} <span class="ct-arrow">${CT_ARROW[p.dir]}</span></div>`;
@@ -2159,7 +2168,7 @@
         const unused = [t.open_all ? "Today every port is open both ways between them (same network); only the ports above were used." : "",
             t.unused.length ? `Allowed but not seen in ${t.unused_days} days: ${t.unused.join(", ")}.` : ""].filter(Boolean);
         const needs = t.needs.map(n => `<li>${n.problem ? `<span class="pl-tag warn">PROBLEM</span> ` : ""}${F.go(F.esc(n.text), F.target("planned", { focus: n.id }))}
-            <span class="muted small">· ${n.ports.length ? `${n.ports.length} port${n.ports.length === 1 ? "" : "s"} accepted, waiting for setup` : n.assessment ? "Claude answered" : "not asked yet"}</span></li>`).join("");
+            <span class="muted small">· ${(w => w ? `${w} port${w === 1 ? "" : "s"} waiting for setup` : n.ports.length ? "set up" : n.assessment ? "Claude answered" : "not asked yet")(n.ports.filter(p => p.state !== "set_up").length)}</span></li>`).join("");
         const table = (head, rows, empty) => rows ? `<table class="cl-table"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>` : `<div class="small muted">${empty}</div>`;
         box.innerHTML = `<div class="ct-trouble">
             <h3>Today</h3>${table(["Way", "Today", "What Decides It", "Details"], reachRows, "Nothing to check.")}
@@ -2170,7 +2179,7 @@
             <h3>What Isn't Working?</h3>
             <textarea class="q-text ct-trouble-text" rows="3" placeholder="In your own words, e.g. the printer can't scan to my phone since this morning"></textarea>
             <div class="q-ask-row"><button type="button" class="btn primary ct-t-go">Save and Ask</button><button type="button" class="btn ct-t-now">Save and Ask Now</button><button type="button" class="btn ct-t-save">Save Only</button></div>
-            <div class="small muted">It is saved as a Need for these two, marked PROBLEM. Claude gets everything above (blocked tries with their times too) and says what is in the way and which ports would fix it; you accept on Planned Changes. Ask: with the hourly check · Ask Now: about a minute, one of today's ${F.count(s.claude?.cap ?? 40)} (${F.count(s.claude?.today?.asked ?? 0)} used).</div>
+            <div class="small muted">It is saved as a Need for these two, marked PROBLEM. Claude gets everything above (blocked tries with their times too) and says what is in the way and which ports would fix it; you fill in its rows on Planned Changes. Ask: with the hourly check · Ask Now: about a minute, one of today's ${F.count(s.claude?.cap ?? 40)} (${F.count(s.claude?.today?.asked ?? 0)} used).</div>
             <div class="small bad q-err"></div></div>`;
         const send = async how => {
             const text = box.querySelector(".ct-trouble-text").value.trim();
@@ -2226,7 +2235,7 @@
                 <div class="ring-row">
                     ${F.ring("Clients", devices, devices ? 1 : 0, "", "", "router, switches, APs left out")}
                     ${F.ring("Client Pairs", local.length, local.length ? 1 : 0, "", "", `${F.count(ports.length)} ports`)}
-                    ${F.ring("Planned", planned, planned / Math.max(1, ports.length), planned ? "warn" : "good", F.target("allowed", { t: "planned" }), "ports accepted, waiting for setup")}
+                    ${F.ring("Planned", planned, planned / Math.max(1, ports.length), planned ? "warn" : "good", F.target("allowed", { t: "planned" }), "ports on a Need, waiting for setup")}
                 </div>
                 <section class="st-box">
                     <div class="cl-tools">
@@ -3223,7 +3232,8 @@
             const addresses = p => {
                 const a0 = p.addresses[0];
                 if (p.kind === "portscan") return a0 ? `${F.esc(a0.address)} <span class="muted">(${a0.nobody ? "no client" : F.esc(a0.name)})</span>` : "";
-                const shown = p.addresses.slice(0, 6).map(a => `${F.esc(a.address)} <span class="muted">(${a.nobody ? "no client" : F.esc(a.name)})</span>`);
+                const once = [...new Map(p.addresses.map(a => [a.address, a])).values()];   // one entry per source and address comes in
+                const shown = once.slice(0, 6).map(a => `${F.esc(a.address)} <span class="muted">(${a.nobody ? "no client" : F.esc(a.name)})</span>`);
                 return `${F.count(p.address_count)}: ${shown.join(", ")}${p.address_count > 6 ? `, and ${F.count(p.address_count - 6)} more` : ""}`
                     + (p.gear_tries ? ` <span class="muted">· plus ${tries(p.gear_tries)} at Firewalla gear</span>` : "");
             };
@@ -3722,6 +3732,7 @@
             if (action === "ob-rot-ack") { const [what, id] = String(value).split("|"); return post("/api/onboarding/rotation-ack", { id, undo: what === "undo" }); }
             if (action === "ob-q-ack") { const v = String(value), what = v.slice(0, v.indexOf("|")); return post("/api/onboarding/quarantine-ack", { text: v.slice(v.indexOf("|") + 1), all: what === "all", undo: what === "undo" }); }
             // Step 1 (D-935): "ok" = you confirmed where it connects; "else" = it will connect somewhere else.
+            if (action === "ob-conn" && value === f.conn) return null;   // the choice already made: nothing to change (it wiped Step 2)
             if (action === "ob-conn") { onbGo({ mac: f.mac, name: f.name, want: f.want, wport: f.wport, like: f.like, conn: value || undefined }); return null; }
             if (action === "ob-toggle") {
                 const [side, ref] = String(value).split(/\|(.*)/s);
@@ -3828,7 +3839,7 @@
                     ${btn("allow", "ob-planned", o.id, "This Is It", `${p.client.name} becomes ${o.name}: its name is offered, its details are used and its Needs move to it`)}</div>`;
                 setup = `<section class="st-box hw-decided">${head}
                     <div class="ob-big">Is this one of your planned clients?</div>
-                    <div class="small muted">Planned on Planned Changes with Add a New Client. Pick it to bring its name, details and Needs along.</div>
+                    <div class="small muted">Planned here with Add a Planned Client, or as "Other (new client)…" in a Need. Pick it to bring its name, details and Needs along.</div>
                     ${p.planned.options.map(opt).join("")}
                     <div>${btn("plain", "ob-planned", "none", "No, It's New", "Onboard it as a new client; your planned clients keep waiting")}</div></section>`;
             }
@@ -4131,7 +4142,7 @@
             const cards = [
                 F.easy() ? "" : ovGlance("New Connections Review", p.new_violations && !p.stopped ? "violations" : "policy", policyTone, p.stopped ? "MONITORING STOPPED" : p.new_violations ? "VIOLATIONS" : p.to_review ? "TO REVIEW" : "HOLDING",
                     [["New Connections", F.count(p.triage ?? null)], ["In Review", F.count(p.to_review ?? p.review ?? null)], ["Violations", F.count(p.new_violations ?? null), p.stopped ? "" : p.new_violations ? "bad" : "good"]],
-                    `${p.stopped ? `Stopped since ${F.dateTime(p.stopped)} · ` : ""}${plural(p.decided || 0, "connection")} decided ·${F.count(p.blocked_24h ?? null)} blocked attempts between your clients in 24 h`),
+                    `${p.stopped ? `Stopped since ${F.dateTime(p.stopped)} · ` : ""}${plural(p.decided || 0, "connection")} decided · ${F.count(p.blocked_24h ?? null)} blocked attempts between your clients in 24 h`),
                 F.easy() ? "" : ovGlance("Outbound", "outbound", outTone, o.needs_attention ? "NEEDS ATTENTION" : o.review || o.triage ? "ASSESSING" : o.learning_ready === false ? "LEARNING" : "QUIET",
                     [["Needs Attention", F.count(o.needs_attention ?? null), o.needs_attention ? "bad" : "good"], ["To Review", F.count(o.review ?? null)], ["To Triage", F.count(o.triage ?? null)]],
                     `${o.learning_ready === false ? `Learning day ${o.learning_day} of 14 · ` : ""}${F.count(o.noise_24h ?? null)} ads and trackers blocked in 24 h · ${F.count(o.watched ?? null)} in Watched`),
@@ -7679,7 +7690,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         if (!f.every) return `<section class="st-box">${head}<div class="small muted">Each A client against each B client, what the rules do each way, and the steps that decide one pair.</div></section>`;
         const want = plan.act === "allow" ? "allowed" : "blocked";
         const q = new URLSearchParams({ a: f.a || "", b: f.b || "", dir: f.both ? "both" : "ab", proto: f.proto || "any",
-            port: f.proto === "tcp" || f.proto === "udp" ? f.port || "" : "", expect: want }).toString();
+            port: ["tcp", "udp", "mixed"].includes(f.proto) ? f.port || "" : "", expect: want }).toString();   // mixed too (28 Nov 2026: it was checked as every port)
         const t = atFetch("/api/access/test?" + q);
         if (!t) return `<section class="st-box">${head}<div class="small muted"><span class="ai-spin"></span> Checking every pair…</div></section>`;
         if (t.error) return `<section class="st-box">${head}<div class="small bad">${F.esc(t.error)}</div></section>`;
@@ -7909,14 +7920,17 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     // every part has one, the Need's steps are worked out together on the
     // server (two rows changing one list give one step) and saved with one
     // I'm Doing This.
-    const hwNeedPicks = new Map();   // "<need>|<part>" -> {fx0, fx1, dc0, dc1, let, ready}
+    // By what the part asks (28 Nov 2026: by its place in the list, so after a row's ports changed, or a row became
+    // set up, the ticks kept for "part 2" belonged to another ask).
+    const hwNeedPicks = new Map();   // hwPickKey -> {fx0, fx1, dc0, dc1, let, ready}
+    const hwPickKey = (need, x) => [need, x.act === "block" ? "block" : "allow", x.a || "", x.b || "", x.proto || "", x.port || "", x.both ? 1 : 0].join("|");
     const hwNeedSteps = new Map();   // request key -> {data} | {pending}
     let hwNeedTab = "msp";
     const hwNeedOf = id => (rgFetch(CT_SOURCE)?.needs || []).find(n => n.id === id) || null;
     function hwNeedRemember(f, plan) {
         if (!f.need || !plan || plan.error) return;
         const ready = plan.directions.every((d, i) => d.done || hwPicked(d, i, f));
-        hwNeedPicks.set(`${f.need}|${f.part || 0}`, { fx0: f.fx0, fx1: f.fx1, dc0: f.dc0, dc1: f.dc1, let: f.let, ready });
+        hwNeedPicks.set(hwPickKey(f.need, f), { fx0: f.fx0, fx1: f.fx1, dc0: f.dc0, dc1: f.dc1, let: f.let, ready });
     }
     const hwPartWords = (n, h, i) => {
         const r = (n.rows || []).find(x => x.id === h.row) || {};
@@ -7929,7 +7943,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const cur = Number(f.part || 0);
         return `<section class="st-box hw-parts"><div class="st-head"><h2>This Need's Parts</h2><span class="small muted">tick a way on each part · one set of steps for all of them below</span></div>
             <div class="hw-part-list">${n.howto.map((h, i) => {
-                const ok = hwNeedPicks.get(`${n.id}|${i}`)?.ready;
+                const ok = hwNeedPicks.get(hwPickKey(n.id, h))?.ready;
                 return `<button type="button" class="hw-part${i === cur ? " on" : ""}${ok ? " done" : ""}" data-view-action="hw-part" data-value="${i}">${ok ? "✓" : "○"} ${hwPartWords(n, h, i)}</button>`;
             }).join("")}</div></section>`;
     }
@@ -7937,16 +7951,19 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     function hwNeedAll(f) {
         const n = hwNeedOf(f.need);
         if (!n || (n.howto || []).length < 2) return "";
-        const parts = n.howto.map((h, i) => ({ h, i, pick: hwNeedPicks.get(`${n.id}|${i}`) }));
+        const parts = n.howto.map((h, i) => ({ h, i, pick: hwNeedPicks.get(hwPickKey(n.id, h)) }));
         const todo = parts.filter(x => !x.pick?.ready);
         if (todo.length) return `<section class="st-box"><div class="st-head"><h2>Steps for This Need</h2></div>
             <div class="small warn">Tick a way on ${todo.map(x => `<a href="#" data-view-action="hw-part" data-value="${x.i}">Row ${F.esc(x.h.row)}</a>`).join(", ")} first: the steps for the whole Need come here once every part has one.</div></section>`;
         const body = hwNeedBody(n);
         const key = JSON.stringify(body);
         const got = hwNeedSteps.get(key);
-        if (!got) {
-            hwNeedSteps.set(key, { pending: true });
-            post("/api/howto/need-steps", body).then(r => { hwNeedSteps.set(key, { data: r }); window.FirewallaDashboard?.refresh?.(); });
+        // Asked again 5 s after an answer that failed and every 20 s otherwise (28 Nov 2026: one missed answer stayed
+        // on screen, and a good one was never refreshed after your rules changed); the last answer shows meanwhile.
+        const old = got && !got.pending && Date.now() - got.at > (got.data?.ok ? 20000 : 5000);
+        if (!got || old) {
+            hwNeedSteps.set(key, { pending: true, data: got?.data, at: got?.at });
+            post("/api/howto/need-steps", body).then(r => { hwNeedSteps.set(key, { data: r, at: Date.now() }); window.FirewallaDashboard?.refresh?.(); });
         }
         const r = got?.data;
         if (!r) return `<section class="st-box"><div class="st-head"><h2>Steps for This Need</h2></div><div class="small muted"><span class="ai-spin"></span> Working out the steps for every part together…</div></section>`;
@@ -7959,7 +7976,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ${r.steps.length ? `<div>${btn("allow", "hw-need-start", "", "I'm Doing This")} <span class="small muted">saves these steps for the Need: it moves to Awaiting Configuration on Planned Changes, and each step is ticked off as it is seen</span></div>` : ""}</section>`;
     }
     const hwNeedBody = n => ({ parts: n.howto.map((h, i) => {
-        const k = hwNeedPicks.get(`${n.id}|${i}`) || {};
+        const k = hwNeedPicks.get(hwPickKey(n.id, h)) || {};
         return { row: h.row, act: h.act, a: h.a, b: h.b, proto: h.proto || "", port: h.port || "", both: !!h.both, let: k.let || "", fixes: [k.fx0, k.fx1] };
     }) });
     function hwChanges(changes) {
@@ -7971,7 +7988,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             // Complete, the way you picked, and the Policy item it came from.
             const ways = Object.fromEntries((c.fixes || []).flatMap((id, i) => id ? [["fx" + i, id], ["dc" + i, 1]] : []));
             // Client Onboarding / Offboarding changes reopen their own page.
-            const link = c.request?.kind === "need" ? (c.back || F.href(F.target("planned", {})))
+            const link = c.request?.kind === "need" ? (hwBack({ back: c.back }) || F.href(F.target("planned", {})))
                 : c.request?.kind ? F.href(F.target(c.request.kind === "onboard" ? "onboarding" : "offboarding", { mac: c.request.mac, g: c.request.group || undefined, name: c.request.name || undefined }))
                 : F.href(F.target("howto", { act: c.request.act, a: c.request.a, b: c.request.b, proto: c.request.proto, port: c.request.port, both: c.request.both ? 1 : undefined,
                 let: c.request.let || undefined, ...(c.fixes ? ways : { dc0: 1, dc1: c.request.both ? 1 : undefined }),
@@ -8113,7 +8130,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             if (action === "hw-part") {
                 const n = hwNeedOf(f.need), h = n?.howto?.[Number(value)];
                 if (!h) return null;
-                const k = hwNeedPicks.get(`${n.id}|${value}`) || {};
+                const k = hwNeedPicks.get(hwPickKey(n.id, h)) || {};
                 hwGo({ need: f.need, part: String(value), item: f.item, src: f.src, back: f.back, act: h.act, a: h.a, b: h.b, proto: h.proto || undefined,
                     port: h.port || undefined, both: h.both ? "1" : undefined, fx0: k.fx0, fx1: k.fx1, dc0: k.dc0, dc1: k.dc1, let: k.let });
                 return null;
