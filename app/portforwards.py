@@ -136,8 +136,11 @@ def pf_blocked_by(m, sides, rules=None):
         if not pf_port_in(r.get("local_port"), m.get("to_port") or m["port"]):
             continue
         out.append({"pid": str(r.get("pid")), "text": access_rule_text(r), "from": "all of the internet" if full else match.get("label") or "part of the internet",
-                    "full": full})
-    return sorted(out, key=lambda x: (not x["full"], x["pid"]))
+                    "full": full,
+                    # A block list or category (ads, trackers, threat lists): the page folds
+                    # these into one line, so the country blocks stand out (owner, 28 Nov 2026, D-1155).
+                    "list": not full and match.get("kind") in ("target_list", "category")})
+    return sorted(out, key=lambda x: (not x["full"], x["list"], x["pid"]))
 
 
 def pf_words(m, sides=None):

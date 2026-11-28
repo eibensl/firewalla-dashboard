@@ -1694,12 +1694,15 @@ def publish_settings(system_data, now):
             "doh_servers": [str(s) for s in doh_config.get("selectedServers") or []],
             "dap_mode": (box.get("dapAdmin") or {}).get("mode") if isinstance(box.get("dapAdmin"), dict) else None,
             "port_forwards": len(((extension.get("portforward") or {}).get("maps")) or []) if isinstance(extension.get("portforward"), dict) else 0,
-            # Each forward, for Open But Unused (owner, 19 Nov 2026): the keys
-            # Firewalla uses are read loosely (dport / toPort / toIP / toMac).
+            # Each forward, for Open But Unused (owner, 19 Nov 2026). The keys are the
+            # router's own, seen on a real forward the owner made as a test (28 Nov
+            # 2026, D-1156): description, protocol, dport, toPort, toIP, toMac, ts,
+            # and enabled / state / active, all true (the Firewalla app has no off
+            # switch for a forward, only Delete; any of the three false reads as off).
             "port_forward_maps": [{"name": str(m.get("description") or m.get("name") or ""), "proto": str(m.get("protocol") or "tcp").lower(),
                                    "port": str(m.get("dport") or ""), "to_port": str(m.get("toPort") or m.get("dport") or ""),
                                    "to_ip": str(m.get("toIP") or ""), "to_mac": str(m.get("toMac") or "").upper(),
-                                   "enabled": m.get("enabled", True) is not False and m.get("active", True) is not False}
+                                   "enabled": all(m.get(k, True) is not False for k in ("enabled", "state", "active"))}
                                   for m in ((extension.get("portforward") or {}).get("maps") or []) if isinstance(m, dict)]
             if isinstance(extension.get("portforward"), dict) else [],
             "upnp_on": sorted(intf for intf, u in upnp.items() if isinstance(u, dict) and (u.get("enableUpnp") or u.get("enableNatpmp"))),

@@ -3368,7 +3368,10 @@
                 page.forwards.map(x => [x.name, `${x.proto} ${x.port}`, `${x.to} port ${x.to_port}`, x.enabled ? "On" : "Off", pfBlockedWords(x), F.dateTime(x.last_used), x.connections, x.blocked, x.countries.join(", ")]));
             const pfBlocked = x => !(x.blocked_by || []).length ? "" : `<div class="small">${x.blocked_by.some(b => b.full)
                     ? `<span class="pl-tag bad" data-tip="A Block rule wins over a port forward: nobody on the internet can reach it (Network Assessment says what to do)">BLOCKED</span> `
-                    : ""}${x.blocked_by.map(b => `<span class="${b.full ? "bad" : "muted"}">Blocked from ${F.esc(b.from)} by <a href="#" data-rule="${F.esc(b.pid)}">#${F.esc(b.pid)}</a></span>`).join("<br>")}</div>`;
+                    : ""}${(one => [...x.blocked_by.filter(b => !b.list).map(one),
+                        // Block lists and categories in one line that opens (D-1155): most are ad and tracker lists, and they buried the country blocks.
+                        ...(n => n.length ? [`<details class="pl-earlier"><summary class="muted">also ${F.count(n.length)} block list${n.length === 1 ? "" : "s"} and categories</summary>${n.map(one).join("<br>")}</details>`] : [])(x.blocked_by.filter(b => b.list))].join("<br>"))(
+                        b => `<span class="${b.full ? "bad" : "muted"}">Blocked from ${F.esc(b.from)} by <a href="#" data-rule="${F.esc(b.pid)}">#${F.esc(b.pid)}</a></span>`)}</div>`;
             const fwdRows = page.forwards.map(x => `<tr class="${picked?.key === x.key ? "on" : ""}">
                 <td><a href="${F.href(F.target("portforwards", { pick: picked?.key === x.key ? undefined : x.key }))}" data-tip="${picked?.key === x.key ? "Hide its connections" : "Show its connections below"}"><b>${F.esc(x.name || "(no name)")}</b></a></td>
                 <td>${F.esc(x.proto)} ${F.esc(x.port)}</td><td>${F.esc(x.to)}${x.to_ip ? ` <span class="muted">${F.esc(x.to_ip)}</span>` : ""} port ${F.esc(x.to_port)}</td>
