@@ -3906,19 +3906,20 @@ def patterns_blocks_internet(gid):
 
 
 def patterns_stage(st, gid, on, covered=0):
-    """Where a group's Replace DAP is: None (off), learning, making (I'm
-    Doing This on its allow list), list_in (a target list allowed on it and
-    the rest of the internet blocked, read from your rules; DAP still
-    protects some of its clients) or watching (the same, and DAP protects
-    none of them)."""
+    """Where a group's Replace DAP is, read from your lists and rules (owner,
+    28 Nov 2026: Learning > Create Target List > Create Rules > Turn DAP Off
+    > Monitor): None (off); learning (its own list isn't made yet);
+    list_made (its list is there, the Allow and Block rules not both);
+    list_in (both rules in, DAP still protects some of its clients: Turn DAP
+    Off is next); watching (both in, DAP protects none of them: Monitor)."""
     if not on:
         return None
-    if "lockdown" in (st["doing"].get(str(gid)) or {}):
-        return "making"
     listed = patterns_group_rule(gid, "allow", lambda r: (r.get("matching") or {}).get("kind") == "target_list")
-    if not (listed and patterns_blocks_internet(gid)):
-        return "learning"
-    return "list_in" if covered else "watching"
+    if listed and patterns_blocks_internet(gid):
+        return "list_in" if covered else "watching"
+    group = patterns_group(gid) or {}
+    name = patterns_list_name(group.get("name") or str(gid), "Allow List")
+    return "list_made" if any(str(tl.get("name") or "") == name for tl in (msp.get("lists") or {}).values()) else "learning"
 
 
 def patterns_block_rules(gid):
@@ -4432,6 +4433,7 @@ def patterns_page(gid, view, st):
         shown = {r["dest"] for r in result}
         rp = out["replace"]
         rp["retain"] = {"count": len(retained), "unseen": sorted(d for d in retained if d not in shown)}
+        rp["in_progress"] = "lockdown" in (st["doing"].get(str(group["id"])) or {})   # I'm Doing This on its allow list: its picks are held
         gid = str(group["id"])
         if rp["stage"] in ("list_in", "watching"):
             rp["blocks"] = [{"pid": p, "name": n} for p, n in patterns_block_rules(gid)]
@@ -4503,7 +4505,7 @@ def patterns_needs_publish(now=None):
             stage = patterns_stage(st, gid, patterns_replace_switch(st, gid, covered)["on"], len(covered))
             if stage in ("list_in", "watching") and gid not in st["list_in"]:
                 st["list_in"][gid], changed = now, True
-            elif stage not in ("list_in", "watching", "making") and gid in st["list_in"]:
+            elif stage not in ("list_in", "watching") and gid in st["list_in"]:
                 del st["list_in"][gid]
                 changed = True
         if changed:
