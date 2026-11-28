@@ -468,7 +468,9 @@
                 equipment: w((d.equipment_health?.needs || []).length, "issue", "you haven't looked at", Math.max(0, ...(d.equipment_health?.needs || []).map(x => x.at || 0), ca.equipment || 0)),
                 questions: w(d.questions?.new, "new answer", "not read yet", d.questions?.newest_at || 0),
                 // Replace DAP (D-1161): new destinations a group's own block stopped, clients offline since it went in.
-                patterns: w(d.replace_dap?.needs, "item", "on Replace DAP (a new destination its block stopped, or a client offline since)", d.replace_dap?.newest_at || 0),
+                // Its link opens the group the newest item is for (28 Nov 2026: it opened the last group viewed).
+                patterns: { ...w(d.replace_dap?.needs, "item", `on Replace DAP${(d.replace_dap?.items || [])[0] ? ` (${d.replace_dap.items[0].group_name}${d.replace_dap.items.length > 1 ? " and more" : ""})` : ""}`, d.replace_dap?.newest_at || 0),
+                    link: (d.replace_dap?.items || [])[0] ? F.target("patterns", { g: d.replace_dap.items[0].group }) : undefined },
                 knowledge: w(d.knowledge?.waiting, "note from Claude", "to look at (a suggested entry, or one it disagrees with)", d.knowledge?.newest_at || 0),
                 // List Check (23 Nov 2026): target lists out of step with your clients, on the Target Lists page (24 Nov 2026, D-1062).
                 targetlists: w(d.list_check?.open, "target list item", "to check (List Check)", d.list_check?.newest_at || 0),
@@ -541,7 +543,7 @@
                 }
                 // Security items are red whether or not you have looked.
                 const bad = (page === "alarms" && (data.msp_alarms || {}).critical) || (page === "outbound" && (data.outbound || {}).needs_attention) || page === "inallowed" || x.bad;
-                rows.push({ tone: bad ? "bad" : toneOf(page, x.at), text: D.waitingWords(x), link: page, page, area: area(page), at: x.at || null });
+                rows.push({ tone: bad ? "bad" : toneOf(page, x.at), text: D.waitingWords(x), link: x.link || page, page, area: area(page), at: x.at || null });
             });
             // Stop Monitoring (D-919): one reminder line instead of Policy's items.
             if (data.policy?.stopped && shows("policy") && !F.easyTopic("policy"))

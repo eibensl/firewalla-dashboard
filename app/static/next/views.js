@@ -8745,14 +8745,16 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const knew = box("What DAP Allowed", "the domains Device Active Protect allowed these clients · tick one to put it on the list (its Show Me How is under Tried But Not Allowed)", ptDapKnew(r, g));
         return inPlace + tried + dapOff + knew + allowList;
     }
-    function ptReplaceList(list, f) {
+    function ptReplaceList(list, f, needs) {
         if (!list.length) return "";
+        const waiting = id => (needs?.items || []).filter(x => x.group === id).length;
         const row = x => `<tr><td><a href="${F.href(F.target("patterns", { ...f, g: x.id }))}">${F.esc(x.name)}</a></td><td class="num" data-sort="${x.devices}">${F.count(x.devices)}</td>
             <td data-sort="${x.covered}">${x.covered ? `${F.count(x.covered)} of ${F.count(x.devices)}` : `<span class="muted">None</span>`}</td>
             <td data-sort="${x.na ? 2 : x.on ? 1 : 0}">${x.na ? `N/A <span class="small muted">DAP not appropriate</span>` : x.on ? `On${x.default ? ` <span class="small muted">by default</span>` : ""}` : `<span class="muted">Off</span>`}</td>
-            <td data-sort="${x.since || 0}">${x.on ? `${PT_STAGE[x.stage] || "Learning"}${x.since ? ` <span class="small muted">on since ${F.dateTime(x.since)}</span>` : ""}` : `<span class="muted">--</span>`}</td></tr>`;
+            <td data-sort="${x.since || 0}">${x.on ? `${PT_STAGE[x.stage] || "Learning"}${x.since ? ` <span class="small muted">on since ${F.dateTime(x.since)}</span>` : ""}` : `<span class="muted">--</span>`}</td>
+            <td data-sort="${waiting(x.id)}">${waiting(x.id) ? `<span class="warn">! ${F.count(waiting(x.id))}</span>` : `<span class="muted">--</span>`}</td></tr>`;
         return `<section class="st-box"><div class="st-head"><h2>Replace DAP <span class="small muted">· each group's own allow list in place of Device Active Protect · pick a group to turn it on or off</span></h2></div>
-            <div class="pt-table"><table class="cl-table"><thead><tr><th>Group</th><th class="num">Clients</th><th>DAP Protects</th><th>Replace DAP</th><th>Stage</th></tr></thead>
+            <div class="pt-table"><table class="cl-table"><thead><tr><th>Group</th><th class="num">Clients</th><th>DAP Protects</th><th>Replace DAP</th><th>Stage</th><th data-tip="Items in Needs You for this group">Needs You</th></tr></thead>
             <tbody>${list.map(row).join("")}</tbody></table></div></section>`;
     }
     // A group's allow list (D-1161): what it keeps, the dry run (the
@@ -8838,15 +8840,16 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             : `<div class="small muted">Nothing blocked by its list yet. New ones also show in Needs You and as the menu's *.</div>`) + changeHtml;
     }
     // What waits on Replace DAP (D-1161 part 4): each item with its actions; it clears when acted on.
-    function ptNeeds(needs, f) {
+    function ptNeeds(needs, f, gid) {
         const items = needs?.items || [];
         if (!items.length) return "";
+        const others = [...new Set(items.filter(x => x.group !== gid).map(x => x.group_name))];
         const line = x => x.kind === "rule" ? `<li class="bad"><b>${F.esc(x.group_name)}:</b> ! ${F.esc(x.text)}. Its clients may be cut off until it is fixed. ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
             : x.kind === "tried"
             ? `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.dest)}${x.owner ? ` (${F.esc(x.owner)})` : ""} was blocked by its list · ${F.count(x.devices.length)} client${x.devices.length === 1 ? "" : "s"} tried it, first ${F.dateTime(x.at)}
                 · ${btn("plain", "pt-retain", JSON.stringify([x.group, [x.dest], true]), "Retain", "Add it to the group's list: a Show Me How appears under Tried But Not Allowed")} ${btn("plain", "pt-keep", JSON.stringify([x.group, x.dest, "keep"]), "Keep Blocked", "It may stay blocked")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
-            : `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.name)} has been offline since ${F.dateTime(x.at)}, after its group's block went in. Is its list missing something? · ${btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Acknowledge", "You have seen it: it stops counting")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: "blocked" }))}</li>`;
-        return `<section class="st-box"><div class="st-head"><h2>Needs You <span class="small muted">· Replace DAP</span></h2><span class="small muted">${F.count(items.length)}</span></div>
+            : `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.name)} has been offline since ${F.dateTime(x.at)}, after its group's block went in. ${x.stopped ? `Its block stopped ${F.count(x.stopped)} tr${x.stopped === 1 ? "y" : "ies"} from it: look at Tried But Not Allowed.` : "Its block stopped nothing from it: probably not its list (asleep, or switched off)."} · ${btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Acknowledge", "You have seen it: it stops counting")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`;
+        return `<section class="st-box"><div class="st-head"><h2>Needs You <span class="small muted">· Replace DAP${gid && others.length ? ` · for ${others.map(F.esc).join(", ")}, not this group: Open goes there` : ""}</span></h2><span class="small muted">${F.count(items.length)}</span></div>
             <ul class="small pt-notes">${items.map(line).join("")}</ul></section>`;
     }
     // The finish line (D-1161 part 6): per network, the clients DAP protects and how many have their group's own list.
@@ -8995,7 +8998,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const blocked = f.v === "blocked";
             const gid = ptGroup(f);
             const picker = `<label class="pt-pick"><span class="small muted">Group</span> <select data-view-search="g" aria-label="Group">
-                <option value="">Pick a group…</option>${s.groups.map(g => `<option value="${F.esc(g.id)}"${g.id === gid ? " selected" : ""}>${F.esc(g.name)} · ${F.count(g.devices)}</option>`).join("")}</select></label>`;
+                <option value="">Pick a group…</option>${s.groups.map(g => { const n = (s.needs?.items || []).filter(x => x.group === g.id).length;
+                    return `<option value="${F.esc(g.id)}"${g.id === gid ? " selected" : ""}>${F.esc(g.name)} · ${F.count(g.devices)}${n ? ` · ! ${n} waiting` : ""}</option>`; }).join("")}</select></label>`;
             const period = s.period || { kind: "1y" };
             const custom = ptPanel.custom || period.kind === "custom";
             const tab = (on, label, v) => `<a class="lt-tab${on ? " on" : ""}" href="${F.href(F.target("patterns", { ...f, v, by: undefined }))}">${label}</a>`;
@@ -9023,7 +9027,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const g = s.group;
             if (!g) return `<div class="status-view patterns-view"><section class="st-box">${controls}
                 <div class="muted lt-empty">Pick a group to see what its clients ${blocked ? "are blocked from" : "reach"} on the internet.</div></section>
-                ${ptNeeds(s.needs, f)}${ptReplaceList(s.replace_groups || [], f)}${ptDapNetworks(s.dap_networks)}</div>`;
+                ${ptNeeds(s.needs, f, "")}${ptReplaceList(s.replace_groups || [], f, s.needs)}${ptDapNetworks(s.dap_networks)}</div>`;
             // A row can have parts allowed (or blocked) by different kinds of rule (D-962): it shows when any part matches.
             const parts = r => r.by_parts || [{ by: r.by }];
             const shown = (s.rows || []).filter(r => by === "all" || (by ? parts(r).some(x => x.by === by) : !blocked || parts(r).some(x => x.by !== "firewalla")));
@@ -9093,7 +9097,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 </div></section>
                 <!-- The group picker and notes right under the banner (owner, 28 Nov 2026). -->
                 <section class="st-box">${controls}</section>
-                ${ptNeeds(s.needs, f)}
+                ${ptNeeds(s.needs, f, g.id)}
                 ${s.replace ? ptReplaceSections(s, g, f, blocked, changeLines) : ""}
                 ${levels || `<section class="st-box"><div class="muted lt-empty">${blocked ? "Nothing blocked for this group with this choice." : "Nothing recorded for this group with this choice."}</div></section>`}
                 ${blocked ? box("Now Allowed", "every client has reached it since its last block · leaves 7 days after that block", now) : ""}

@@ -4632,7 +4632,8 @@ def patterns_needs_publish(now=None):
         except Exception as exc:
             print("Replace DAP needs error:", exc)
             continue
-        for r in (page.get("replace") or {}).get("tried") or []:
+        tried = (page.get("replace") or {}).get("tried") or []
+        for r in tried:
             if r["new"] and not r["kept"] and not r["adding"]:
                 items.append({"kind": "tried", "group": gid, "group_name": g.get("name"), "dest": r["dest"], "owner": r["owner"],
                               "devices": [d["name"] for d in r["devices"]], "tries": r["tries"], "at": r["first"] or since})
@@ -4641,8 +4642,11 @@ def patterns_needs_publish(now=None):
             last = float(d.get("last_active") or 0)
             key = f"offline|{str(m).upper()}|{int(last)}"
             if not d.get("online") and last >= since and now - last >= 3600 and key not in acks:
+                # How much its block stopped from it: none points away from the list (28 Nov 2026: BirdBuddy, a
+                # feeder camera that sleeps, raised one with nothing blocked).
+                stopped = sum(r["tries"] for r in tried if any(x["mac"] == str(m).upper() for x in r["devices"]))
                 items.append({"kind": "offline", "group": gid, "group_name": g.get("name"), "mac": str(m).upper(),
-                              "name": d.get("name") or m, "key": key, "at": last})
+                              "name": d.get("name") or m, "key": key, "at": last, "stopped": stopped})
     items.sort(key=lambda x: -(x["at"] or 0))
     state["replace_dap"] = {"needs": len(items), "newest_at": max((x["at"] or 0 for x in items), default=0), "items": items[:50], "at": now}
 
