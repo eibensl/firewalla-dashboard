@@ -4045,10 +4045,13 @@ def patterns_list_name(gname, tail):
     return howto_fit([howto_short_name(gname)], tail=tail, prefix=number) if number else base
 
 
-def patterns_list_way(group, action, lname, wid, lines):
+def patterns_list_way(group, action, lname, wid, lines, rname=None):
     """A way through one target list of the group's (made, or its missing
-    lines added) and that list's rule on the group: {id, list, steps, exists}."""
+    lines added) and that list's rule on the group: {id, list, steps, exists}.
+    The list is T-numbered; the rule keeps the group's name, "G14 TP-Link .20
+    Allow List" (owner, 28 Nov 2026: rules start with their group's G number)."""
     gid, gname = str(group["id"]), group.get("name") or str(group["id"])
+    rname = rname or lname
     on = f"FWG Pro (Router) + {gname}"
     n = len(lines)
     by_name = {str(l.get("name") or ""): (lid, l) for lid, l in (msp.get("lists") or {}).items()}
@@ -4078,13 +4081,13 @@ def patterns_list_way(group, action, lname, wid, lines):
                        and str((r.get("matching") or {}).get("id")) == str(lid) for r in rules)
     if not uses:
         steps.append({"title": f"Create the rule On {gname}", "msp": {"path": ["Rules", "Create Rule"], "fields": [
-            ["Name", lname, lname], ["Action", action.title(), None], ["Matching", f"Target List › {lname}", None],
+            ["Name", rname, rname], ["Action", action.title(), None], ["Matching", f"Target List › {lname}", None],
             ["On", on, None], ["Direction", "Outbound only", None], ["Schedule", "Always", None]]},
-            "app": howto_app("rule", name=lname, action=action, matching_path=f"Set a target › Target List › {lname}",
+            "app": howto_app("rule", name=rname, action=action, matching_path=f"Set a target › Target List › {lname}",
                              matching_label="Target List", matching_value=lname, target=f"Target List {lname}", list=True,
                              on_kind="group", on=gname, direction="outbound"),
             "note": "Then Create. Direction appears once Matching is set.", "picture": "msp-rule-create.jpg",
-            "undo": f"Delete the rule \"{lname}\" On {gname}.",
+            "undo": f"Delete the rule \"{rname}\" On {gname}.",
             "watch": {"kind": "rule", "action": action, "on": ["group", gid], "list": lname}})
     return {"id": wid, "list": lname, "steps": steps, "exists": bool(old)}
 
@@ -4099,14 +4102,14 @@ def patterns_ways(group, kind, items):
     n = len(lines)
     sites = f"{n} site{'s' if n != 1 else ''}"
     rules = (state.get("policy_rules") or {}).get("rules") or []
-    list_way = lambda action, lname, wid: patterns_list_way(group, action, lname, wid, lines)
+    list_way = lambda action, tail, wid: patterns_list_way(group, action, patterns_list_name(gname, tail), wid, lines, howto_fit([gname], tail=tail))
 
     ways = []
     if kind == "lockdown":
         # The group's own allow list (D-1161): the list, its Allow rule, then a
         # Block of the rest of the internet, in that order. Allow beats Block on
         # the same group, so the listed sites still get through.
-        w = list_way("allow", patterns_list_name(gname, "Allow List"), "allow-list")
+        w = list_way("allow", "Allow List", "allow-list")
         steps = list(w["steps"])
         if not patterns_blocks_internet(gid):
             rname = howto_fit([gname], tail="No Internet")
@@ -4163,7 +4166,7 @@ def patterns_ways(group, kind, items):
         return out
     dap = [i for i in items if i.get("by") == "dap"]
     if kind == "allow":
-        w = list_way("allow", patterns_list_name(gname, "Sites"), "list")
+        w = list_way("allow", "Sites", "list")
         ways.append({**w, "title": f"{'Add' if w['exists'] else 'Put'} {sites} {'to' if w['exists'] else 'in'} the group's own list \"{w['list']}\"",
                      "summary": "A target list of exactly these sites, allowed on the group"
                                 + (". A group's rule is checked before a client's Device Active Protect rule, so they get through while it stays on" if dap else ""),
@@ -4225,7 +4228,7 @@ def patterns_ways(group, kind, items):
                      "summary": "Your allow rule stays; it stops covering " + ("this site" if n == 1 else "these sites"),
                      "impact": ["good", "Changes nothing else: what your other rules say then decides " + ("this site" if n == 1 else "these sites")],
                      "recommended": True, "steps": edits})
-    w = list_way("block", patterns_list_name(gname, "Blocked"), "block-list")
+    w = list_way("block", "Blocked", "block-list")
     held = sorted(allowing)
     ways.append({**w, "title": f"{'Add' if w['exists'] else 'Put'} {sites} {'to' if w['exists'] else 'in'} the group's blocked list \"{w['list']}\"",
                  "summary": "A target list of exactly these sites, blocked on the group. A group's rule is checked before a client's Device Active Protect rule",

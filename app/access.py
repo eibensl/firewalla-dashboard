@@ -2120,6 +2120,21 @@ def howto_short_name(name):
     return re.sub(r"\s+\.\d+(\.\d+)*$", "", re.sub(r"^[A-Za-z]\d{1,3}\s+", "", text)).strip() or text
 
 
+def howto_list_rule_name(on_name, list_name):
+    """The name of a list's rule, the owner's way (28 Nov 2026: rules start
+    with what they are on, "G03 PC Stacy to NAS"; two made from Show Me How
+    were named after their list, "T11 NAS Recover PC Julie"): what it is on,
+    then "to" and what the list holds, "G04 PC Julie .6 to NAS Recover"."""
+    what = re.sub(r"^[A-Za-z]{1,2}\d{2,3}\s+", "", str(list_name or "")).strip()
+    who = howto_short_name(on_name).split()
+    for k in range(len(who), 0, -1):   # the list's name ends with whose it is: left out
+        tail = " ".join(who[:k])
+        if what.endswith(" " + tail):
+            what = what[: -len(tail) - 1].strip()
+            break
+    return howto_fit([on_name], tail=f"to {what}" if what else "")
+
+
 def howto_list_number(taken=()):
     """"T11 " when most of your lists are numbered that way (T01 ... T10):
     the next number, with the same letters and width. "" otherwise."""
@@ -2686,16 +2701,16 @@ def howto_list_copy_steps(rule, lname, lines, new_name):
                      ["Targets", f"{len(lines)} line{'s' if len(lines) != 1 else ''}", "\n".join(lines)], ["Notes", "what it's for", None]], "lines": lines},
              "app": {"note": "Target lists can only be made on the MSP website."}, "note": "Then Create.", "picture": "msp-targetlist-create.jpg",
              "undo": f"Delete the list \"{lname}\" (after its rule).", "watch": {"kind": "list", "name": lname, "lines": lines}},
-            {"title": f"Create the rule \"{lname}\": {action.title()} Target List {lname} On \"{new_name}\"",
+            {"title": f"Create the rule \"{howto_list_rule_name(new_name, lname)}\": {action.title()} Target List {lname} On \"{new_name}\"",
              "copy": True, "msp": {"path": ["Rules", "Create Rule"], "fields": [
-                 ["Name", lname, lname], ["Action", action.title(), None], ["Matching", f"Target List › {lname}", None],
+                 ["Name", howto_list_rule_name(new_name, lname), howto_list_rule_name(new_name, lname)], ["Action", action.title(), None], ["Matching", f"Target List › {lname}", None],
                  ["On", f"FWG Pro (Router) + {new_name}", None], ["Direction", {"outbound": "Outbound only", "inbound": "Inbound only"}.get(rule.get("direction"), "Bi-directional"), None],
                  ["Schedule", howto_schedule_words(rule), None]]},
-             "app": howto_app("rule", name=lname, action=action, matching_path=f"Set a target › Target List › {lname}",
+             "app": howto_app("rule", name=howto_list_rule_name(new_name, lname), action=action, matching_path=f"Set a target › Target List › {lname}",
                               matching_label="Target List", matching_value=lname, target=f"Target List {lname}", list=True,
                               on_kind="group", on=new_name, direction=rule.get("direction") or "bidirection"),
              "note": "Then Create." + (f" Give it the same schedule as rule #{rule.get('pid')}: {howto_schedule_words(rule)}." if rule.get("schedule") else ""),
-             "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{lname}\".",
+             "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{howto_list_rule_name(new_name, lname)}\".",
              "watch": {"kind": "rule", "action": action, "on": ["group", "*"], "list": lname}}]
 
 
@@ -2830,14 +2845,15 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
                               ["Targets", f"{len(lines)} line{'s' if len(lines) != 1 else ''}", "\n".join(lines)], ["Notes", "what it's for", None]], "lines": list(lines)},
                       "app": {"note": "Target lists can only be made on the MSP website."}, "note": "Then Create.", "picture": "msp-targetlist-create.jpg",
                       "undo": f"Delete the list \"{lname}\" (after its rule).", "watch": {"kind": "list", "name": lname, "lines": list(lines)}})
-        steps.append({"title": f"Create the Allow rule On \"{new_name}\"", "msp": {"path": ["Rules", "Create Rule"], "fields": [
-                          ["Name", lname, lname], ["Action", "Allow", None], ["Matching", f"Target List › {lname}", None],
+        rn = howto_list_rule_name(new_name, lname)
+        steps.append({"title": f"Create the Allow rule \"{rn}\" On \"{new_name}\"", "msp": {"path": ["Rules", "Create Rule"], "fields": [
+                          ["Name", rn, rn], ["Action", "Allow", None], ["Matching", f"Target List › {lname}", None],
                           ["On", f"FWG Pro (Router) + {new_name}", None], ["Direction", "Outbound only", None], ["Schedule", "Always", None]]},
-                      "app": howto_app("rule", name=lname, action="allow", matching_path=f"Set a target › Target List › {lname}",
+                      "app": howto_app("rule", name=rn, action="allow", matching_path=f"Set a target › Target List › {lname}",
                                        matching_label="Target List", matching_value=lname, target=f"Target List {lname}", list=True,
                                        on_kind="group", on=new_name, direction="outbound"),
                       "note": f"Then Create. Only \"{new_name}\" gets it, not the rest of {gname}.", "picture": "msp-rule-create.jpg",
-                      "undo": f"Delete the rule \"{lname}\".", "watch": {"kind": "rule", "action": "allow", "on": ["group", "*"], "list": lname}})
+                      "undo": f"Delete the rule \"{rn}\".", "watch": {"kind": "rule", "action": "allow", "on": ["group", "*"], "list": lname}})
         add.append({"pid": "own-new", "action": "allow", "type": "category", "applies_on": ref,
                     "matching": {"kind": "target_list", "id": "TL-own-new", "name": lname}, "direction": "outbound",
                     "sim_targets": list(lines), "display_name": lname})
@@ -3010,15 +3026,16 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                 "undo": f"Delete the list \"{name}\" (after its rule).",
                 "watch": {"kind": "list", "name": name, "lines": lines}})
         taken.append(name)
-        steps.append({"title": f"Create the rule \"{name}\": {rule_action.title()} Target List {name} On {u['name']}", "msp": {"path": ["Rules", "Create Rule"], "fields": [
-            ["Name", name, name], ["Action", rule_action.title(), None], ["Matching", f"Target List › {name}", None],
+        rn = howto_list_rule_name(u["name"], name)
+        steps.append({"title": f"Create the rule \"{rn}\": {rule_action.title()} Target List {name} On {u['name']}", "msp": {"path": ["Rules", "Create Rule"], "fields": [
+            ["Name", rn, rn], ["Action", rule_action.title(), None], ["Matching", f"Target List › {name}", None],
             ["On", f"FWG Pro (Router) + {u['name']}", None],
             ["Direction", "Outbound only" if direction == "outbound" else "Bi-directional", None], ["Schedule", "Always", None]]},
-            "app": howto_app("rule", name=name, action=rule_action, matching_path=f"Set a target › Target List › {name}",
+            "app": howto_app("rule", name=rn, action=rule_action, matching_path=f"Set a target › Target List › {name}",
                              matching_label="Target List", matching_value=name, target=f"Target List {name}", list=True,
                              on_kind=u["kind"], on=u["name"], direction=direction),
             "note": "Then Create. Direction appears once Matching is set.", "picture": "msp-rule-create.jpg",
-            "undo": f"Delete the rule \"{name}\" On {u['name']}.",
+            "undo": f"Delete the rule \"{rn}\" On {u['name']}.",
             "watch": {"kind": "rule", "action": rule_action, "on": [u["kind"], str(u["id"])], "list": name,
                       **({"list_id": str(list_id)} if str(list_id) in msp["lists"] else {})}})
         add.append({"pid": f"new-{i}", "action": rule_action, "type": "category", "applies_on": howto_unit_obj(u),
@@ -3635,13 +3652,13 @@ def howto_keep_steps(fix, todo, sides, groups, suffix, asked=frozenset(), want="
                              "watch": {"kind": "list", "name": lname, "lines": lines}})
         fix["steps"].append({"title": f"Keep {uname} blocked: the Block rule", "keep": True,
                              "keep_for": keys, "keep_pids": [f"keep-blk-{uid}"],
-                             "msp": {"path": ["Rules", "Create Rule"], "fields": [["Name", lname, lname], ["Action", "Block", None],
+                             "msp": {"path": ["Rules", "Create Rule"], "fields": [["Name", howto_list_rule_name(uname, lname), howto_list_rule_name(uname, lname)], ["Action", "Block", None],
                                      ["Matching", f"Target List › {lname}", None], ["On", f"FWG Pro (Router) + {uname}", None],
                                      ["Direction", "Outbound only", None], ["Schedule", "Always", None]]},
-                             "app": howto_app("rule", name=lname, action="block", matching_path=f"Set a target › Target List › {lname}",
+                             "app": howto_app("rule", name=howto_list_rule_name(uname, lname), action="block", matching_path=f"Set a target › Target List › {lname}",
                                               matching_label="Target List", matching_value=lname, target=f"Target List {lname}", list=True,
                                               on_kind=kind, on=uname, direction="outbound"),
-                             "note": "Then Create.", "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{lname}\".",
+                             "note": "Then Create.", "picture": "msp-rule-create.jpg", "undo": f"Delete the rule \"{howto_list_rule_name(uname, lname)}\".",
                              "watch": {"kind": "rule", "action": "block", "on": [kind, str(uid)], "list": lname}})
         fix["add"].append({"pid": f"keep-blk-{uid}", "action": "block", "type": "category",
                            "applies_on": {"kind": kind, "id": uid, "name": uname},
