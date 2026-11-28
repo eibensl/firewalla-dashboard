@@ -470,6 +470,9 @@
                 knowledge: w(d.knowledge?.waiting, "note from Claude", "to look at (a suggested entry, or one it disagrees with)", d.knowledge?.newest_at || 0),
                 // List Check (23 Nov 2026): target lists out of step with your clients, on the Target Lists page (24 Nov 2026, D-1062).
                 targetlists: w(d.list_check?.open, "target list item", "to check (List Check)", d.list_check?.newest_at || 0),
+                // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): new patterns and failed fixes.
+                blockedpatterns: w(d.blocked_patterns?.open, "blocked pattern",
+                    d.blocked_patterns?.failed ? `new or with a failed fix (${d.blocked_patterns.failed} failed)` : "new, to look at", d.blocked_patterns?.newest_at || 0),
                 // Network Assessment (D-1072, 25 Nov 2026): questions to answer and findings to look at (List Check's stay under Target Lists).
                 assessment: w(d.assessment?.open, "Network Assessment item", "to answer or look at", d.assessment?.newest_at || 0),
                 // Changed Address (D-936): an onboarded phone's private Wi-Fi address rotated; and (to-do
@@ -2769,6 +2772,8 @@
         { id: "status", label: "Status", icon: "pulse", view: "status", subtitle: "Is anything down? · the internet and equipment, checked every few seconds · every page at a glance (Overview merged in)" },
         { id: "policy", label: "New Connections Review", icon: "scale", view: "policy", subtitle: "What you want, what your rules say, what really happened · decide new traffic, follow each change until it works · last 7 days" },
         // Violations (owner, 22 Nov 2026): its own page, out of the Policy page (now New Connections Review); same data.
+        // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): searches, port scans and stale addresses, out of New Connections.
+        { id: "blockedpatterns", label: "Blocked Internal Traffic Patterns", icon: "pattern-block", view: "blockedpatterns", subtitle: "Blocked tries between your clients that say nothing about your rules: software searching the network, port scans, and clients stuck on an old address · watch, fix and monitor each · last 7 days of tries, kept until resolved" },
         { id: "trafficpath", label: "Traffic Path", icon: "route", view: "trafficpath", subtitle: "Pick a source and a target client: follow a new connection gate by gate through every setting and rule, in the order the router applies them" },
         { id: "rulepriority", label: "Rule Priority Reference", icon: "flowchart", view: "rulepriority", subtitle: "How a connection is decided, in the order the checks are applied · between your clients, out to the internet, in from the internet" },
         { id: "violations", label: "Violations", icon: "warning", view: "violations", subtitle: "Traffic that broke a rule you already have · what the router did and which rule won · last 7 days" },
@@ -2864,7 +2869,7 @@
         // Internal and External) are sub-headings in its pop-out.
         { id: "s-equipment", label: "Internet & Equipment", icon: "router-signal", pages: ["internet", "network", "netmanager", "vpn", "equipment", "radios"] },
         { id: "s-devices", label: "Clients", icon: "devices", pages: ["devices", "wifi", "wired", "groups", "onboarding", "offboarding"] },
-        { id: "s-local", label: "Rules & Access", icon: "two-way", pages: ["assessment", "policy", "violations", "rulepriority", "trafficpath", "decided", "allowed", "planned", "openunused", "rules", "targetlists", "howto"] },
+        { id: "s-local", label: "Rules & Access", icon: "two-way", pages: ["assessment", "policy", "blockedpatterns", "violations", "rulepriority", "trafficpath", "decided", "allowed", "planned", "openunused", "rules", "targetlists", "howto"] },
         { id: "s-traffic", label: "Traffic", icon: "globe",
             groups: [{ label: "Internal", pages: ["internal", "localblocked"] },
                 { label: "External", pages: ["flows", "outbound", "patterns", "inbound", "inallowed", "alarms", "activity", "sitetest"] }],
@@ -2920,6 +2925,7 @@
         rules: "Every rule on your router, by number and name. Hover a rule number anywhere to see its name.",
         groups: "Your groups, what each one fences (VqLAN, Isolation) and what it may reach.",
         targetlists: "Your target lists and what uses them. List Check at the top shows anything out of step.",
+        blockedpatterns: "Each box is one pattern of blocked tries. Start with Needs You at the top: Acknowledge it, or fix it and press Resolved - Monitor.",
         assessment: "Start with Questions, then Findings: each box is one job with its steps.",
         howto: "Say what should be allowed or blocked between which clients; it gives the steps for the Firewalla app.",
         sitetest: "Type a website to see whether your network blocks it, and what blocks it.",

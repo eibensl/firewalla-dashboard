@@ -7,6 +7,7 @@
 #   status.py     Status page: outages, ping test, WAN uptime, own health
 #   access.py     the Access Test, Show Me How, change history
 #   policy.py     Policy page
+#   blockpatterns.py Blocked Internal Traffic Patterns (fed by policy.py)
 #   connections.py Allowed Connections and Planned Changes pages
 #   traffic.py    Outbound, Internet, Alarms, Destinations, Traffic pages
 #   assistant.py  Claude, Questions, daily digest, email alerts
@@ -54,6 +55,7 @@ from status import (
 from policy import (
     policy_worker,
 )
+import blockpatterns   # noqa: F401  (its page's addresses register when it loads)
 import connections   # noqa: F401  (its pages' addresses register when it loads)
 from accuracy import (
     accuracy_worker,

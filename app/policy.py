@@ -456,6 +456,18 @@ def local_block_kind(src, dst, protocol, port, blocked_by, nbytes, first, last):
     return "real"
 
 
+def bp_candidate(c):
+    """A connection (no decision yet) that a Blocked Internal Traffic
+    Pattern may collect (D-1104): every try blocked, nothing sent, and
+    either no client has the address, it is Firewalla's own gear, or your
+    rules block the pair too. One the router allowed, one your rules allow
+    but the router blocked, or one that sent data stays a New Connection."""
+    if c["allowed_flows"] or c["bytes"] or not c["blocked_flows"]:
+        return False
+    dst = str(c["dst"]["mac"] or "")
+    return local_no_client(dst) or access_is_gear({"mac": dst.upper()}) or c["rules"] == "blocked"
+
+
 def local_blocked_counts(hours=24, now=None):
     """{"real", "unanswered"}: blocked tries between your clients in the last
     hours (the hourly rows from the hour it began), sorted by local_block_kind."""
@@ -813,6 +825,20 @@ def policy_build(now=None):
         return {**record["snapshot"], "item": item_key, "tab": TAB[record["status"]],
                 "since": record.get("status_at") or record.get("at"), "live": live, **extra}
 
+    def undecided(c):
+        """A connection with no decision: settled by default after a week,
+        else a New Connections card while it is recent."""
+        nonlocal dirty
+        if settles(c):
+            intent = "allow" if c["rules"] == "allowed" else "block"
+            decision = decisions[c["key"]] = {"intent": intent, "at": now, "label": label(c), "kind": "default", "status": "decided"}
+            st["settled"].append({"at": now, "label": label(c)})
+            dirty = True
+            decided.append(conn_out(c, decision={k: decision.get(k) for k in ("intent", "at", "kind")}))
+        elif now - (c["last_seen"] or 0) <= POLICY_TRIAGE_SECONDS:
+            triage.append(conn_out(c, tag="new"))
+    patterned = []   # blocked tries that may be a Blocked Internal Traffic Pattern (D-1104)
+
     # The flow moves on by itself first: Pending Action -> Pending
     # Confirmation once your rules do it, the watch, back to Review.
     if clear and policy_flow_step(st, conns, now):
@@ -927,14 +953,18 @@ def policy_build(now=None):
             decided.append(conn_out(c, decision=shown))
         elif policy_paused_only(st, key, c["first_seen"], c["last_seen"]):
             continue   # Seen only while monitoring was stopped (D-919): no card, not settled either.
-        elif settles(c):
-            intent = "allow" if c["rules"] == "allowed" else "block"
-            decision = decisions[key] = {"intent": intent, "at": now, "label": label(c), "kind": "default", "status": "decided"}
-            st["settled"].append({"at": now, "label": label(c)})
-            dirty = True
-            decided.append(conn_out(c, decision={k: decision.get(k) for k in ("intent", "at", "kind")}))
-        elif now - (c["last_seen"] or 0) <= POLICY_TRIAGE_SECONDS:
-            triage.append(conn_out(c, tag="new"))
+        elif bp_candidate(c):
+            patterned.append(c)
+        else:
+            undecided(c)
+    # Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104) take
+    # their tries first; the rest go on as any other connection. (Run with
+    # none too: it also moves Monitoring on to Resolved.)
+    # Every other connection with traffic is shown elsewhere (New Connections,
+    # Violations, Decided): a pattern lets go of it, so none is on both pages.
+    from blockpatterns import bp_absorb   # (further down the import order)
+    for key in bp_absorb([conn_out(c) for c in patterned], now, elsewhere=set(conns) - {c["key"] for c in patterned}):
+        undecided(conns[key])
 
     # Open items whose connection has no traffic left in the recording stay listed.
     for key, decision in decisions.items():

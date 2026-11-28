@@ -3046,6 +3046,179 @@
         }
     };
 
+    // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): blocked
+    // tries between your clients that say nothing about your rules, collected
+    // as patterns instead of New Connections rows: software searching the
+    // network, port scans, clients stuck on an old address. Laid out by the
+    // owner (27 Nov 2026): Every Pattern at the top lists the ones that need
+    // you (New, Fix Failed); the one picked there shows in full under
+    // Patterns (empty until one is picked), with what Claude believes it is
+    // (asked by itself when the pattern is found) and its conversation. Then
+    // Acknowledged (a pattern opens to its connections), Monitoring (Resolved
+    // - Monitor), Resolved, and Dismissed at the very bottom (Delete: it comes
+    // back as a new pattern if it happens again). Back to Needs You on each.
+    const BP_STATUS = { new: ["New", "warn"], watching: ["Acknowledged", "muted"], monitoring: ["Monitoring", "info"], failed: ["Fix Failed", "bad"],
+        resolved: ["Resolved", "good"], dismissed: ["Dismissed", "muted"] };
+    const BP_TIP = {
+        ack: "You have seen it: it moves to Acknowledged, collected quietly, and leaves Needs You and the menu's *",
+        monitor: "You think you have stopped it: it moves to Monitoring, and a new try brings it back here as Fix Failed (with an email)",
+        dismiss: "Never be told about it again, even if it carries on: it moves to Dismissed at the bottom, its tries still collected",
+        needs: "Back to Every Pattern and Needs You, as New",
+        delete: "Take it off this page. If it happens again, it comes back as a new pattern",
+    };
+    const bpOpen = new Set();   // Acknowledged patterns opened to their connections
+    const bpBtn = (act, id, label) => btn("plain", "bp-" + act, id, label, BP_TIP[act] || "");
+    // What Claude believes the pattern is: the first answer in its own
+    // conversation (asked by itself when the pattern was found).
+    function bpClaude(p) {
+        const threads = aiThreadsFor("blockpattern", p.id).sort((a, b) => a.id - b.id);
+        const answer = threads.flatMap(t => t.messages || []).find(m => m.role !== "you" && m.answer);
+        if (answer) return { text: answer.answer.summary || String(answer.answer.answer || "").split("\n")[0], at: answer.at };
+        const waiting = threads.some(t => (t.messages || []).some(m => m.role === "you" && AI_WAITING.includes(m.status)));
+        return { text: "", waiting };
+    }
+    // source » destination(s) » port(s), in brief.
+    function bpBrief(p) {
+        const many = (xs, n) => xs.slice(0, n).join(", ") + (xs.length > n ? ` and ${xs.length - n} more` : "");
+        const dsts = p.kind === "search" ? [`${F.count(p.address_count)} addresses`] : p.destinations || [];
+        return `${F.esc(many(p.sources.map(s => s.name), 2))} » ${F.esc(many(dsts, 2))} » ${F.esc(p.port)}`
+            + (p.covers ? `<div class="small muted">Covers ${F.esc(p.covers)}</div>` : "");
+    }
+    // Its connections, one line per source and destination: source » destination » port(s) » last try.
+    function bpConnections(p) {
+        const by = new Map();
+        (p.connections || []).forEach(c => {
+            const k = c.src + "|" + c.dst, x = by.get(k) || { ...c, ports: new Set(), last: 0, tries: 0 };
+            x.ports.add(c.port); x.last = Math.max(x.last, c.last || 0); x.tries += c.tries || 0;
+            by.set(k, x);
+        });
+        const rows = [...by.values()].sort((a, b) => b.last - a.last);
+        return `<ul class="bp-conns small">${rows.map(c => `<li>${F.esc(c.src)} » ${F.esc(c.dst)}${c.nobody ? ` <span class="muted">(no client)</span>` : c.gear ? ` <span class="muted">(Firewalla gear)</span>` : ""}
+            » ${F.esc([...c.ports].join(", "))} » ${F.dateTime(c.last)} <span class="muted">· ${F.count(c.tries)} tr${c.tries === 1 ? "y" : "ies"}</span></li>`).join("")}</ul>
+            ${p.connection_count > (p.connections || []).length ? `<div class="small muted">the newest ${F.count(p.connections.length)} of ${F.count(p.connection_count)}</div>` : ""}`;
+    }
+    views.blockedpatterns = {
+        noFilterBar: true,
+        source: () => "/api/blocked-patterns-page",
+        get every() { return aiThreads.busy ? 3 : 30; },
+        async onAction(action, value) {
+            if (action === "bp-ask") { askAbout("blockpattern", value, "this pattern"); return null; }
+            if (action === "bp-open") { if (bpOpen.has(value)) bpOpen.delete(value); else bpOpen.add(value); return null; }
+            if (!/^bp-(ack|monitor|dismiss|needs|delete)$/.test(action)) return null;
+            const act = action.slice(3);
+            let note = "";
+            if (act === "monitor") {
+                note = window.prompt("Resolved - Monitor: what did you do to stop it? (optional; shown on the pattern, and Claude sees it if the fix fails)", "");
+                if (note === null) return null;
+            }
+            if (act === "dismiss" && !window.confirm("Dismiss this pattern?\n\nYou won't be told about it again, even if it carries on. It moves to Dismissed at the bottom of the page, its tries still collected, and Back to Needs You brings it back.")) return null;
+            if (act === "delete" && !window.confirm("Delete this pattern?\n\nIt leaves this page. The tries seen so far are dropped; if it happens again, it comes back as a new pattern.")) return null;
+            return post("/api/blocked-patterns/act", { id: value, action: act, note });
+        },
+        render(data, ctx) {
+            const page = ctx.source?.patterns ? ctx.source : null;
+            if (!page) return `<div class="status-view"><section class="st-box">${F.empty("Loading…")}</section></div>`;
+            const f = ctx.filter || {};
+            const ps = page.patterns;
+            const of = (...s) => ps.filter(p => s.includes(p.status));
+            const tries = n => `${F.count(n)} tr${n === 1 ? "y" : "ies"}`;
+            const needs = of("failed", "new"), ack = of("watching"), mon = of("monitoring"), done = of("resolved"), dis = of("dismissed");
+            const picked = needs.find(p => p.id === f.pick) || null;
+            const pick = p => F.href(F.target("blockedpatterns", { pick: f.pick === p.id ? undefined : p.id }));
+            const addresses = p => {
+                const a0 = p.addresses[0];
+                if (p.kind === "portscan") return a0 ? `${F.esc(a0.address)} <span class="muted">(${a0.nobody ? "no client" : F.esc(a0.name)})</span>` : "";
+                const shown = p.addresses.slice(0, 6).map(a => `${F.esc(a.address)} <span class="muted">(${a.nobody ? "no client" : F.esc(a.name)})</span>`);
+                return `${F.count(p.address_count)}: ${shown.join(", ")}${p.address_count > 6 ? `, and ${F.count(p.address_count - 6)} more` : ""}`
+                    + (p.gear_tries ? ` <span class="muted">· plus ${tries(p.gear_tries)} at Firewalla gear</span>` : "");
+            };
+            // The picked pattern, in full.
+            const box = p => {
+                const [word, tone] = BP_STATUS[p.status], cl = bpClaude(p), mon = p.monitor;
+                const facts = [
+                    ["Claude Believes", cl.text ? F.esc(cl.text) : cl.waiting ? `<span class="muted"><span class="ai-spin"></span> Claude is looking at this (with the hourly check)…</span>` : `<span class="muted">not asked yet</span>`],
+                    [p.sources.length > 1 ? "Sources" : "Source", p.sources.map(s => `<a href="#" data-client="${F.esc(s.mac)}">${F.esc(s.name)}</a>${s.vendor ? ` <span class="muted">(${F.esc(s.vendor)})</span>` : ""}`).join(", ")],
+                    [p.kind === "portscan" ? "Ports" : "Port", `${F.esc(p.port)}${p.service ? ` <span class="muted">· usually ${F.esc(p.service)}</span>` : ""}`],
+                    [p.kind === "portscan" ? "Address" : "Addresses", addresses(p)],
+                    ["Tries", `${F.count(p.tries)} · first ${F.dateTime(p.first_seen)} · last ${F.dateTime(p.last_seen)}`],
+                    ["Covers", `${F.esc(p.covers || "")} <span class="muted">· its tries never come to New Connections</span>`],
+                    mon ? ["Your Fix", `${F.dateTime(mon.since)}${mon.note ? ` · ${F.esc(mon.note)}` : ""}`] : null,
+                    ["What You Can Do", F.esc(p.hint)],
+                ].filter(Boolean);
+                const banner = p.status === "failed"
+                    ? `<div class="bad"><b>Fix failed:</b> ${tries(p.since_fix)} since your fix${mon ? ` at ${F.dateTime(mon.since)}` : ""}, the last ${F.dateTime(p.last_seen)}.</div>` : "";
+                const acts = (p.status === "new" ? [bpBtn("ack", p.id, "Acknowledge"), bpBtn("monitor", p.id, "Resolved - Monitor")] : [bpBtn("monitor", p.id, "Resolved - Monitor Again")])
+                    .concat([bpBtn("dismiss", p.id, "Dismiss"), btn("plain ai", "bp-ask", p.id, "Ask Claude")]).join("");
+                return `<article class="lc-item ${tone === "bad" ? "bad" : ""}">
+                    <div class="lc-head"><span class="pl-tag ${tone}">${word.toUpperCase()}</span> <span class="pl-tag muted">${F.esc(p.kind_word)}</span> <b>${F.esc(p.title)}</b>
+                        <span class="small muted lc-since">found ${F.dateTime(p.created)}</span></div>
+                    ${banner}
+                    <dl class="lc-facts">${facts.map(([k, v]) => `<dt>${F.esc(k)}</dt><dd>${v}</dd>`).join("")}
+                        <dt>Connections</dt><dd>${bpConnections(p)}</dd></dl>
+                    <div class="lc-acts">${acts}</div>
+                    ${aiItem(null, "blockpattern", p.id, "")}
+                    ${p.history.length ? `<details class="small"><summary>History · ${F.count(p.history.length)}</summary>${p.history.slice().reverse().map(h => `<div><span class="muted">${F.dateTime(h.at)}</span> ${F.esc(h.text)}</div>`).join("")}</details>` : ""}
+                </article>`;
+            };
+            const exp = (name, header, rows) => { (window.FirewallaExports ||= {})[name] = { header, rows }; return name; };
+            const table = (name, head, rows, empty) => rows.length
+                ? `<div class="al-hist-wrap"><table class="cl-table" data-export="${name}"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
+                : `<div class="small muted">${empty}</div>`;
+            // 1. Every Pattern: the ones that need you.
+            exp("bpNeeds", ["Status", "Kind", "Pattern", "Sources", "Port", "Addresses", "Tries", "First Try", "Last Try", "Claude Believes"],
+                needs.map(p => [BP_STATUS[p.status][0], p.kind_word, p.title, p.sources.map(s => s.name).join("; "), p.port, p.address_count, p.tries,
+                    F.dateTime(p.first_seen), F.dateTime(p.last_seen), bpClaude(p).text]));
+            const needRows = needs.map(p => `<tr class="${picked?.id === p.id ? "on" : ""}"><td data-sort="${p.status === "failed" ? 0 : 1}"><span class="pl-tag ${BP_STATUS[p.status][1]}">${BP_STATUS[p.status][0]}</span></td>
+                <td>${F.esc(p.kind_word)}</td><td><a href="${pick(p)}" data-tip="${picked?.id === p.id ? "Hide it from Patterns below" : "Show it in Patterns below"}"><b>${F.esc(p.title)}</b></a></td>
+                <td>${F.esc(p.sources.map(s => s.name).join(", "))}</td><td>${F.esc(p.port)}</td><td data-sort="${p.address_count}">${F.count(p.address_count)}</td>
+                <td data-sort="${p.tries}">${F.count(p.tries)}</td><td data-sort="${p.first_seen || 0}">${F.dateTime(p.first_seen)}</td><td data-sort="${p.last_seen || 0}">${F.dateTime(p.last_seen)}</td></tr>`);
+            // 3. Acknowledged: a pattern opens to its connections.
+            exp("bpAck", ["Pattern", "Kind", "Connections", "Tries", "Last Try"], ack.map(p => [p.title, p.kind_word, p.connection_count, p.tries, F.dateTime(p.last_seen)]));
+            const ackRows = ack.map(p => `<tr><td><a href="#" data-view-action="bp-open" data-value="${F.esc(p.id)}" data-tip="${bpOpen.has(p.id) ? "Hide its connections" : "Show its connections"}">${bpOpen.has(p.id) ? "▾" : "▸"} ${bpBrief(p)}</a>
+                    ${bpOpen.has(p.id) ? bpConnections(p) : ""}</td>
+                <td>${F.esc(p.kind_word)}</td><td data-sort="${p.tries}">${F.count(p.tries)}</td><td data-sort="${p.last_seen || 0}">${F.dateTime(p.last_seen)}</td>
+                <td>${bpBtn("needs", p.id, "Back to Needs You")}${bpBtn("monitor", p.id, "Resolved - Monitor")}${bpBtn("dismiss", p.id, "Dismiss")}</td></tr>`);
+            // 4. Monitoring.
+            exp("bpMon", ["Pattern", "Monitoring Started", "Pattern Last Seen", "Your Fix"], mon.map(p => [p.title, F.dateTime(p.monitor?.since), F.dateTime(p.last_seen), p.monitor?.note || ""]));
+            const monRows = mon.map(p => `<tr><td>${bpBrief(p)}${p.monitor?.note ? `<div class="small muted">${F.esc(p.monitor.note)}</div>` : ""}</td>
+                <td data-sort="${p.monitor?.since || 0}">${F.dateTime(p.monitor?.since)}</td><td data-sort="${p.last_seen || 0}">${F.dateTime(p.last_seen)}</td>
+                <td>${bpBtn("needs", p.id, "Back to Needs You")}${bpBtn("dismiss", p.id, "Dismiss")}</td></tr>`);
+            // 5. Resolved (by itself, after a week of monitoring with no try).
+            const doneRows = done.map(p => `<tr><td>${bpBrief(p)}</td><td data-sort="${p.resolved_at || 0}">${F.dateTime(p.resolved_at)}</td>
+                <td data-sort="${p.last_seen || 0}">${F.dateTime(p.last_seen)}</td><td>${bpBtn("needs", p.id, "Back to Needs You")}</td></tr>`);
+            exp("bpDone", ["Pattern", "Resolved", "Pattern Last Seen"], done.map(p => [p.title, F.dateTime(p.resolved_at), F.dateTime(p.last_seen)]));
+            // 6. Dismissed, at the very bottom.
+            exp("bpDis", ["Pattern", "Kind", "Dismissed", "Pattern Last Seen", "Tries"], dis.map(p => [p.title, p.kind_word, F.dateTime(p.dismissed_at), F.dateTime(p.last_seen), p.tries]));
+            const disRows = dis.map(p => `<tr><td>${bpBrief(p)}</td><td>${F.esc(p.kind_word)}</td><td data-sort="${p.dismissed_at || 0}">${F.dateTime(p.dismissed_at)}</td>
+                <td data-sort="${p.last_seen || 0}">${F.dateTime(p.last_seen)}</td><td data-sort="${p.tries}">${F.count(p.tries)}</td>
+                <td>${bpBtn("needs", p.id, "Back to Needs You")}${bpBtn("delete", p.id, "Delete")}</td></tr>`);
+            const nf = of("failed").length, nn = of("new").length;
+            const head = (title, n, note) => `<div class="st-head"><h2>${title}</h2><span class="small muted">${F.count(n)}${note ? " · " + note : ""}</span></div>`;
+            return `<div class="status-view rules-view">
+                <div class="ring-row">
+                    ${F.ring("Fix Failed", nf, nf ? 1 : 0, nf ? "bad" : "good", "", "tried again after your fix")}
+                    ${F.ring("New", nn, nn ? 1 : 0, nn ? "warn" : "good", "", "to look at")}
+                    ${F.ring("Acknowledged", ack.length, ack.length / Math.max(1, ps.length), "", "", "collected quietly")}
+                    ${F.ring("Monitoring", mon.length, mon.length / Math.max(1, ps.length), "", "", "waiting to see if your fix holds")}
+                    ${F.ring("Dismissed", dis.length, dis.length / Math.max(1, ps.length), "", "", "never alert")}
+                </div>
+                <section class="st-box">${head("Every Pattern", needs.length, "the ones that need you, Fix Failed first · click one to see it in Patterns")}
+                    <div class="small muted">Blocked tries that say nothing about your rules collect here instead of in New Connections: the router blocked them, nothing was sent, and no client has the address (or it is Firewalla's own gear, or your rules block it too). Anything allowed, anything your rules allow, anything that sent data, or the same client on a new port still comes to New Connections.</div>
+                    ${table("bpNeeds", ["Status", "Kind", "Pattern", "Sources", "Port", "Addresses", "Tries", "First Try", "Last Try"], needRows, "Nothing needs you: no new patterns and no failed fixes.")}</section>
+                <section class="st-box">${head("Patterns", picked ? 1 : 0, "Needs You")}
+                    ${picked ? box(picked) : `<div class="small muted">Click a pattern in Every Pattern to see it here.</div>`}</section>
+                <section class="st-box">${head("Acknowledged", ack.length, "collected quietly · click one to see its connections")}
+                    ${table("bpAck", ["Pattern", "Kind", "Tries", "Last Try", ""], ackRows, "None acknowledged.")}</section>
+                <section class="st-box">${head("Monitoring", mon.length, `after Resolved - Monitor · a new try brings it back to Every Pattern as Fix Failed · resolved by itself after ${page.resolve_days} days with no try`)}
+                    ${table("bpMon", ["Pattern", "Monitoring Started", "Pattern Last Seen", ""], monRows, "Nothing being monitored.")}</section>
+                ${done.length ? `<section class="st-box">${head("Resolved", done.length, `no try in ${page.resolve_days} days of monitoring · kept ${page.keep_days} days`)}
+                    ${table("bpDone", ["Pattern", "Resolved", "Pattern Last Seen", ""], doneRows, "")}</section>` : ""}
+                <section class="st-box">${head("Dismissed", dis.length, "never alert; their tries are still collected · Delete: it comes back as a new pattern if it happens again")}
+                    ${table("bpDis", ["Pattern", "Kind", "Dismissed", "Pattern Last Seen", "Tries", ""], disRows, "None dismissed.")}</section>
+            </div>`;
+        }
+    };
+
     // Network Assessment (owner, 25 Nov 2026, D-1072), part 1: Learn. Where
     // every client connects and its Enforcement Level (Full, Partial,
     // Hidden), the questions about what the dashboard can't see (one box

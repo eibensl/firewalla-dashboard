@@ -41,6 +41,7 @@ from policy import (
 from connections import (
     details_load, details_lock, need_answer_text, need_clean, need_facts, need_message, need_store_assessment,
 )
+from blockpatterns import bp_facts, bp_item
 from traffic import (
     OUTBOUND_STATE_FILE, alarm_lock, alarms_page_build, api_alarms_page, api_internet_page,
     api_outbound, dest_asn, dest_classify, device_activity_detail, outbound_base,
@@ -1103,7 +1104,7 @@ CLAUDE_CHOICE_WORDS = {"keep_allowing": "Allow", "keep_blocking": "Block", "star
 QUESTIONS_DATABASE = os.environ.get("FIREWALLA_QUESTIONS_DB", "/data/questions.db")
 QUESTION_PAGES = {"policy": "Policy", "alarm": "Alarms", "outbound": "Outbound", "traffic": "Device Activity",
                   "equipment": "Equipment Health", "sitetest": "Test a Website", "reach": "Access Test",
-                  "need": "Planned Changes"}
+                  "need": "Planned Changes", "blockpattern": "Blocked Internal Traffic Patterns"}
 questions_lock = threading.Lock()
 
 CLAUDE_QUESTION_SYSTEM = """You help the owner of a home network with their Firewalla dashboard. The owner is not a network engineer: write plain, short English, no jargon without a few words saying what it means. Write times in 24-hour form (14:05, never 2:05 PM).
@@ -1197,6 +1198,8 @@ def question_item(kind, ref):
         if not sa or not sb:
             return None
         return f"{sa['name']} → {sb['name']} · checked {datetime.now().strftime('%d %b')}; may differ now", F_target("reach", a=a, b=b)
+    if kind == "blockpattern":
+        return bp_item(ref)
     return None
 
 
@@ -1231,6 +1234,8 @@ def question_item_facts(kind, ref):
     if kind == "reach":
         a, _, b = str(ref).partition("|")
         return api_access_check(a, b)
+    if kind == "blockpattern":
+        return bp_facts(ref)
     return None
 
 
@@ -2530,8 +2535,10 @@ ALERT_KINDS = {
     "equipment": ("AP or Switch Outage", "an access point or switch in Outage for 2 minutes, and back"),
     "client_offline": ("Client Offline", "a client offline longer than its Warn After time (Offline Email Warnings, below), and back online"),
     "assessment": ("Network Assessment Findings", "one email when the Network Assessment's findings are ready, one when its 7-day findings are, and one for each new 7-day finding"),
+    "blockpattern": ("Blocked Pattern Fix Failed", "a Blocked Internal Traffic Pattern you marked Resolved - Monitor is tried again (or comes back after it was resolved)"),
 }
-ALERT_LINKS = {"critical": "alarms", "health": "settings", "equipment": "equipment", "client_offline": "devices", "assessment": "assessment"}
+ALERT_LINKS = {"critical": "alarms", "health": "settings", "equipment": "equipment", "client_offline": "devices", "assessment": "assessment",
+               "blockpattern": "blockedpatterns"}
 ALERT_ASSESSMENT_NAMED = 8   # most findings named in the email
 ALERT_ASSESSMENT_SETTLE = 600   # the findings must have been there this long (seconds) before the email
 ALERT_ASSESSMENT_IDS_KEPT = 500   # 7-day findings already emailed, remembered by id
@@ -2545,7 +2552,7 @@ ALERT_RETRY_SECONDS = (60, 300, 900)   # the wait after the 1st, 2nd and every l
 def alert_load():
     st = policy_read_json(ALERT_STATE_FILE) or {}
     for key, empty in (("off", []), ("open", {}), ("pending", []), ("log", []), ("per_day", {}), ("seen_critical", None),
-                       ("alive_at", None), ("paused_day", None), ("assessment_mailed", []), ("assessment_mailed_ids", [])):
+                       ("alive_at", None), ("paused_day", None), ("assessment_mailed", []), ("assessment_mailed_ids", []), ("bp_mailed", [])):
         st.setdefault(key, empty)
     return st
 
@@ -2801,6 +2808,21 @@ def alert_critical(st, now):
     st["seen_critical"] = st["seen_critical"][-500:]
 
 
+def alert_blockpatterns(st, now):
+    """One email each time a Blocked Internal Traffic Pattern's fix fails
+    (D-1104): a try after Resolved - Monitor, or after it was resolved.
+    bp_mailed remembers each failure (pattern and when it failed)."""
+    for p in (state.get("blocked_patterns") or {}).get("failed_list") or []:
+        key = f"{p['id']}@{p['failed_at']}"
+        if key in st["bp_mailed"]:
+            continue
+        st["bp_mailed"] = (st["bp_mailed"] + [key])[-200:]
+        fix = f" since your fix at {alert_clock(p['fix_at'])}" if p.get("fix_at") else ""
+        alert_event(st, "blockpattern", f"Fix failed: {p['title']}",
+                    f"{p['since_fix'] or 'New'} tr{'y' if p['since_fix'] == 1 else 'ies'}{fix}, the last at {alert_clock(p['last_seen'])}. "
+                    "It is marked Fix Failed on Blocked Internal Traffic Patterns, with Ask Claude.", now)
+
+
 def alert_assessment(st, now):
     """The Network Assessment's emails (D-1072; the 7-day ones owner 27 Nov
     2026, D-1098). "ready": one email when its findings are ready, after its
@@ -3003,7 +3025,7 @@ def alert_worker():
                         alert_live["in_use"] = None
                     for check in (alert_wans, alert_poor, alert_parts, alert_clients):
                         run(check)
-                for check in (alert_equipment, alert_critical, alert_assessment, alert_send):
+                for check in (alert_equipment, alert_critical, alert_assessment, alert_blockpatterns, alert_send):
                     run(check)
                 st["log"] = [e for e in st["log"] if e["at"] >= now - ALERT_KEEP_SECONDS]
                 st["per_day"] = {d: n for d, n in st["per_day"].items() if d >= datetime.fromtimestamp(now - 7 * 86400).strftime("%Y-%m-%d")}
