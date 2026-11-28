@@ -87,7 +87,7 @@ Downloaded by your own dashboard every 30 days and kept on your NAS; not include
 
 ## Services It Contacts
 
-Nothing about your network is sent anywhere except to Claude, and only when Claude is asked.
+Nothing about your network leaves your NAS except the emails you turn on (to your own address) and, once Claude is set up, the facts about an item Claude is given: when you ask, and in the hourly check, daily digest and nightly review.
 
 | Name | Version | Licence | What for |
 | --- | --- | --- | --- |

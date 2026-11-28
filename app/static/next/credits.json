@@ -362,7 +362,7 @@
   },
   {
    "title": "Services It Contacts",
-   "note": "Nothing about your network is sent anywhere except to Claude, and only when Claude is asked.",
+   "note": "Nothing about your network leaves your NAS except the emails you turn on (to your own address) and, once Claude is set up, the facts about an item Claude is given: when you ask, and in the hourly check, daily digest and nightly review.",
    "items": [
     {
      "name": "Your Firewalla router",

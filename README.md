@@ -6,7 +6,7 @@ This guide installs it on a **Synology NAS** with Container Manager. It takes ab
 
 **The manual** (every page explained, with pictures): [docs/manual-light.pdf](docs/manual-light.pdf) (light pictures, 19 MB) or [docs/manual-scifi.pdf](docs/manual-scifi.pdf) (Sci-Fi pictures, 80 MB). The names, addresses and accounts in it are stand-ins from an example home network. For installing, updating and looking after it, follow this guide.
 
-> Free, as it is, with no warranty and no promise of support. You use it at your own risk. Not made by, approved by or linked to Firewalla Inc.; "Firewalla" is their trademark. Your keys and passwords stay on your own NAS and are never sent to the author.
+> Free, as it is, with no warranty and no promise of support. You use it at your own risk. Not made by, approved by or linked to Firewalla Inc.; "Firewalla" is their trademark. Your keys and passwords stay on your own NAS and are never sent to the author. It has no login: keep it on your home network and never forward a port to it (see [Security and Privacy](#security-and-privacy)).
 
 ---
 
@@ -187,6 +187,42 @@ Keep the key private, like a password: it is saved only on your NAS. To stop Cla
 
 ---
 
+## Security and Privacy
+
+### Keep It on Your Home Network
+
+* The dashboard has **no login** and uses plain **http** (not https). Anyone who can reach the NAS on port **8180** can see every page and press its buttons (Ask Claude, test emails, acknowledging and deciding items).
+* Open it only from your own network. **Never forward a port to it** in Firewalla, and don't publish it through Synology QuickConnect, a reverse proxy or a DDNS name. Away from home, connect to your network with Firewalla's **VPN Server** first, then open it as usual.
+* If others use your network (guests, housemates, children's devices), keep them on a network or group that can't reach the NAS, or block port 8180 to the NAS for them with a Firewalla rule.
+* The setup page also needs the **setup code**, which changes at every start and is shown only in the container's log and `config/setup_code.txt`.
+* Built in: the dashboard answers only when opened by an IP address or a local name (other names are refused, so a web page can't reach it through a borrowed name); its buttons refuse clicks sent by other websites open in your browser; both containers run with every special Linux power removed, their program files read-only and their memory capped; the Claude worker has no port at all.
+
+### What It Can Do to Your Router
+
+* **Read only.** Setup installs a small read-only filter on the router and a key of the dashboard's own that works only from the NAS's address and only through that filter. The router password you type in setup is used for that one login and never saved.
+* To take its access away, see [Removing It](#removing-it), step 3.
+
+### Your Keys and Passwords
+
+* They are kept only in the `config` folder on your NAS: the router key, the MSP token, the email app password and the Anthropic API key. They are never sent to the author, and `config` is never part of a download or an update.
+* Treat that folder like a password: in DSM, give the `docker` shared folder to administrators only, and leave `config` out of anything you share or post when asking for help.
+* Use the narrowest keys you can: an email **app password** (not your normal password), and an Anthropic key with a **monthly spend limit**. The dashboard only ever reads with the MSP token. Each can be deleted at its provider at any time, which stops it at once.
+
+### What Stays on Your NAS
+
+* Everything the dashboard records (your clients' names and addresses, their traffic, alarms, your decisions and notes) stays in the `data` folder on your NAS. How long each kind is kept is in the manual, section 2.5.
+* It sends no usage statistics and doesn't check in with the author or anyone else.
+* What it contacts: your **router** (read only); **Firewalla MSP**, if you added a token (read only); the three **lists** under Credits, downloaded every 30 days (only the download itself, nothing about your network); **Google, Cloudflare and Quad9**, to check the internet works (a ping or a web request, nothing about your network); and your **email provider**, for the alerts and digest you turn on.
+
+### What Leaves Your NAS
+
+* **Emails:** the alerts and the daily digest you turn on name your clients and what happened. They go through your email provider to the address you set.
+* **Claude**, only if you add an API key: the facts about one item at a time, as text (client names and addresses, ports, rule names, counts, and your own notes and Knowledge Base entries about it). Never your keys or passwords, and never the whole traffic history. This happens when you press an Ask button or ask a question, and also by itself: the hourly check, the daily digest, the nightly review and a first look at each new blocked-traffic pattern.
+* What is sent to Claude goes to Anthropic over an encrypted connection, under the terms of your Claude Console account. Anthropic's terms for API keys say it doesn't train its models on what you send; how long it keeps it is in Anthropic's privacy policy. The answers are kept on your NAS for 30 days.
+* To send nothing to Claude, don't add a key, or delete it in the Console. To send no emails, leave email unset.
+
+---
+
 ## Changing Settings Later
 
 * Open **http://NAS-ADDRESS:8180/setup** again and type the setup code. The code is in the container's log or in `config/setup_code.txt` (a new one after each restart). Click any step on the left to change it; keys and passwords take effect without a restart.
@@ -306,4 +342,4 @@ To update: copy the new files over (keeping `config`, `data`, `logs` and `.env`)
 
 ## Credits
 
-The dashboard downloads three free lists itself, on your NAS, every 30 days: **DuckDuckGo Tracker Radar** (which company a site belongs to; CC BY-NC-SA 4.0), the **Disconnect** tracking protection list, and **iptoasn.com** (which network owns an address). It checks your internet connection against Google and Cloudflare. It is built with Python, FastAPI, Uvicorn and Requests, and Ask Claude uses Anthropic's Python library. Licence: MIT (see `LICENSE`). Every package, list and service it uses, with its licence, is in `NOTICES.md` and on the dashboard's **Credits and Licences** page (Settings).
+The dashboard downloads three free lists itself, on your NAS, every 30 days: **DuckDuckGo Tracker Radar** (which company a site belongs to; CC BY-NC-SA 4.0), the **Disconnect** tracking protection list, and **iptoasn.com** (which network owns an address). It checks your internet connection against Google, Cloudflare and Quad9. It is built with Python, FastAPI, Uvicorn and Requests, and Ask Claude uses Anthropic's Python library. Licence: MIT (see `LICENSE`). Every package, list and service it uses, with its licence, is in `NOTICES.md` and on the dashboard's **Credits and Licences** page (Settings).
