@@ -8712,11 +8712,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ${checks}${ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f, true)}</section>`;
         // Its list and block are in: what is in place, then a box for each job.
         const rule = x => `<a class="rule-link" href="#" data-rule="${F.esc(x.pid)}">#${F.esc(x.pid)} ${F.esc(x.name)}</a>`;
-        const allows = (r.allows || []).map(a => `${a.list ? `<b>${F.esc(a.list)}</b> (${F.count(a.lines)} line${a.lines === 1 ? "" : "s"}), allowed by ` : ""}${rule(a)}`).join("; ");
         const inPlace = `<section class="st-box">${head}${ptStepper(r.stage)}
             <ul class="small pt-notes">
-                ${allows ? `<li><b>Its list:</b> ${allows}</li>` : ""}
-                <li><b>The rest of the internet blocked by:</b> ${(r.blocks || []).map(rule).join(", ") || "--"}${r.list_in_at ? ` · in place since ${F.dateTime(r.list_in_at)}` : ""}</li>
                 <li><b>Next:</b> ${r.stage === "list_in" ? `turn DAP off on the ${F.count(r.dap.covered)} client${r.dap.covered === 1 ? "" : "s"} it still protects (Turn DAP Off, below), once Tried But Not Allowed stays quiet for a few days.` : "nothing: DAP protects none of its clients. Watch Tried But Not Allowed."}</li>
                 <li><b>Emergency Undo:</b> if something stops working, pause or delete ${(r.blocks || []).map(rule).join(", ") || "its block rule"} in the Firewalla app (Rules) or on the MSP. The group reaches every site again; its list stays.</li>
             </ul>
