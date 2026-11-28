@@ -460,7 +460,7 @@
             const o = d.outbound || {}, p = d.policy || {}, al = d.msp_alarms || {}, ca = d.claude_at || {};
             const w = (n, what, why, at) => ({ n: n || 0, what, why, at });
             return {
-                alarms: w(al.needs_look ?? al.active, "alarm", "to look at", Math.max(al.needs_at || 0, ca.alarm || 0)),
+                alarms: w(al.needs_look ?? 0, "alarm", "to look at", Math.max(al.needs_at || 0, ca.alarm || 0)),
                 outbound: w((o.needs_attention || 0) + (o.triage || 0) + (o.review || 0), "item", "need attention, triage or review", Math.max(o.newest_at || 0, ca.outbound || 0)),
                 // Stop Monitoring (D-919): Policy and Violations count nothing (no *) while stopped.
                 policy: w(p.stopped ? 0 : (p.triage || 0) + (p.to_review ?? p.review ?? 0), "connection", "to triage or review", Math.max(p.newest_at || 0, p.claude_at || 0, ca.policy || 0)),

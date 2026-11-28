@@ -1118,20 +1118,30 @@ def msp_alarm_summary(alarms, at):
             "top_active": sorted(kinds.items(), key=lambda kv: -kv[1])[:3]}
 
 
+# The Alarms page's counts kept with the cache, so a start shows what was
+# left to look at (owner, 28 Nov 2026: after each restart the menu fell back
+# to every active alarm, 25, until the first MSP read rebuilt the counts, and
+# Alarms showed a * though every one had been dealt with). The Critical
+# Alarm email's list is not kept: it is made again from the alarms themselves.
+ALARM_COUNT_KEYS = ("needs_look", "needs_at", "critical", "high", "dismissed", "learned", "hidden", "archived", "top_needs")
+
+
 def msp_cache_load():
     try:
         with open(MSP_CACHE_FILE, encoding="utf-8") as handle:
             saved = json.load(handle)
         msp.update({k: saved[k] for k in ("at", "box", "lists", "alarms", "alarms_at") if k in saved})
-        state["msp_alarms"] = msp_alarm_summary(msp["alarms"], msp["alarms_at"])
+        counts = {k: v for k, v in (saved.get("alarm_counts") or {}).items() if k in ALARM_COUNT_KEYS}
+        state["msp_alarms"] = {**counts, **msp_alarm_summary(msp["alarms"], msp["alarms_at"])}
     except (OSError, ValueError, KeyError, TypeError):
         pass
 
 
 def msp_cache_save():
     temporary = MSP_CACHE_FILE + ".tmp"
+    counts = {k: v for k, v in (state.get("msp_alarms") or {}).items() if k in ALARM_COUNT_KEYS}
     with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump({k: msp[k] for k in ("at", "box", "lists", "alarms", "alarms_at")}, handle)
+        json.dump({**{k: msp[k] for k in ("at", "box", "lists", "alarms", "alarms_at")}, "alarm_counts": counts}, handle)
     os.replace(temporary, MSP_CACHE_FILE)
 
 
@@ -1193,13 +1203,13 @@ def msp_worker():
             # Keep the page's counts (needs a look...) until it rebuilds them just below, so Needs You
             # never falls back to every active alarm in between (26 Nov 2026).
             state["msp_alarms"] = {**(state.get("msp_alarms") or {}), **msp_alarm_summary(alarms, msp["alarms_at"])}
-            msp_cache_save()
             try:
                 with alarm_lock:
                     # Severity, dismissed and learned counts for Status and Overview; kept for the page too.
                     alarms_page_cache.update(page=alarms_page_build(), at=time.time())
             except Exception as exc:
                 print("Alarms page error:", exc)
+            msp_cache_save()   # after the counts, so a start finds them
         except Exception as exc:
             msp["error"] = f"{type(exc).__name__}: {exc}"
             print("MSP error:", msp["error"])

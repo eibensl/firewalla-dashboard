@@ -4143,7 +4143,7 @@
             const policyTone = p.stopped ? "paused" : p.new_violations ? "bad" : p.to_review ? "warn" : p.triage ? "info" : "good";
             const outTone = o.needs_attention ? "bad" : o.review ? "warn" : o.triage ? "info" : o.learning_ready === false ? "info" : "good";
             const inboundTone = inet.inbound_unexplained ? "bad" : (inet.spikes || []).length ? "warn" : "good";
-            const needsLook = al.needs_look ?? al.active ?? 0;
+            const needsLook = al.needs_look ?? 0;   // not every active alarm: those you dealt with don't wait (28 Nov 2026)
             const alarmTone = al.critical ? "bad" : needsLook ? "warn" : "good";
             // Network
             const devices = data.devices || [];
