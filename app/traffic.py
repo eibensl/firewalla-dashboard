@@ -4442,6 +4442,8 @@ def patterns_page(gid, view, st):
         rp = out["replace"]
         rp["retain"] = {"count": len(retained), "unseen": sorted(d for d in retained if d not in shown)}
         rp["in_progress"] = "lockdown" in (st["doing"].get(str(group["id"])) or {})   # I'm Doing This on its allow list: its picks are held
+        if rp["on"]:
+            rp["dap_knew"] = patterns_dap_knew(str(group["id"]), group.get("name") or "", macs, name_of, retained)
         gid = str(group["id"])
         if rp["stage"] in ("list_in", "watching"):
             rp["blocks"] = [{"pid": p, "name": n} for p, n in patterns_block_rules(gid)]
@@ -4462,6 +4464,42 @@ def patterns_page(gid, view, st):
             for r in rp.get("tried") or []:
                 r["claude"] = (c.get("answers") or {}).get(r["dest"])
     out["needs"] = state.get("replace_dap") or {}
+    return out
+
+
+def patterns_group_list_lines(gid, gname):
+    """The lines of the group's own allow list: the lists its Allow rules use,
+    and the one named for it (made, rules not in yet)."""
+    lists = msp.get("lists") or {}
+    ids = {str((r.get("matching") or {}).get("id")) for r in (state.get("policy_rules") or {}).get("rules") or []
+           if r.get("disabled") is not True and r.get("action") == "allow" and (r.get("applies_on") or {}).get("kind") == "group"
+           and str((r.get("applies_on") or {}).get("id")) == str(gid) and (r.get("matching") or {}).get("kind") == "target_list"}
+    name = patterns_list_name(gname, "Allow List")
+    lines = set()
+    for lid, tl in lists.items():
+        if lid in ids or str(tl.get("name") or "") == name:
+            lines |= {str(x).split(",")[0].strip().lower().lstrip("*.") for x in tl.get("targets") or [] if str(x).strip() and not str(x).startswith("#")}
+    return lines
+
+
+def patterns_dap_knew(gid, gname, macs, name_of, retained):
+    """What DAP Allowed (owner, 28 Nov 2026: "If Active Protect had something
+    needing a site, I want to have it on the list"): each domain DAP allows
+    any of the group's clients, with whether its list holds it: on (the
+    domain, or a parent of it, is a line), some (only names under it are
+    lines), none."""
+    allowed = {}
+    for m in macs:
+        for d in (access_device_protect.get(m) or {}).get("allowed") or []:
+            allowed.setdefault(d, set()).add(m)
+    lines = patterns_group_list_lines(gid, gname)
+    out = []
+    for d, ms in allowed.items():
+        on = d in lines or any(d.endswith("." + l) for l in lines)
+        some = not on and any(l.endswith("." + d) for l in lines)
+        out.append({"dest": d, "devices": sorted({name_of.get(m) or m for m in ms}, key=str.lower), "list": "on" if on else "some" if some else "none",
+                    "adding": d in retained})
+    out.sort(key=lambda x: ({"none": 0, "some": 1, "on": 2}[x["list"]], x["dest"]))
     return out
 
 
@@ -4796,7 +4834,8 @@ def api_internet_patterns_retain(payload: dict = Body(default={})):
     if not group or group.get("pseudo") or not dests or not isinstance(on, bool):
         return {"ok": False, "error": "One of your groups, its destinations and on or off are needed"}
     page = patterns_build(gid, "allowed") if on else {}
-    rows = {r["dest"]: r for r in (page.get("rows") or []) + ((page.get("replace") or {}).get("tried") or [])}
+    rows = {r["dest"]: r for r in (page.get("rows") or []) + ((page.get("replace") or {}).get("tried") or [])
+            + ((page.get("replace") or {}).get("dap_knew") or [])}
     with patterns_lock:
         st = patterns_state()
         if "lockdown" in (st["doing"].get(gid) or {}):

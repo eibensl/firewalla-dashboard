@@ -8724,7 +8724,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const listed = ["list_in", "watching"].includes(r.stage);
         if (!listed) return `<section class="st-box">${head}${ptStepper(r.stage)}
             <div class="small">${r.stage !== "learning" ? "" : r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
-            ${checks}${ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f, true)}</section>`;
+            ${checks}${ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f, true)}
+            <div class="pt-allow"><h3>What DAP Allowed</h3>${ptDapKnew(r, g)}</div></section>`;
         // Its list and block are in: what is in place, then a box for each job.
         const rule = x => `<a class="rule-link" href="#" data-rule="${F.esc(x.pid)}">#${F.esc(x.pid)} ${F.esc(x.name)}</a>`;
         const inPlace = `<section class="st-box">${head}${ptStepper(r.stage)}
@@ -8739,7 +8740,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const dapOff = r.stage === "list_in" ? box("Turn DAP Off", `DAP still protects ${F.count(r.dap.covered)} of its ${F.count(r.dap.of)} clients`,
             changeLines("dapoff") || `<div class="small muted">Working out the steps…</div>`) : "";
         const allowList = box("Allow List", "what its list keeps · a site you tick here or above is added with the Show Me How under Tried But Not Allowed", ptAllowList(s, g, s.rows || [], "", blocked, f, false));
-        return inPlace + tried + dapOff + allowList;
+        const knew = box("What DAP Allowed", "the domains Device Active Protect allowed these clients · tick one to put it on the list (its Show Me How is under Tried But Not Allowed)", ptDapKnew(r, g));
+        return inPlace + tried + dapOff + knew + allowList;
     }
     function ptReplaceList(list, f) {
         if (!list.length) return "";
@@ -8784,6 +8786,22 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 ${claude}
                 ${r.retain?.unseen?.length ? `<li><b>Kept, not seen this period:</b> ${r.retain.unseen.map(F.esc).join(", ")}</li>` : ""}
             </ul>${dry}</div>${table}${changeHtml}</div>`;
+    }
+    // What DAP Allowed (owner, 28 Nov 2026): the domains Device Active Protect allowed the group's clients,
+    // against its list; a ticked one is added through the list's Show Me How.
+    function ptDapKnew(r, g) {
+        const rows = r.dap_knew || [];
+        if (!rows.length) return `<div class="small muted">DAP has no allowed domains on record for this group's clients.</div>`;
+        const word = { on: ["On Its List", "good"], some: ["Only Some Sites Under It", "warn"], none: ["Not On Its List", "bad"] };
+        const tip = { on: "The list holds it, or a parent domain of it", some: "The list holds some names under this domain, not the domain itself: a site under it that isn't listed is blocked", none: "Not on the group's list: if a client needs it, it is blocked" };
+        const tick = x => x.list === "on" ? `<span class="muted">--</span>` : r.in_progress ? (x.adding ? "☑" : "☐")
+            : `<button type="button" class="pt-tick${x.adding ? " on" : ""}" data-view-action="pt-retain" data-value="${F.esc(JSON.stringify([g.id, [x.dest], !x.adding]))}" aria-label="Retain ${F.esc(x.dest)}" data-tip="${x.adding ? "Retained: its list's Show Me How adds it. Untick to leave it off" : "Tick to put it on the group's list"}">${x.adding ? "☑" : "☐"}</button>`;
+        const missing = rows.filter(x => x.list !== "on").length;
+        return `<div class="small">${missing ? `<b>${F.count(missing)}</b> of ${F.count(rows.length)} not fully on its list` : `All ${F.count(rows.length)} are on its list.`}</div>
+            <div class="pt-table"><table class="cl-table"><thead><tr><th>Domain</th><th>Clients</th><th>Its List</th><th data-tip="Tick to put it on the group's list">Retain</th></tr></thead><tbody>
+            ${rows.map(x => `<tr><td>${F.esc(x.dest)}</td><td data-sort="${x.devices.length}"><span data-tip="${F.esc(x.devices.join(", "))}">${F.count(x.devices.length)}</span></td>
+                <td data-sort="${x.list}"><span class="pl-pill ${word[x.list][1]}" data-tip="${F.esc(tip[x.list])}">${word[x.list][0]}</span></td><td data-sort="${x.adding ? 1 : 0}">${tick(x)}</td></tr>`).join("")}
+            </tbody></table></div>`;
     }
     // Tried But Not Allowed and the emergency undo (D-1161 part 3), once its list and block are in.
     // Listed like the group's own destinations, with a Retain tick: a ticked one goes on its list through

@@ -1536,8 +1536,14 @@ def publish_groups(system_data, now):
             members.setdefault(str(tag), []).append(str(host["mac"]).upper())
         dap = (host.get("policy") or {}).get("dap")
         if isinstance(dap, dict):
+            # The domains DAP allows the client (Firewalla's own list for its kind
+            # of device and what it learned; kept after DAP is turned off): Replace
+            # DAP offers them for the group's list (owner, 28 Nov 2026).
+            final = dap.get("finalRuleSet") if isinstance(dap.get("finalRuleSet"), dict) else {}
+            allowed = sorted({str(x).strip().lower() for x in (final.get("allowedDomains") or []) + (final.get("allowedCloudDomains") or [])
+                              if isinstance(x, str) and x.strip()})[:100]
             protect[str(host["mac"]).upper()] = {"state": dap.get("state"), "local": dap.get("localAclState"),
-                                                 "reason": dap.get("reason")}
+                                                 "reason": dap.get("reason"), "allowed": allowed}
     # Turn Off DAP on This Device sets the client's policy.dapAdmin to
     # {"state": false} and leaves its DAP state as it was ("active", or
     # "learning" for a client DAP was still learning, which has no DAP rules);
