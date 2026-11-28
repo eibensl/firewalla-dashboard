@@ -1633,6 +1633,25 @@ a.pl-tag { text-decoration: none; }
 .pt-one th:nth-child(6), .pt-one th:nth-child(7) { width: 7%; }
 .pt-one th:nth-child(8) { width: 9%; }
 .pt-one th:nth-child(9) { width: 13%; }
+/* Replace DAP on (28 Nov 2026): Claude and Retain in place of Mark, one column more, so its own widths
+   (the 8-column widths above add up to 100%, and a 9th column was left with none and cut off). */
+.pt-rows.pt-retain th:nth-child(1) { width: 24%; }
+.pt-rows.pt-retain th:nth-child(2) { width: 16%; }
+.pt-rows.pt-retain th:nth-child(3) { width: 9%; }
+.pt-rows.pt-retain th:nth-child(4) { width: 7%; }
+.pt-rows.pt-retain th:nth-child(5), .pt-rows.pt-retain th:nth-child(6) { width: 8%; }
+.pt-rows.pt-retain th:nth-child(7) { width: 10%; }
+.pt-rows.pt-retain th:nth-child(8) { width: 10%; }
+.pt-rows.pt-retain th:nth-child(9) { width: 8%; }
+.pt-one.pt-retain th:nth-child(1) { width: 20%; }
+.pt-one.pt-retain th:nth-child(2) { width: 9%; }
+.pt-one.pt-retain th:nth-child(3) { width: 14%; }
+.pt-one.pt-retain th:nth-child(4) { width: 8%; }
+.pt-one.pt-retain th:nth-child(5) { width: 6%; }
+.pt-one.pt-retain th:nth-child(6), .pt-one.pt-retain th:nth-child(7) { width: 7%; }
+.pt-one.pt-retain th:nth-child(8) { width: 10%; }
+.pt-one.pt-retain th:nth-child(9) { width: 11%; }
+.pt-one.pt-retain th:nth-child(10) { width: 8%; }
 .pt-marks { display: flex; flex-wrap: wrap; gap: 4px; }
 .pt-changes { border-top: 1px solid var(--line); margin-top: 10px; padding-top: 8px; }
 .pt-change { display: flex; align-items: center; gap: 12px; margin: 6px 0; }

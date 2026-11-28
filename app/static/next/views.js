@@ -8980,7 +8980,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 ${retainMode ? `<td data-sort="${r.claude?.verdict || ""}">${ptVerdict(r.claude)}</td><td data-sort="${r.retain ? 1 : 0}">${retainCell(r)}</td>` : `<td data-sort="${F.esc(r.mark || "")}">${markCell(r)}</td>`}</tr>`;
             const head = `<thead><tr><th>Destination</th>${one ? "<th>Shared By</th>" : ""}<th>Clients</th><th class="num">${blocked ? "Blocks" : "Connections"}</th><th class="num">Days</th><th>First</th><th>Last</th><th>${blocked ? "Blocked By" : "Allowed By"}</th>${retainMode ? "<th>Claude</th><th>Retain</th>" : "<th>Mark</th>"}</tr></thead>`;
             const box = (title, note, rows, under = "") => rows.length || under ? `<section class="st-box"><div class="st-head"><h2>${title} <span class="small muted">· ${note}</span></h2><span class="small muted">${F.count(rows.length)}</span></div>
-                ${rows.length ? `<div class="pt-table"><table class="cl-table pt-rows${one ? " pt-one" : ""}">${head}<tbody>${rows.map(row).join("")}</tbody></table></div>` : ""}${under}</section>` : "";
+                ${rows.length ? `<div class="pt-table"><table class="cl-table pt-rows${one ? " pt-one" : ""}${retainMode ? " pt-retain" : ""}">${head}<tbody>${rows.map(row).join("")}</tbody></table></div>` : ""}${under}</section>` : "";
             const levels = one ? box("All Destinations", "every destination of this group in one table · sort on any column, Shift+click for more", live)
                 : PT_LEVELS.map(([id, title, note]) => box(title, note, live.filter(r => r.level === id))).join("");
             // The group's changes: its marks of each kind, each with one Show Me How.
