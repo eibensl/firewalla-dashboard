@@ -2778,10 +2778,6 @@
         // Violations (owner, 22 Nov 2026): its own page, out of the Policy page (now New Connections Review); same data.
         // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): searches, port scans and stale addresses, out of New Connections.
         { id: "blockedpatterns", label: "Blocked Internal Traffic Patterns", icon: "pattern-block", view: "blockedpatterns", subtitle: "Blocked tries between your clients that say nothing about your rules: software searching the network, port scans, and clients stuck on an old address · watch, fix and monitor each · last 7 days of tries, kept until resolved" },
-        // Port Forwards (owner, 27 Nov 2026, D-1108): the ways in from the internet you open yourself.
-        // Routes (owner, 27 Nov 2026, D-1110): how traffic leaves your network.
-        { id: "routes", label: "Routes", icon: "signpost", view: "routes", subtitle: "How traffic leaves your network: the dual-WAN setup and which connection is in use, route rules, the VPN client and any other routes · a change is flagged and emailed" },
-        { id: "portforwards", label: "Port Forwards", icon: "port-forward", view: "portforwards", subtitle: "The ways in from the internet you open yourself: your port forwards and the traffic to them, UPnP / NAT-PMP per network, and anything let in without a forward · a change is flagged and emailed" },
         { id: "trafficpath", label: "Traffic Path", icon: "route", view: "trafficpath", subtitle: "Pick a source and a target client: follow a new connection gate by gate through every setting and rule, in the order the router applies them" },
         { id: "rulepriority", label: "Rule Priority Reference", icon: "flowchart", view: "rulepriority", subtitle: "How a connection is decided, in the order the checks are applied · between your clients, out to the internet, in from the internet" },
         { id: "violations", label: "Violations", icon: "warning", view: "violations", subtitle: "Traffic that broke a rule you already have · what the router did and which rule won · last 7 days" },
@@ -2791,6 +2787,8 @@
         { id: "alarms", label: "Alarms", icon: "bell", view: "alarms", subtitle: "Firewalla alarms from your MSP · last 30 days · read only" },
         { id: "outbound", label: "Outbound Review", icon: "upload-cloud", view: "outbound", subtitle: "Your clients' internet traffic · threat lists, Device Active Protect blocks, new behaviour · assessed for you" },
         { id: "internet", label: "Internet", icon: "cloud", view: "internet", subtitle: "Both WANs, and what the internet does to you · uptime 7 days, speed tests, inbound traffic 24 hours" },
+        // Routes (owner, 27 Nov 2026, D-1110): how traffic leaves your network (after Internet in the menu).
+        { id: "routes", label: "Routes", icon: "signpost", view: "routes", subtitle: "How traffic leaves your network: the dual-WAN setup and which connection is in use, route rules, the VPN client and any other routes · a change is flagged and emailed" },
         { id: "network", label: "Topology", icon: "topology", view: "network", subtitle: "The live network map and every piece of equipment · click a tile for its front panel and ports · read only" },
         { id: "equipment", label: "Equipment Health", icon: "first-aid", view: "equipment", subtitle: "The router, each switch and access point: what Firewalla reports, what our own checks find, and what the dashboard makes of it · a year, watched every 2 seconds" },
         // "devices" keeps its id so links and bookmarks (#devices) still work.
@@ -2813,6 +2811,8 @@
         { id: "onboarding", label: "Client Onboarding", icon: "user-plus", view: "onboarding", subtitle: "New clients start in Quarantine: set one up step by step · its name, address, group and lists, and what it will reach" },
         { id: "offboarding", label: "Client Offboarding", icon: "user-minus", view: "offboarding", subtitle: "Take a client that is off or gone out of your setup step by step, before you delete it in Firewalla" },
         { id: "inallowed", label: "Unsolicited Inbound", icon: "shield-check", view: "inallowed", subtitle: "" },
+        // Port Forwards (owner, 27 Nov 2026, D-1108): the ways in from the internet you open yourself (after Unsolicited Inbound in the menu).
+        { id: "portforwards", label: "Port Forwards", icon: "port-forward", view: "portforwards", subtitle: "The ways in from the internet you open yourself: your port forwards and the traffic to them, UPnP / NAT-PMP per network, and anything let in without a forward · a change is flagged and emailed" },
         { id: "localblocked", label: "Blocked Between Clients", icon: "no-entry", view: "localblocked", subtitle: "Every pair of your own clients with blocked tries · ports, tries and what blocked them · read only" },
         { id: "patterns", label: "Internet Patterns", icon: "layers", view: "patterns", subtitle: "What each group's clients reach on the internet, and what is blocked · by whole group, maker, collection and client · read only" },
         // "flows" keeps its id so links and bookmarks (#flows?mac=…) still work.
