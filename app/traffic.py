@@ -4689,7 +4689,7 @@ def patterns_page(gid, view, st):
                             for r in (state.get("policy_rules") or {}).get("rules") or []
                             if r.get("disabled") is not True and r.get("action") == "allow" and (r.get("applies_on") or {}).get("kind") == "group"
                             and str((r.get("applies_on") or {}).get("id")) == gid and (r.get("matching") or {}).get("kind") == "target_list"]
-            rp["tried"] = patterns_tried(gid, rows, remembered, retained, st, name_of)
+            rp["tried"] = patterns_tried(gid, rows, remembered, retained, st, name_of, patterns_group_list_lines(gid, group.get("name") or gid))
             rp["list_in_at"] = st["list_in"].get(gid)
         if rp["on"]:
             rp["dap_knew"] = patterns_dap_knew(gid, group.get("name") or "", macs, name_of, retained)
@@ -4738,11 +4738,14 @@ def patterns_dap_knew(gid, gname, macs, name_of, retained):
     return out
 
 
-def patterns_tried(gid, rows, remembered, retained, st, name_of):
+def patterns_tried(gid, rows, remembered, retained, st, name_of, lines=()):
     """Tried But Not Allowed (D-1161 part 3): what the group's clients tried
     that its own block stopped, one row per destination. New: never reached
     in the period before (not on its Allowed view); several clients trying a
-    new one is often an update moving to new servers."""
+    new one is often an update moving to new servers. On its list: its own
+    list covers it now (owner, 28 Nov 2026, D-1175: G13's blocked IoT server
+    stayed in Needs You after *.iot.us-east-1.amazonaws.com went on T13);
+    it no longer asks."""
     pids = {f"rule:{p}" for p, _ in patterns_block_rules(gid)}
     reached, found = set(), {}
     for mac, dest, ip, protocol, port, outcome, rule, flows, _, first_ts, last_ts, _ in rows:
@@ -4763,8 +4766,9 @@ def patterns_tried(gid, rows, remembered, retained, st, name_of):
         out.append({"dest": e["dest"], "ip": e["ip"], "address": dest_is_address(e["dest"]), "owner": who.get("owner") or "",
                     "ports": sorted(e["ports"]), "devices": sorted(({"mac": m, "name": name_of.get(m) or m} for m in e["macs"]), key=lambda d: d["name"].lower()),
                     "tries": e["tries"], "first": e["first"], "last": e["last"], "new": e["dest"] not in reached,
-                    "kept": e["dest"] in keep, "adding": e["dest"] in retained})
-    out.sort(key=lambda r: (r["kept"] or r["adding"], not r["new"], -(r["last"] or 0)))
+                    "kept": e["dest"] in keep, "adding": e["dest"] in retained,
+                    "listed": (e["dest"].lower() in lines) if dest_is_address(e["dest"]) else patterns_line_covers(e["dest"], lines)})
+    out.sort(key=lambda r: (r["listed"], r["kept"] or r["adding"], not r["new"], -(r["last"] or 0)))
     return out
 
 
@@ -4815,7 +4819,7 @@ def patterns_needs_publish(now=None):
             continue
         tried = (page.get("replace") or {}).get("tried") or []
         for r in tried:
-            if r["new"] and not r["kept"] and not r["adding"]:
+            if r["new"] and not r["kept"] and not r["adding"] and not r.get("listed"):
                 items.append({"kind": "tried", "group": gid, "group_name": g.get("name"), "dest": r["dest"], "owner": r["owner"],
                               "devices": [d["name"] for d in r["devices"]], "tries": r["tries"], "at": r["first"] or since})
         for m in g["members"]:

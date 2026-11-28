@@ -8829,11 +8829,13 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     function ptTried(r, g, changeHtml = "") {
         if (!["list_in", "watching"].includes(r.stage)) return "";
         const tried = r.tried || [];
-        const tick = x => r.in_progress ? (x.adding ? "☑" : "☐")
+        // Its list covers it now (D-1175): nothing to do, it no longer asks.
+        const onList = `<span class="good" data-tip="The group's list lets it through now: it no longer counts in Needs You">✓ On Its List</span>`;
+        const tick = x => x.listed ? onList : r.in_progress ? (x.adding ? "☑" : "☐")
             : `<button type="button" class="pt-tick${x.adding ? " on" : ""}" data-view-action="pt-retain" data-value="${F.esc(JSON.stringify([g.id, [x.dest], !x.adding]))}" aria-label="Retain ${F.esc(x.dest)}" data-tip="${x.adding ? "Retained: the Show Me How under this table adds it to the group's list. Untick to leave it blocked" : "Tick to add it to the group's list: a Show Me How appears under this table"}">${x.adding ? "☑" : "☐"}</button>`;
-        const keep = x => x.adding ? "" : x.kept ? `<span class="muted">Kept</span> ${btn("plain", "pt-keep", JSON.stringify([g.id, x.dest, "unkeep"]), "Undo", "Ask about it again")}`
+        const keep = x => x.adding || x.listed ? "" : x.kept ? `<span class="muted">Kept</span> ${btn("plain", "pt-keep", JSON.stringify([g.id, x.dest, "unkeep"]), "Undo", "Ask about it again")}`
             : btn("plain", "pt-keep", JSON.stringify([g.id, x.dest, "keep"]), "Keep Blocked", "It may stay blocked: it stops asking (Needs You and the menu's * clear)");
-        const rowsHtml = tried.map(x => `<tr><td>${F.esc(x.dest)}${x.new ? ` <span class="pl-tag new" data-tip="${x.devices.length > 1 ? "Never reached before, and tried by several clients: often an update moving to new servers" : "Never reached before this period"}">New</span>` : ""}<div class="small muted">${[x.owner, x.ports.join(", ")].filter(Boolean).map(F.esc).join(" · ")}</div></td>
+        const rowsHtml = tried.map(x => `<tr><td>${F.esc(x.dest)}${x.new && !x.listed ? ` <span class="pl-tag new" data-tip="${x.devices.length > 1 ? "Never reached before, and tried by several clients: often an update moving to new servers" : "Never reached before this period"}">New</span>` : ""}<div class="small muted">${[x.owner, x.ports.join(", ")].filter(Boolean).map(F.esc).join(" · ")}</div></td>
             <td data-sort="${x.devices.length}"><span data-tip="${F.esc(x.devices.map(d => d.name).join(", "))}">${F.count(x.devices.length)}</span></td><td class="num" data-sort="${x.tries}">${F.count(x.tries)}</td>
             <td class="nowrap" data-sort="${x.first || 0}">${F.dateTime(x.first)}</td><td class="nowrap" data-sort="${x.last || 0}">${F.dateTime(x.last)}</td>
             <td data-sort="${x.claude?.verdict || ""}">${ptVerdict(x.claude)}</td><td data-sort="${x.adding ? 1 : 0}">${tick(x)}</td><td data-sort="${x.kept ? 1 : 0}">${keep(x)}</td></tr>`).join("");
