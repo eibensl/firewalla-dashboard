@@ -9002,8 +9002,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                         <li>Destinations collected between: ${ptShortDay(Math.max(period.start, s.recorded_since || 0))} - ${ptShortDay(period.kind === "custom" ? period.end - 1 : Date.now() / 1000)}</li>
                     </ul>
                 </div></section>
-                ${ptNeeds(s.needs, f)}
-                ${s.replace ? ptReplaceBox(s.replace, g, s.replace.on ? ptAllowList(s, g, s.rows || [], changeLines("lockdown") + changeLines("dapoff"), blocked, f) : "") : ""}
+                <!-- The group picker and notes right under the banner (owner, 28 Nov 2026). -->
                 <section class="st-box">${controls}
                     <ul class="small muted pt-notes">
                         <li>One row per destination, with the clients that share it.</li>
@@ -9012,6 +9011,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                         <li>${retainMode ? "<strong>Retain:</strong> tick what the group's allow list keeps; once its list is in, everything else is blocked." : `<strong>Mark:</strong> ${blocked ? "To Be Allowed" : "To Be Blocked"} or Keep moves a row to the foot of the page. The marked rows are one change, with its Show Me How.`}</li>
                         ${s.dap?.since ? `<li><strong>DAP blocks:</strong> ${F.count(s.dap.blocks)} this period, on ${F.count(s.dap.clients)} client${s.dap.clients === 1 ? "" : "s"}. Counted from each client's DAP rule since ${F.dateTime(s.dap.since)} (they leave no flow record).</li>` : ""}
                     </ul></section>
+                ${ptNeeds(s.needs, f)}
+                ${s.replace ? ptReplaceBox(s.replace, g, s.replace.on ? ptAllowList(s, g, s.rows || [], changeLines("lockdown") + changeLines("dapoff"), blocked, f) : "") : ""}
                 ${levels || `<section class="st-box"><div class="muted lt-empty">${blocked ? "Nothing blocked for this group with this choice." : "Nothing recorded for this group with this choice."}</div></section>`}
                 ${blocked ? box("Now Allowed", "every client has reached it since its last block · leaves 7 days after that block", now) : ""}
                 ${changes}
