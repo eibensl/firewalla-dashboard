@@ -743,8 +743,21 @@
             <td data-sort="${r.pick === "allow" ? 1 : 0}">${pick(r, "allow")}</td><td data-sort="${r.pick === "block" ? 1 : 0}">${pick(r, "block")}</td>
             <td>${sug[r.key] ? `<span class="pl-sug ${sug[r.key]}">${sug[r.key] === "allow" ? "Allow" : "Block"}</span>` : `<span class="small muted">${asked ? "--" : "Ask Claude"}</span>`}</td>
             <td>${btn("pl-ret", "pl-delete-rows", JSON.stringify([it.id, r.key]), "Delete", PL_TIPS["pl-delete-rows|Delete"])}</td></tr>`).join("");
+        // Your rules changed after its tries (owner, 27 Nov 2026, D-1119): it needs
+        // no decision. It goes to Decided by itself with the next try that goes
+        // the new way; Accept the New Rule does it now (Delete is on the row).
+        const word = { allowed: "Allow", blocked: "Block" };
+        const changed = it.rows.filter(r => r.rule_change);
+        const banner = changed.length ? `<div class="pl-rulechange">${changed.map(r => {
+            const rc = r.rule_change;
+            return `<div><b>Your rules changed on ${F.dateTime(rc.at)}:</b> ${F.esc(plDestPort(r))} was ${plPill(word[rc.was])}, now ${plPill(word[rc.now])}${rc.by ? ` <span class="muted">(${F.esc(rc.by)})</span>` : ""}.
+                Its tries were before the change, so it needs no decision: it goes to Decided by itself with the next try.
+                ${btn("pl-act", "pl-pick", JSON.stringify([it.id, r.key, rc.now === "allowed" ? "allow" : "block"]), "Accept the New Rule",
+                    "To Decided now, as your rules now have it")}</div>`;
+        }).join("")}</div>` : "";
         return `<article class="pl-card st-new${plFocusOf(it) ? " pl-focus" : ""}" data-busy-scope data-pl-item="${F.esc(it.id)}">
-            <div class="pl-card-head">${it.tag ? `<span class="pl-tag warn">${F.esc(it.tag)}</span>` : ""}<strong>${F.esc(it.title)}</strong><span class="pl-when">${plWhen(it.first, it.last)}</span></div>
+            <div class="pl-card-head">${it.tag ? `<span class="pl-tag warn">${F.esc(it.tag)}</span>` : ""}<strong>${F.esc(it.title)}</strong>${changed.length ? `<span class="pl-tag blue">RULES CHANGED</span>` : ""}<span class="pl-when">${plWhen(it.first, it.last)}</span></div>
+            ${banner}
             ${plWhy(it.why, home)}
             <table class="pl-table"><thead><tr><th class="nowrap">${mine.length ? plTick(mine.every(k => plSel.has(k)), ` data-sel-item="${F.esc(it.id)}"`, "Tick every row of this card.") + " " : ""}Router Rule</th>${many ? "<th>Source</th>" : ""}<th>Source Port</th><th>Dest</th><th>Dest Port</th><th>Connections</th>
                 <th>${all("allow")}</th><th>${all("block")}</th><th>Claude Suggests</th><th>Delete</th></tr></thead><tbody>${body}</tbody></table>
@@ -1853,6 +1866,8 @@
     const ctKindName = key => key === "all" ? "All Devices" : "All " + Object.values(ctKindOf(key)).filter(Boolean).join(" / ");
     // A Need's Source or Target: "d:<MAC>", "g:<group id>", "p:<proposed id>", "k:<kind>", "all", "internet".
     const ctSide = (s, key) => {
+        // Several (D-1117): each part on its own line.
+        if (String(key).includes(",")) return String(key).split(",").filter(Boolean).map(k => `<div>${ctSide(s, k)}</div>`).join("");
         if (key === "internet") return "Internet";
         if (key === "all" || key.startsWith("k:")) {
             const names = ctKindMacs(s, key).map(m => s.devices[m].name).sort((a, b) => a.localeCompare(b));
@@ -1956,6 +1971,18 @@
     async function ctAction(action, value) {
         // A group's internet change (from Internet Patterns): the same buttons as there.
         if (action.startsWith("pt-") || action === "copy") { const r = await ptAction(action, value); return r ?? null; }
+        // A Need's saved Firewalla steps (Awaiting Configuration, D-1125): open, tab, print.
+        if (["saved-steps", "saved-tab", "print-steps"].includes(action)) { await hwStepAction(action, value, {}); return null; }
+        // Awaiting Configuration's Check Now (D-1129): the lists read again, every step and row checked.
+        if (action === "ct-check-now") {
+            const r = ctFail(await post("/api/connections/check-now", {}));
+            if (r?.ok) say(r.warning || "Checked now: your target lists were read again.");
+            return r;
+        }
+        if (action === "remove") {
+            if (!window.confirm("Stop watching for these steps? The Need goes back to In-Progress Needs; nothing changes in Firewalla.")) return null;
+            return post("/api/howto/remove", { id: value });
+        }
         const s = window.FirewallaDashboard?.state?.sources?.get(CT_SOURCE)?.data || rgFetched.get(CT_SOURCE)?.data;
         if (action === "ct-lists") { ctLists = !ctLists; return null; }
         if (action === "ct-set") {
@@ -1990,11 +2017,22 @@
             const [field, maker, ...rest] = String(value).split("|");
             return ctFail(await post("/api/connections/list", { field, maker, value: rest.join("|") }));
         }
-        if (action === "ct-need-add" || action === "ct-need-edit") {
-            const box = document.querySelector(`[data-keep-text="${action === "ct-need-add" ? "ct-need-new" : "ct-need-" + value}"]`);
-            const pick = name => document.querySelector(`select[data-keep-text="ct-side-${name}"]`)?.value || "";
+        // ✎ Edit: your words only; Sources, Targets and ports are on the rows (D-1122).
+        if (action === "ct-need-edit") {
+            const box = document.querySelector(`[data-keep-text="ct-need-${CSS.escape(value)}"]`);
+            const r = ctFail(await post("/api/connections/need", { action: "edit", id: value, text: box?.value || "" }));
+            if (r?.ok) ctNeedEdit = null;
+            return r;
+        }
+        if (action === "ct-need-add") {
+            const box = document.querySelector(`[data-keep-text="ct-need-new"]`);
+            // Every picker of the side: the first, then any added with + (D-1117).
+            const pick = name => [...document.querySelectorAll(`select[data-keep-text="ct-side-${name}"], select[data-keep-text^="ct-side-${name}-"]`)]
+                .filter(el => el.dataset.keepText === `ct-side-${name}` || /^\d+$/.test(el.dataset.keepText.slice(`ct-side-${name}-`.length)))
+                .map(el => el.value).filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(",");
             const scope = action === "ct-need-add" ? "new" : value;
             let src = pick(`${scope}-src`), dst = pick(`${scope}-dst`);
+            if ([src, dst].some(v => v.includes(",") && v.split(",").includes("__other"))) { say("A new client can't be one of several: add it as a Need of its own."); return null; }
             for (const side of ["src", "dst"]) {
                 if ((side === "src" ? src : dst) !== "__other") continue;
                 const name = (window.prompt("Name of the new client (not on the network yet):") || "").trim();
@@ -2003,38 +2041,79 @@
                 if (!r?.ok) return null;
                 if (side === "src") src = "p:" + r.id; else dst = "p:" + r.id;
             }
-            const r = ctFail(await post("/api/connections/need", { action: action === "ct-need-add" ? "add" : "edit", id: value, text: box?.value || "", src, dst }));
-            if (r?.ok) { if (action === "ct-need-add" && box) box.value = ""; ctNeedEdit = null; }
+            // A Need that repeats one you have (owner, 27 Nov 2026, D-1115): the same
+            // Source and Target, or the same words. Asked first; Cancel keeps only yours.
+            if (action === "ct-need-add") {
+                const words = String(box?.value || "").trim().toLowerCase();
+                const same = (s?.needs || []).find(x => (x.src === src && x.dst === dst) || (words && String(x.text || "").trim().toLowerCase() === words));
+                if (same && !window.confirm(`You already have a Need ${same.src === src && same.dst === dst ? "for this Source and Target" : "with these words"}:\n\n"${same.text}"\n\nAdd this one too? Cancel keeps only the one you have (ask more on it instead).`)) return null;
+            }
+            const r = ctFail(await post("/api/connections/need", { action: "add", text: box?.value || "", src, dst }));
+            if (r?.ok) { if (box) box.value = ""; ctMore.delete(`${scope}-src`); ctMore.delete(`${scope}-dst`); if (r.id) ctOpen.add(r.id); }
             return r;
         }
+        // A Need's rows (D-1122): open / close, Allow or Block, Sources and
+        // Targets, port lines, rows. Each change is saved at once.
+        if (action === "ct-open") { if (ctOpen.has(value)) ctOpen.delete(value); else ctOpen.add(value); return null; }
+        if (action.startsWith("ct-row-") || action.startsWith("ct-side-") && action !== "ct-side-more" || action.startsWith("ct-line-")) {
+            const [needId, rowId, ...rest] = String(value).split("|");
+            const row = rows => rows.find(r => r.id === rowId);
+            if (action === "ct-row-add") return ctRowsChange(s, needId, rows => {
+                const last = rows[rows.length - 1];
+                const id = String(Math.max(0, ...rows.map(r => Number(r.id) || 0)) + 1);
+                rows.push({ id, src: last.src, dst: last.dst, action: "allow", lines: [] });
+            });
+            if (action === "ct-row-del") {
+                if (!window.confirm("Remove this row, with its Sources, Targets and ports?")) return null;
+                return ctRowsChange(s, needId, rows => { rows.splice(rows.findIndex(r => r.id === rowId), 1); });
+            }
+            if (action === "ct-row-action") return ctRowsChange(s, needId, rows => { row(rows).action = rest[0]; });
+            if (action === "ct-side-add") {
+                const [which, key] = [rest[0], rest.slice(1).join("|")];
+                if (!key) return null;
+                return ctRowsChange(s, needId, rows => { const r = row(rows); r[which] = [...r[which].split(","), key].filter((x, i, a) => x && a.indexOf(x) === i).join(","); });
+            }
+            if (action === "ct-side-del") {
+                const [which, key] = [rest[0], rest.slice(1).join("|")];
+                return ctRowsChange(s, needId, rows => { const r = row(rows); r[which] = r[which].split(",").filter(x => x !== key).join(","); });
+            }
+            if (action === "ct-line-edit") { ctLineEdit = value; return null; }
+            if (action === "ct-line-cancel") { ctLineEdit = null; return null; }
+            if (action === "ct-line-save") {
+                const el = x => document.querySelector(`[data-keep-text="ct-line-${CSS.escape(needId)}-${CSS.escape(rowId)}-e${CSS.escape(rest[0])}-${x}"]`);
+                const line = { protocol: el("proto")?.value || "tcp", ports: (el("ports")?.value || "").trim(), direction: el("dir")?.value || "source_starts" };
+                if (["tcp", "udp", "tcpudp"].includes(line.protocol) && !line.ports) { say("Type the ports first, e.g. 445, 5510 or 5000-5010 (✕ takes the line away)."); return null; }
+                const r = await ctRowsChange(s, needId, rows => { const x = row(rows).lines.find(l => l.id === rest[0]); if (!x) return false; Object.assign(x, line); });
+                if (r?.ok) ctLineEdit = null;
+                return r;
+            }
+            if (action === "ct-line-del") return ctRowsChange(s, needId, rows => { const r = row(rows); r.lines = r.lines.filter(x => x.id !== rest[0]); });
+            if (action === "ct-line-add") {
+                const el = x => document.querySelector(`[data-keep-text="ct-line-${CSS.escape(needId)}-${CSS.escape(rowId)}-${x}"]`);
+                const line = { protocol: el("proto")?.value || "tcp", ports: (el("ports")?.value || "").trim(), direction: el("dir")?.value || "source_starts" };
+                if (["tcp", "udp", "tcpudp"].includes(line.protocol) && !line.ports) { say("Type the ports first, e.g. 445, 5510 or 5000-5010."); return null; }
+                const r = await ctRowsChange(s, needId, rows => {
+                    const rr = row(rows);
+                    rr.lines.push({ ...line, id: String(Math.max(0, ...rr.lines.map(x => Number(x.id) || 0)) + 1) });
+                });
+                if (r?.ok && el("ports")) el("ports").value = "";
+                return r;
+            }
+            return null;
+        }
         if (action === "ct-need-open") { ctNeedEdit = value; return null; }
+        if (action === "ct-side-more") { ctMore.set(value, (ctMore.get(value) || 0) + 1); return null; }
         if (action === "ct-need-cancel") { ctNeedEdit = null; return null; }
         // A Need's assessment: Ask Claude (blank = the Need's own assessment,
         // words = a question about it), your answers, accepting lines.
         if (action === "ct-need-ask") return askAbout("need", value, "this Need · blank: Claude's proposal of its ports · your words: Claude replies and updates its ports");
         if (action === "ct-trouble") { const [a, b] = String(value).split("\t"); ctTroubleshoot(s, a, b); return null; }
-        if (action === "ct-tick") { if (ctTicked.has(value)) ctTicked.delete(value); else ctTicked.add(value); return null; }
         if (action === "ct-answers") {
             const answers = [...document.querySelectorAll(`textarea[data-keep-text^="ct-ans-${CSS.escape(value)}-"]`)].map(t => ({ q: t.dataset.q, a: t.value.trim() }));
             return ctFail(await post("/api/connections/need-answers", { id: value, answers }));
         }
-        if (action === "ct-accept" || action === "ct-accept-all") {
-            const lines = [...ctTicked].filter(k => k.startsWith(value + "|")).map(k => k.slice(value.length + 1));
-            const r = ctFail(await post("/api/connections/need-accept", { id: value, lines, all: action === "ct-accept-all" }));
-            if (r?.ok) lines.forEach(l => ctTicked.delete(value + "|" + l));
-            return r;
-        }
-        if (action === "ct-decline") {
-            if (!window.confirm("Decline Claude's proposal? The Need stays, with any ports you already accepted; Ask Claude again for a new proposal.")) return null;
-            return ctFail(await post("/api/connections/need-accept", { id: value, decline: true }));
-        }
-        if (action === "ct-port-remove") {
-            const [id, ...rest] = String(value).split("|");
-            if (!window.confirm("Take this port off the Need?")) return null;
-            return ctFail(await post("/api/connections/need-accept", { id, remove: rest.join("|") }));
-        }
         if (action === "ct-need-remove") {
-            if (!window.confirm("Remove this need?")) return null;
+            if (!window.confirm("Delete this whole Need, with its rows and Questions?")) return null;
             return ctFail(await post("/api/connections/need", { action: "remove", id: value }));
         }
         if (action === "ct-proposed-add") {
@@ -2166,7 +2245,20 @@
     // Type / Manufacturer / Model in use, with how many devices), groups,
     // proposed devices and devices A-Z. All Devices: Source only (with
     // Internet as Target).
-    function ctSidePicker(s, name, current, target) {
+    // Several Sources or Targets (owner, 27 Nov 2026, D-1117): a picker per
+    // part, and + for another; an extra picker offers clients, groups and
+    // kinds only, and "(none)" takes it away again.
+    const ctMore = new Map();   // picker name -> extra pickers added
+    function ctSides(s, name, current, target) {
+        const parts = String(current || "").split(",").filter(Boolean);
+        const extra = Math.max(parts.length - 1, ctMore.get(name) || 0);
+        // Labelled (owner, 27 Nov 2026): Source / Target before the first box, "and" before each added one.
+        const pickers = [`<span class="ct-side-label">${target ? "Target" : "Source"}</span>${ctSidePicker(s, name, parts[0] || "", target)}`]
+            .concat(Array.from({ length: extra }, (_, i) => `<span class="ct-side-label">and</span>${ctSidePicker(s, `${name}-${i + 1}`, parts[i + 1] || "", target, true)}`));
+        return `<span class="ct-sides">${pickers.join("")}<button type="button" class="card-button small" data-view-action="ct-side-more" data-value="${F.esc(name)}"
+            data-tip="Add another ${target ? "Target" : "Source"} to this Need (a client, group or kind)">+ Add ${target ? "Target" : "Source"}</button></span>`;
+    }
+    function ctSidePicker(s, name, current, target, extra = false) {
         const opt = (v, label) => `<option value="${F.esc(v)}"${v === current ? " selected" : ""}>${F.esc(label)}</option>`;
         const devices = Object.entries(s.devices).sort(([, a], [, b]) => a.name.localeCompare(b.name));
         const proposed = Object.values(s.proposed).sort((a, b) => a.name.localeCompare(b.name));
@@ -2184,33 +2276,33 @@
         if (current.startsWith("k:") && !kinds.has(current)) kinds.set(current, 0);
         const kindOpts = [...kinds].sort(([a], [b]) => ctKindName(a).localeCompare(ctKindName(b)))
             .map(([k, n]) => opt(k, `${ctKindName(k)} (${n})`)).join("");
-        const listed = `${target ? opt("internet", "Internet") : opt("all", `All Devices (${devices.length})`)}
+        const listed = `${extra ? "" : target ? opt("internet", "Internet") : opt("all", `All Devices (${devices.length})`)}
             <optgroup label="Every Client Of A Kind (now and later)">${kindOpts}</optgroup>
             <optgroup label="Groups">${s.groups.map(g => opt("g:" + g.id, g.name)).join("")}</optgroup>
-            ${proposed.length ? `<optgroup label="New Clients (not on the network yet)">${proposed.map(p => opt("p:" + p.id, p.name)).join("")}</optgroup>` : ""}
+            ${proposed.length && !extra ? `<optgroup label="New Clients (not on the network yet)">${proposed.map(p => opt("p:" + p.id, p.name)).join("")}</optgroup>` : ""}
             <optgroup label="Clients">${devices.map(([mac, d]) => opt("d:" + mac, d.name)).join("")}</optgroup>`;
         // A client or group that is gone stays the choice (27 Nov 2026): the box
         // used to fall on Other…, so saving a text edit repointed the Need.
         const gone = current && !listed.includes(`" selected>`) ? opt(current, `${current.slice(current.indexOf(":") + 1)} (no longer listed)`) : "";
+        if (extra) return `<select data-keep-text="ct-side-${F.esc(name)}" aria-label="Another ${target ? "Target" : "Source"}">
+            <option value=""${current ? "" : " selected"}>(none)</option>${gone}${listed}</select>`;
         return `<select data-keep-text="ct-side-${F.esc(name)}" aria-label="${target ? "Target" : "Source"}">
             ${current ? "" : `<option value="" selected>${target ? "Target…" : "Source…"}</option>`}
             ${gone}<option value="__other">Other (new client)…</option>
             ${listed}</select>`;
     }
 
-    // A Need's assessment (Phase 3, 17 Nov 2026): Ask Claude (with the hourly
-    // check) or Ask Now on the Need; Claude asks you questions (answered
-    // here) or proposes one line per port. The dashboard checks each line
-    // itself (Today, What Else It Opens, Setup: not Claude). You tick lines
-    // (none ticked to start: the owner's choice) and accept them, or accept
-    // all, or decline (the Need stays). Accepted lines are the Need's ports,
-    // waiting for setup, in yellow on Allowed Connections.
+    // A Need (owner, 27 Nov 2026, D-1122): your words and one or more rows; a
+    // row is a set of Sources to a set of Targets, Allow or Block, and port
+    // lines you fill in (Protocol, Ports, Who Starts) for every Source and
+    // Target on it. Claude only answers, in Questions. The dashboard checks
+    // each port itself: a line is green once the router does what it asks.
     const CT_WHO = { source_starts: "→", target_starts: "←", both: "↔" };
     const CT_WHO_TIP = { source_starts: "The Source starts it", target_starts: "The Target starts it", both: "Either starts it" };
-    const CT_TODAY = { used: "good", unused: "warn", allowed: "good", blocked: "bad", partly: "warn", new: "muted" };
-    const CT_SETUP = { works: "good", rules: "good", list: "warn", group: "warn", network: "bad", later: "muted" };
-    const ctTicked = new Set();
-    const ctProposal = new Map();   // Need id -> the proposal (its time) the ticks belong to
+    const CT_PROTO = { tcp: "TCP", udp: "UDP", tcpudp: "TCP and UDP", icmp: "ICMP (ping)", any: "All Ports" };
+    const ctOpen = new Set();      // Needs shown open (closed to start)
+    let ctLineEdit = null;         // "<need>|<row>|<line>" being edited (✎ Edit, D-1124)
+    let ctFocused = null;          // the focus a link opened, once
     function ctNeedClaude(s, n) {
         const e = s.claude?.items?.[n.id];
         const t = (s.need_threads || []).filter(x => x.item_ref === n.id).sort((a, b) => b.last_at - a.last_at)[0];
@@ -2222,59 +2314,49 @@
         else if (t?.hourly) busy = "Waiting for the hourly check (Ask Claude again with Ask Now to have it at once).";
         return { e, t, busy, failed: e?.status === "error" ? e.error || "unknown error" : "" };
     }
-    function ctNeedPanel(s, n) {
+    // The Ask Claude button says where Claude is, in its label and colour.
+    function ctClaudeButton(s, n) {
         const { busy, failed } = ctNeedClaude(s, n);
         const a = n.assessment;
-        const top = [busy ? `<div class="small"><span class="ai-spin" aria-hidden="true"></span> ${busy}</div>` : "",
-            failed ? `<div class="small warn">Claude couldn't answer: ${F.esc(failed)}. Ask again to retry.</div>` : ""].join("");
-        const talk = aiThreadsFor("need", n.id);
-        const convo = talk.length ? aiConvoBox(aiConvo(null, [], talk), "need", n.id) : "";
-        if (!a) return top || convo ? `<div class="ct-assess">${top}${convo}</div>` : "";
-        // A new proposal starts unticked (24 Nov 2026: its lines are numbered by
-        // position, so a tick carried over to the new line with the same number
-        // and Accept Ticked took a port never chosen).
-        if (ctProposal.get(n.id) !== a.at) {
-            [...ctTicked].filter(k => k.startsWith(n.id + "|")).forEach(k => ctTicked.delete(k));
-            ctProposal.set(n.id, a.at);
-        }
-        const head = aiHead(a, kbSend({ kind: "need", ref: n.id }));
-        const stale = a.stale ? `<div class="small warn">Made before you changed this Need: Ask Claude again for one that fits.</div>` : "";
-        if (a.declined_at) {
-            return `<div class="ct-assess">${top}${head}<div class="small muted">You declined this proposal on ${F.dateTime(a.declined_at)}. The Need stays: Ask Claude again for a new one.</div></div>`;
+        const saved = new Set((n.answers || []).filter(x => x.a).map(x => x.q));
+        const [label, tone, tip] = busy ? ["Waiting on Claude", "muted", busy]
+            : failed ? ["Ask Claude Again", "bad", `Claude couldn't answer: ${failed}`]
+            : a && (a.questions || []).some(q => !saved.has(q)) ? ["Questions for You", "warn", "Claude asks you something: open the Need, answer under Questions, Save Answers, then Ask Claude Again"]
+            : a && (a.stale || (a.questions || []).length) ? ["Ask Claude Again", "warn", "You changed the Need or answered Claude's questions: Claude hasn't seen that yet"]
+            : a ? ["Claude Answered", "good", "Claude's answer is under Questions; ask again any time"]
+            : ["Ask Claude", "blue", "Ask Claude about this Need: its answer goes under Questions"];
+        return `<button type="button" class="card-button small ct-claude ${tone}" data-view-action="ct-need-ask" data-value="${F.esc(n.id)}" data-tip="${F.esc(tip)}">${busy ? `<span class="ai-spin" aria-hidden="true"></span> ` : ""}${label}</button>`;
+    }
+    // Questions: Claude's questions to you, then your questions and Claude's
+    // answers, oldest first (the Ask box under the newest); folds on its own.
+    // Closed until you open it (owner, 27 Nov 2026: opening a Need shouldn't
+    // open its Questions too); kept as you left it while the page redraws.
+    const ctUnfolded = new Set();
+    document.addEventListener("toggle", e => {
+        const el = e.target;
+        if (!el?.matches?.("details[data-ct-fold]")) return;
+        if (el.open) ctUnfolded.add(el.dataset.ctFold); else ctUnfolded.delete(el.dataset.ctFold);
+    }, true);
+    const ctFold = (id, title, note, body) => `<details class="ct-fold" data-ct-fold="${F.esc(id)}"${ctUnfolded.has(id) ? " open" : ""}>
+        <summary><span class="ct-fold-title">${title}</span><span class="ct-fold-hint"></span> <span class="small muted">${note}</span></summary>${body}</details>`;
+    function ctNeedQuestions(s, n) {
+        const a = n.assessment, talk = aiThreadsFor("need", n.id);
+        const { busy, failed } = ctNeedClaude(s, n);
+        let v = talk.length ? aiConvo(null, [], talk) : null;
+        const there = v && v.events.some(m => m.role !== "you" && m.answer && Math.abs((m.at || 0) - (a?.at || 0)) < 300);
+        if (a && (a.reply || a.summary) && !there) {
+            const own = { role: "claude", at: a.at, answer: { summary: a.summary, answer: a.reply || a.summary, confidence: a.confidence } };
+            v = v ? { ...v, events: [...v.events, own].sort((x, y) => (x.at || 0) - (y.at || 0)) }
+                : { cl: null, ref: null, e: null, threads: [], events: [own], state: ["Claude Answered", "good"] };
         }
         const saved = Object.fromEntries((n.answers || []).map(x => [x.q, x.a]));
-        const questions = (a.questions || []).length ? `<div class="ct-qs"><div class="small"><strong>Claude Asks You</strong> <span class="muted">· answer here, Save Answers, then Ask Claude again</span></div>
+        const asks = a && !a.declined_at && (a.questions || []).length ? `<div class="ct-qs"><div class="small"><strong>Claude Asks You</strong> <span class="muted">· answer here, Save Answers, then Ask Claude Again</span></div>
             ${a.questions.map((q, i) => `<label class="ct-q"><span>${F.esc(q)}</span><textarea rows="1" data-keep-text="ct-ans-${F.esc(n.id)}-${F.esc(String(a.at))}-${i}" data-q="${F.esc(q)}">${F.esc(saved[q] || "")}</textarea></label>`).join("")}
             <div><button type="button" class="card-button small" data-view-action="ct-answers" data-value="${F.esc(n.id)}">Save Answers</button></div></div>` : "";
-        const lines = a.lines || [];
-        const isTicked = x => ctTicked.has(n.id + "|" + x.id);
-        const ticked = lines.filter(x => !x.accepted && isTicked(x)).length;
-        const open = lines.filter(x => !x.accepted).length;
-        const row = x => {
-            const c = n.checks?.[x.id] || {};
-            return `<tr>
-                <td data-sort="${x.accepted ? 2 : isTicked(x) ? 1 : 0}">${x.accepted ? `<span class="good" title="Accepted, waiting for setup">✓ Accepted</span>`
-                    : `<input type="checkbox" aria-label="Accept ${F.esc(x.label)}" data-view-action="ct-tick" data-value="${F.esc(n.id + "|" + x.id)}"${isTicked(x) ? " checked" : ""}>`}</td>
-                <td>${F.esc(x.label)}</td>
-                <td data-sort="${x.direction}"><span class="ct-arrow">${CT_WHO[x.direction]}</span> <span class="small muted">${CT_WHO_TIP[x.direction]}</span></td>
-                <td>${F.esc(x.purpose)}</td><td>${F.esc(x.source)}</td><td>${F.esc(x.confidence)}</td>
-                <td>${F.dot(CT_TODAY[c.today] || "muted", c.today_text || "")} ${F.esc(c.today_text || "--")}</td>
-                <td class="small">${F.esc(c.opens || "--")}</td>
-                <td class="small">${F.dot(CT_SETUP[c.setup] || "muted", c.setup_text || "")} ${F.esc(c.setup_text || "--")}</td></tr>`;
-        };
-        const mine = "The dashboard's own check, not Claude";
-        const table = lines.length ? `<table class="cl-table ct-lines"><thead><tr><th>Accept</th><th>Port</th><th>Who Starts</th><th>Purpose</th><th>Source</th><th>Confidence</th>
-                <th title="${mine}">Today</th><th title="${mine}">What Else It Opens</th><th title="${mine}">Setup</th></tr></thead>
-            <tbody>${lines.map(row).join("")}</tbody></table>
-            <div class="ct-accept">${open ? `<button type="button" class="card-button small" data-view-action="ct-accept" data-value="${F.esc(n.id)}"${ticked ? "" : " disabled"}>Accept Ticked${ticked ? ` (${ticked})` : ""}</button>
-                <button type="button" class="card-button small" data-view-action="ct-accept-all" data-value="${F.esc(n.id)}">Accept All</button>` : `<span class="small good">Every line accepted</span>`}
-                <button type="button" class="card-button small" data-view-action="ct-decline" data-value="${F.esc(n.id)}">Decline</button>
-                <span class="small muted">Today, What Else It Opens and Setup: the dashboard's own check of each line, not Claude · Source: Seen = in your traffic, Maker = the maker's documentation, Standard = the usual port</span></div>` : "";
-        const notes = [...(a.implications || []), ...(a.to_settle ? ["To be sure: " + a.to_settle] : [])];
-        const reply = a.reply ? `<div><span class="muted">Claude's Reply:</span> ${F.esc(a.reply)}</div>` : "";
-        const steps = (a.keep_plan || []).length ? `<div class="small"><strong>How to Keep It</strong><ol class="ct-notes">${a.keep_plan.map(x => `<li>${F.esc(x)}</li>`).join("")}</ol></div>` : "";
-        return `<div class="ct-assess">${top}${head}${stale}${reply}<div class="ai-sum">${F.esc(a.summary)}</div>${questions}${steps}${table}
-            ${notes.length ? `<ul class="small ct-notes">${notes.map(x => `<li>${F.esc(x)}</li>`).join("")}</ul>` : ""}${convo}</div>`;
+        const top = [busy ? `<div class="small"><span class="ai-spin" aria-hidden="true"></span> ${busy}</div>` : "",
+            failed ? `<div class="small warn">Claude couldn't answer: ${F.esc(failed)}. Ask again to retry.</div>` : ""].join("");
+        const body = `${top}${asks}${v ? aiConvoBox(v, "need", n.id) : `<div class="small muted">Nothing asked yet: press Ask Claude on the Need's row.</div>`}`;
+        return ctFold("c-" + n.id, "Questions", "· oldest first · ask below the newest", body);
     }
     // A Show Me How change in progress for an item (a Policy item,
     // or "n|<need id>"): the same words on Policy and Planned Changes.
@@ -2282,65 +2364,96 @@
         const h = item && s?.howto_progress?.[item];
         return h ? `<div class="small blue">Being set up: step ${h.seen} of ${h.of} done (I'm Doing This, ${F.dateTime(h.started)})</div>` : "";
     };
-    // A Need's status (owner, 17 Nov 2026: "I can't tell what needs
-    // answering"): the first that applies. The tabs and the banner count
-    // them; the first three wait on you.
-    const CT_NEED_STATUS = [
-        ["you", "Questions for You", "warn", "Claude asks you something: answer below, Save Answers, then Ask Claude Again"],
-        ["accept", "Ready to Accept", "warn", "Claude proposes ports: tick and Accept, Accept All, or Decline"],
-        ["ask", "Ask Claude", "warn", "Not asked yet, or your answers are saved and Claude hasn't seen them: press Ask Claude"],
-        ["claude", "Waiting on Claude", "muted", "Asked: the answer comes with the hourly check (Ask Now: about a minute)"],
-        ["setup", "Waiting for Setup", "new", "Accepted: Show Me How gives the Firewalla steps; Done once the router allows them"],
-        ["done", "Done", "good", "The router allows every port you accepted"],
-        ["none", "No Change Needed", "muted", "You declined Claude's ports, or Claude found nothing to open"],
-    ];
-    const CT_WAITING_ON_YOU = ["you", "accept", "ask"];
-    function ctNeedStatus(s, n) {
-        const { busy } = ctNeedClaude(s, n);
-        const a = n.assessment;
-        if (n.done || (n.kind === "keep" && n.keep_state === "ready")) return "done";
-        if (busy) return "claude";
-        if ((n.ports || []).length) return "setup";
-        if (!a) return "ask";
-        if (a.declined_at) return "none";
-        const saved = new Set((n.answers || []).filter(x => x.a).map(x => x.q));
-        const qs = a.questions || [];
-        if (qs.some(q => !saved.has(q))) return "you";
-        // Every question answered: Claude hasn't seen the answers yet.
-        if (qs.length || a.stale) return "ask";
-        if ((a.lines || []).some(x => !x.accepted)) return "accept";
-        return n.kind === "keep" ? "setup" : "none";
-    }
-    const ctStatusTag = id => (([, label, tone, hint]) => `<span class="pl-tag ${tone}" title="${F.esc(hint)}">${label}</span>`)(CT_NEED_STATUS.find(x => x[0] === id));
-    function ctNeedPorts(s, n) {
-        const { busy } = ctNeedClaude(s, n);
-        const a = n.assessment && !n.assessment.declined_at ? n.assessment : null;
-        const ports = (n.ports || []).map(p => {
-            const up = p.state === "set_up", c = p.check || {};
-            const tip = up ? `Set up: ${c.today_text || "the router allows it"}` : `Waiting for setup: ${c.today_text || ""} · ${c.setup_text || ""}`;
-            return `<div class="ct-port${up ? "" : " ct-planned"}" title="${F.esc(tip)}">${F.dot(up ? "good" : "warn", up ? "set up" : "waiting for setup")}${F.esc(p.label)} <span class="ct-arrow" title="${CT_WHO_TIP[p.direction]}">${CT_WHO[p.direction]}</span>
-            <button type="button" class="card-button small ct-del" data-view-action="ct-port-remove" data-value="${F.esc(n.id + "|" + p.key)}" title="Take this port off the Need">✕</button></div>`;
-        }).join("");
-        // Show Me How: one per protocol and who starts (owner's choice, 17 Nov
-        // 2026); I'm Doing This there is tracked against this Need ("n|<id>").
-        const howto = (n.howto || []).map(h => F.go(`Show Me How · ${F.esc(h.label)}`, F.target("howto", {
+    // A row's Show Me How (part 2 makes it one for the whole Need).
+    function ctRowHowto(s, n, r) {
+        const picks = (n.howto || []).filter(h => h.row === r.id);
+        if (!picks.length) return "";
+        return `<div class="ct-howto">${picks.map(h => F.go(`Show Me How · ${h.act === "block" ? "Block" : "Allow"} ${F.esc(h.label)}`, F.target("howto", {
             act: h.act, a: h.a, b: h.b, proto: h.proto || undefined, port: h.port || undefined, both: h.both ? "1" : undefined,
-            item: "n|" + n.id, src: `Planned Changes › ${n.text}`, back: F.href(F.target("planned", { focus: n.id })) }), "card-button small pl-btn blue")).join(" ");
-        const change = n.done ? "" : ctProgress(s, "n|" + n.id);
-        const setUp = (n.ports || []).filter(p => p.state === "set_up").length;
-        const first = (n.waits_on || []).filter(k => !k.done).map(k => F.go(F.esc(k.text), F.target("planned", { focus: k.id }))).join("<br>");
-        const doFirst = first ? `<div class="small warn">⚠ Do First: ${first}</div>` : "";
-        if (n.kind === "keep") {
-            const r = n.for_request || {};
-            const back = F.go("Show Me How for that change", F.target("howto", { act: r.act, a: r.a, b: r.b, proto: r.proto || undefined, port: r.port || undefined,
-                both: r.both ? "1" : undefined, item: n.for_item || undefined, src: n.for_text || undefined }));
-            return `${n.keep_state === "ready" ? `<span class="pl-tag good">Ready</span>` : n.keep_state === "waiting" ? `<span class="pl-tag warn">Keep: Waiting</span>` : `<span class="pl-tag muted">Not Checked Yet</span>`}
-                <div class="small">${F.esc(n.keep_text || "")}</div><div class="small muted">${back}</div>`;
-        }
-        const status = n.ports?.length ? `<div class="small muted">${setUp} of ${n.ports.length} set up</div>`
-            : !busy && a?.lines?.length ? `<span class="small muted">Claude proposes ${a.lines.length} port${a.lines.length === 1 ? "" : "s"} (below)</span>`
-            : `<span class="small muted">--</span>`;
-        return `${status}${ports}${doFirst}${howto ? `<div class="ct-howto">${howto}</div>` : ""}${change}`;
+            item: "n|" + n.id, src: `Planned Changes › ${n.text}`, back: F.href(F.target("planned", { focus: n.id })) }), "card-button small pl-btn blue")).join(" ")}</div>`;
+    }
+    // One row: its Sources and Targets one by one (each with ✕, + Add), Allow
+    // or Block, and its port lines (each with ✕) with a line to add another.
+    function ctRow(s, n, r, i, many) {
+        const v = x => F.esc(`${n.id}|${r.id}|${x}`);
+        const side = (which, label) => `<div class="ct-row-sides"><span class="ct-side-label">${label}s</span>
+            ${r[which + "_parts"].map((p, j) => `<span class="ct-chip">${label} ${j + 1} · ${F.esc(p.name)}${r[which + "_parts"].length > 1
+                ? `<button type="button" class="ct-chip-x" data-view-action="ct-side-del" data-value="${v(which + "|" + p.key)}" data-tip="Take ${F.esc(p.name)} off this row">✕</button>` : ""}</span>`).join("")}
+            <select class="ct-side-add" data-view-action="ct-side-add" data-value="${v(which)}" aria-label="Add a ${label}">${ctSidePicker(s, "add", "", which === "dst", true)
+                .replace(/^<select[^>]*>/, "").replace(/<\/select>$/, "").replace("(none)</option>", `+ Add ${label}…</option>`)}</select></div>`;
+        const k = x => `ct-line-${F.esc(n.id)}-${F.esc(r.id)}-${x}`;
+        const opt = (val, t, on) => `<option value="${val}"${on ? " selected" : ""}>${t}</option>`;
+        // ✎ Edit (owner, 27 Nov 2026, D-1124): the line's own boxes, filled in, with Save and Cancel.
+        const editing = x => `<tr class="ct-line-add ct-line-editing">
+            <td><select data-keep-text="${k(`e${x.id}-proto`)}" aria-label="Protocol">${Object.entries(CT_PROTO).map(([val, t]) => opt(val, t, val === x.protocol)).join("")}</select></td>
+            <td><textarea rows="1" data-keep-text="${k(`e${x.id}-ports`)}" aria-label="Ports" placeholder="445, 5510, 5000-5010">${F.esc(x.ports || "")}</textarea></td>
+            <td><select data-keep-text="${k(`e${x.id}-dir`)}" aria-label="Who Starts">${Object.keys(CT_WHO).map(d => opt(d, `${CT_WHO[d]} ${CT_WHO_TIP[d]}`, d === x.direction)).join("")}</select></td>
+            <td colspan="2"><button type="button" class="card-button small" data-view-action="ct-line-save" data-value="${v(x.id)}">Save</button>
+                <button type="button" class="card-button small" data-view-action="ct-line-cancel" data-value="${v(x.id)}">Cancel</button></td></tr>`;
+        const lines = r.lines.map(x => ctLineEdit === `${n.id}|${r.id}|${x.id}` ? editing(x) : `<tr class="${x.state === "set_up" ? "ct-line-done" : ""}">
+            <td>${F.esc(CT_PROTO[x.protocol] || x.protocol)}</td><td>${F.esc(x.ports || "--")}</td>
+            <td><span class="ct-arrow">${CT_WHO[x.direction]}</span> ${CT_WHO_TIP[x.direction]}</td>
+            <td>${x.state === "set_up" ? `${F.dot("good", "done")} Done` : `${F.dot("warn", "waiting")} Waiting`}
+                <span class="small muted" data-tip="${F.esc(x.ports_each.map(p => `${p.label}: ${p.check?.today_text || ""}`).join(" · "))}">ⓘ</span></td>
+            <td class="ct-tools"><button type="button" class="card-button small" data-view-action="ct-line-edit" data-value="${v(x.id)}" data-tip="Change this line's Protocol, Ports or Who Starts">✎ Edit</button>
+                <button type="button" class="card-button small ct-del" data-view-action="ct-line-del" data-value="${v(x.id)}" data-tip="Take this line off the row">✕</button></td></tr>`).join("");
+        const add = `<tr class="ct-line-add">
+            <td><select data-keep-text="${k("proto")}" aria-label="Protocol">${Object.entries(CT_PROTO).map(([val, t]) => opt(val, t)).join("")}</select></td>
+            <td><textarea rows="1" data-keep-text="${k("ports")}" aria-label="Ports" placeholder="445, 5510, 5000-5010"></textarea></td>
+            <td><select data-keep-text="${k("dir")}" aria-label="Who Starts">${Object.keys(CT_WHO).map(d => opt(d, `${CT_WHO[d]} ${CT_WHO_TIP[d]}`)).join("")}</select></td>
+            <td colspan="2"><button type="button" class="card-button small" data-view-action="ct-line-add" data-value="${v("")}">+ Add Line</button></td></tr>`;
+        const state = r.state === "set_up" ? "ct-row-done" : "";
+        return `<div class="ct-row ${state}" data-busy-scope>
+            <div class="ct-row-head"><b>Row ${i + 1}</b>
+                <select data-view-action="ct-row-action" data-value="${v("")}" aria-label="Allow or Block" class="ct-row-act ${r.action}">
+                    <option value="allow"${r.action === "allow" ? " selected" : ""}>Allow</option><option value="block"${r.action === "block" ? " selected" : ""}>Block</option></select>
+                ${r.state === "set_up" ? `<span class="pl-tag good">Done</span>` : r.state === "empty" ? `<span class="pl-tag muted">No Lines Yet</span>` : ""}
+                ${many ? `<button type="button" class="card-button small ct-del" data-view-action="ct-row-del" data-value="${v("")}" data-tip="Remove this row">✕ Remove Row</button>` : ""}</div>
+            ${side("src", "Source")}${side("dst", "Target")}
+            <table class="cl-table ct-lines"><thead><tr><th>Protocol</th><th>Ports</th><th>Who Starts</th><th>Router</th><th></th></tr></thead>
+                <tbody>${lines}${add}</tbody></table>
+            ${ctRowHowto(s, n, r)}</div>`;
+    }
+    // A Keep Need: one pair kept as it is today while another change is made.
+    function ctKeepBody(n) {
+        const r = n.for_request || {};
+        const back = F.go("Show Me How for that change", F.target("howto", { act: r.act, a: r.a, b: r.b, proto: r.proto || undefined, port: r.port || undefined,
+            both: r.both ? "1" : undefined, item: n.for_item || undefined, src: n.for_text || undefined }));
+        return `<div class="ct-row">${n.keep_state === "ready" ? `<span class="pl-tag good">Ready</span>` : n.keep_state === "waiting" ? `<span class="pl-tag warn">Keep: Waiting</span>` : `<span class="pl-tag muted">Not Checked Yet</span>`}
+            <b>${F.esc(n.src_name)} ↔ ${F.esc(n.dst_name)}</b> stays ${F.esc(n.keep || "")}
+            <div class="small">${F.esc(n.keep_text || "")}</div><div class="small muted">${back}</div></div>`;
+    }
+    // Planned Clients (owner, 27 Nov 2026, D-1123: moved from Planned Changes
+    // to Client Onboarding): clients you plan to add, not on the network yet,
+    // with their details; matched to the real one when it joins. s = the
+    // Planned Changes data (/api/connections-page); q = clients in Quarantine.
+    function ctPlannedClients(s, q) {
+        const proposed = Object.values(s?.proposed || {}).sort((a, b) => a.name.localeCompare(b.name));
+        const rows = proposed.map(p => `<tr data-mac="">
+                <td>${F.esc(p.name)} <span class="pl-tag">NEW</span></td>
+                ${["type", "maker", "model"].map(f => `<td>${ctPicker(s, "p:" + p.id, p, f)}</td>`).join("")}
+                <td data-sort="${p.at || ""}">${ctLast(p.at)}</td>
+                <td class="ct-tools"><button type="button" class="card-button small" data-view-action="ct-proposed-rename" data-value="${F.esc(p.id)}">✎ Rename</button>
+                    <button type="button" class="card-button small ct-del" data-view-action="ct-delete" data-value="${F.esc("p:" + p.id)}" title="Delete this planned client (its Needs go too)">✕</button></td>
+            </tr>`).join("");
+        return `<section class="st-box">
+            <div class="st-head"><h2>Planned Clients</h2><span class="small muted">not on the network yet</span>
+                <button type="button" class="card-button small" data-view-action="ct-proposed-add">Add a Planned Client</button></div>
+            ${!s ? `<div class="small muted">Loading…</div>` : proposed.length ? `<div class="cl-scroll"><table class="cl-table ct-table"><thead><tr><th>Client</th><th>Type</th><th>Manufacturer</th><th>Model</th><th>Added</th><th></th></tr></thead>
+                <tbody>${rows}</tbody></table></div>
+                <div class="small muted">Waiting to join. When one joins it lands in Quarantine: press Onboard on it above and say it is this planned client, so its name, details and Needs come with it.${q ? ` <b class="warn">${F.count(q)} client${q === 1 ? " is" : "s are"} in Quarantine now.</b>` : ""}</div>`
+                : `<div class="muted small">None. Add one here, or with Other… when adding a Need on ${F.go("Planned Changes", "planned")}.</div>`}
+        </section>`;
+    }
+    // Rows as the server takes them (only what you set).
+    const ctRowsOf = n => (n.rows || []).map(r => ({ id: r.id, src: r.src, dst: r.dst, action: r.action,
+        lines: r.lines.map(x => ({ id: x.id, protocol: x.protocol, ports: x.ports, direction: x.direction })) }));
+    async function ctRowsChange(s, needId, change) {
+        const n = (s?.needs || []).find(x => x.id === needId);
+        if (!n) return null;
+        const rows = ctRowsOf(n);
+        if (change(rows) === false) return null;
+        return ctFail(await post("/api/connections/need-rows", { id: needId, rows }));
     }
 
     views.planned = {
@@ -2355,47 +2468,47 @@
             const s = ctx.source;
             if (!s) return `<div class="status-view"><section class="st-box muted">Loading…</section></div>`;
             if (!s.options) return `<div class="status-view"><section class="st-box warn">This page needs the dashboard restarted (Container Manager) to load its new version.</section></div>`;
+            if (s.needs?.length && !s.needs[0].rows) return `<div class="status-view"><section class="st-box warn">This page needs the dashboard restarted (Container Manager) to load its new version.</section></div>`;
             ctNow = s.updated_at;
             const list = s.planning || [];
-            // Each group's internet changes (marked on Internet Patterns), and those done in 30 days.
-            // (An answer without them, e.g. before the server knows the address, counts as none.)
+            // Each group's internet changes (marked on Internet Patterns).
             const got = rgFetch(PT_CHANGES);
-            const internet = { changes: got?.changes || [], done: got?.done || [] };
-            // A Need whose accepted ports the router all allows is Done (its own
-            // tab); it comes back here by itself if one stops being allowed.
-            const allNeeds = s.needs || [];
-            const statusOf = new Map(allNeeds.map(n => [n.id, ctNeedStatus(s, n)]));
-            const inStatus = id => allNeeds.filter(n => statusOf.get(n.id) === id);
-            // Planned = everything not Done or No Change Needed; a status tab
-            // shows only its Needs (Waiting for Setup also the Policy changes).
-            const tab = CT_NEED_STATUS.some(x => x[0] === (ctx.filter || {}).t) ? ctx.filter.t : "open";
-            const needs = allNeeds.filter(n => !["done", "none"].includes(statusOf.get(n.id))), done = inStatus("done");
-            const count = id => id === "open" ? needs.length + list.length + internet.changes.length
-                : inStatus(id).length + (id === "setup" ? list.length + internet.changes.length : id === "done" ? internet.done.length : 0);
-            const tabs = [["open", "All Planned"], ...CT_NEED_STATUS.map(([id, label]) => [id, label])].map(([id, label]) =>
-                `<a class="lt-tab${tab === id ? " on" : ""}" href="${F.href(F.target("planned", { t: id === "open" ? undefined : id }))}">${label} · ${count(id)}</a>`).join("");
-            const shown = tab === "open" ? needs : inStatus(tab);
-            const showPolicy = tab === "open" || tab === "setup";
-            const waitingOnYou = CT_WAITING_ON_YOU.reduce((t, id) => t + inStatus(id).length, 0);
-            const proposed = Object.values(s.proposed || {}).sort((a, b) => a.name.localeCompare(b.name));
+            const internetChanges = got?.changes || [];
+            // In-Progress Needs, numbered by when they arrived (D-1122); Awaiting
+            // Configuration (D-1125): I'm Doing This pressed, numbered by when that was.
+            const needs = (s.needs || []).filter(n => !n.awaiting).sort((a, b) => (a.at || 0) - (b.at || 0));
+            const awaiting = (s.needs || []).filter(n => n.awaiting).sort((a, b) => (a.awaiting_since || 0) - (b.awaiting_since || 0));
+            const focus = (ctx.filter || {}).focus;
+            if (focus && ctFocused !== focus && (s.needs || []).some(n => n.id === focus)) { ctOpen.add(focus); ctFocused = focus; }
+            const needRow = (n, i, waiting) => {
+                const open = ctOpen.has(n.id), editing = ctNeedEdit === n.id;
+                const tags = `${n.problem ? `<span class="pl-tag warn" title="Added from Troubleshoot: something isn't working">PROBLEM</span> ` : ""}${n.kind === "keep" ? `<span class="pl-tag new" title="Added from Show Me How's What Else This Changes: keep this pair as it is today">KEEP</span> ` : ""}${n.done ? `<span class="pl-tag good">All Done</span> ` : ""}`;
+                const words = editing ? `<textarea class="ct-need-text" data-keep-text="ct-need-${F.esc(n.id)}" rows="2">${F.esc(n.text)}</textarea>
+                    <div><button type="button" class="card-button small" data-view-action="ct-need-edit" data-value="${F.esc(n.id)}">Save</button>
+                    <button type="button" class="card-button small" data-view-action="ct-need-cancel">Cancel</button></div>` : `${tags}${F.esc(n.text)}`;
+                // Awaiting Configuration: the steps you are doing, each ✓ once seen
+                // in your rules (the same as Show Me How's Changes), under the rows.
+                const steps = waiting ? `<div class="ct-steps"><div class="ct-box-head"><b>Your Firewalla Steps</b> <span class="small muted">· saved when you pressed I'm Doing This · ✓ seen in your rules · each row turns green once the router does it; the Need then goes</span></div>
+                    ${hwChanges(n.changes || [])}</div>` : "";
+                const body = n.kind === "keep" ? ctKeepBody(n) + ctNeedQuestions(s, n)
+                    : `${n.rows.map((r, j) => ctRow(s, n, r, j, n.rows.length > 1)).join("")}${steps}
+                        <div class="ct-row-more"><button type="button" class="card-button small" data-view-action="ct-row-add" data-value="${F.esc(n.id)}"
+                            data-tip="Another set of Sources and Targets with their own ports (starts as a copy of the last row's Sources and Targets)">+ Add Row</button>
+                            ${ctProgress(s, "n|" + n.id)}</div>
+                        ${ctNeedQuestions(s, n)}`;
+                return `<tr class="ct-need-row${open ? " open" : ""}${n.done ? " ct-need-done" : ""}" data-busy-scope data-item="${F.esc(n.id)}">
+                    <td class="ct-tog"><button type="button" class="ct-toggle" data-view-action="ct-open" data-value="${F.esc(n.id)}" aria-expanded="${open}" aria-label="${open ? "Close" : "Open"} Need ${i + 1}">${open ? "▼" : "▶"}</button></td>
+                    <td data-sort="${i + 1}"><b>${i + 1}</b></td>
+                    <td class="ct-words">${words}${waiting ? ctProgress(s, "n|" + n.id) : ""}</td>
+                    <td>${F.esc(n.src_name)}</td><td>${F.esc(n.dst_name)}</td>
+                    <td>${ctClaudeButton(s, n)}</td>
+                    <td class="ct-tools"><button type="button" class="card-button small" data-view-action="ct-need-open" data-value="${F.esc(n.id)}" data-tip="Change your words">✎ Edit</button>
+                        <button type="button" class="card-button small ct-del" data-view-action="ct-need-remove" data-value="${F.esc(n.id)}" data-tip="Delete this whole Need">✕</button></td></tr>
+                    ${open ? `<tr class="ct-assess-row ct-need-body" data-busy-scope><td colspan="7"><div class="ct-assess">${body}</div></td></tr>` : ""}`;
+            };
             const change = p => p.intent === "block" ? `<span class="bad">Block</span>` : `<span class="good">Allow</span>`;
-            const needRow = n => ctNeedEdit === n.id
-                ? `<tr class="ct-need-editing"><td><textarea class="ct-need-text" data-keep-text="ct-need-${F.esc(n.id)}" rows="2">${F.esc(n.text)}</textarea></td>
-                    <td>${ctSidePicker(s, n.id + "-src", n.src, false)}</td><td>${ctSidePicker(s, n.id + "-dst", n.dst, true)}</td>
-                    <td colspan="4"><button type="button" class="card-button small" data-view-action="ct-need-edit" data-value="${F.esc(n.id)}">Save</button>
-                        <button type="button" class="card-button small" data-view-action="ct-need-cancel">Cancel</button></td></tr>`
-                : `<tr data-busy-scope data-item="${F.esc(n.id)}"><td>${n.problem ? `<span class="pl-tag warn" title="Added from Troubleshoot: something isn't working">PROBLEM</span> ` : ""}${n.kind === "keep" ? `<span class="pl-tag new" title="Added from Show Me How's What Else This Changes: keep this pair as it is today">KEEP</span> ` : ""}${F.esc(n.text)}</td>
-                    <td data-sort="${CT_NEED_STATUS.findIndex(x => x[0] === statusOf.get(n.id))}">${ctStatusTag(statusOf.get(n.id))}</td>
-                    <td>${ctSide(s, n.src)}</td><td>${ctSide(s, n.dst)}</td>
-                    <td data-sort="${(n.ports || []).length}">${ctNeedPorts(s, n)}</td>
-                    <td data-sort="${n.at || ""}">${ctLast(n.at)}</td>
-                    <td class="ct-tools">${btn("plain ai", "ct-need-ask", n.id, n.assessment ? "Ask Claude Again" : "Ask Claude")}
-                        <button type="button" class="card-button small" data-view-action="ct-need-open" data-value="${F.esc(n.id)}">✎ Edit</button>
-                        <button type="button" class="card-button small ct-del" data-view-action="ct-need-remove" data-value="${F.esc(n.id)}" title="Remove this need">✕</button></td></tr>
-                    ${(panel => panel ? `<tr class="ct-assess-row" data-busy-scope><td colspan="7">${panel}</td></tr>` : "")(ctNeedPanel(s, n))}`;
             const policyRows = list.map(p => `<tr>
                 <td>${change(p)} <span class="muted small">from the New Connections Review page</span></td>
-                <td data-sort="4">${ctStatusTag("setup")}</td>
                 <td>${p.src_mac ? ctName(s, p.src_mac) : F.esc(p.src_name || "--")}</td>
                 <td>${p.dst_mac ? ctName(s, p.dst_mac) : F.esc(p.dst_name || "--")}</td>
                 <td>${F.esc(p.port || "--")} · ${p.tab === "rule_changes" ? "waiting for the rule change" : "your choice differs from your rules"}
@@ -2403,75 +2516,50 @@
                 <td data-sort="${p.since || ""}">${ctLast(p.since)}</td>
                 <td class="ct-tools">${F.go("Open on New Connections Review", F.target("policy", { focus: p.item || p.key }), "card-button small pl-btn dim")}</td>
             </tr>`).join("");
-            const proposedRows = proposed.map(p => `<tr data-mac="">
-                <td>${F.esc(p.name)} <span class="pl-tag">NEW</span></td>
-                ${["type", "maker", "model"].map(f => `<td>${ctPicker(s, "p:" + p.id, p, f)}</td>`).join("")}
-                <td data-sort="${p.at || ""}">${ctLast(p.at)}</td>
-                <td class="ct-tools"><button type="button" class="card-button small" data-view-action="ct-proposed-rename" data-value="${F.esc(p.id)}">✎ Rename</button>
-                    <button type="button" class="card-button small ct-del" data-view-action="ct-delete" data-value="${F.esc("p:" + p.id)}" title="Delete this proposed client">✕</button></td>
-            </tr>`).join("");
-            const total = needs.length + list.length + internet.changes.length;
-            const internetRows = internet.changes.map(c => { const key = ptKey(c.group.id, c), open = ptPanel.open === key; return `<tr>
+            const internetRows = internetChanges.map(c => { const key = ptKey(c.group.id, c), open = ptPanel.open === key; return `<tr>
                 <td>${c.kind === "block" ? `<span class="bad">Block</span>` : `<span class="good">Allow</span>`} <span class="muted small">from Internet Patterns</span></td>
-                <td data-sort="4">${ctStatusTag("setup")}</td>
                 <td>${F.go(F.esc(c.group.name), F.target("patterns", { g: c.group.id, v: c.kind === "allow" ? "blocked" : undefined }))}</td><td>Internet</td>
                 <td>${F.count(c.sites.length)} site${c.sites.length === 1 ? "" : "s"}: ${c.sites.slice(0, 3).map(x => F.esc(x.dest)).join(", ")}${c.sites.length > 3 ? ` and ${c.sites.length - 3} more` : ""}
                     <div class="small muted">${c.doing ? `${F.count(c.doing.seen)} of ${F.count(c.doing.of)} step${c.doing.of === 1 ? "" : "s"} seen in your rules and lists` : "marked: pick a way in Show Me How, then I'm Doing This"}</div></td>
                 <td data-sort="${c.at || ""}">${ctLast(c.at)}</td>
                 <td class="ct-tools">${btn("pl-act", "pt-smh", key, open ? "Hide Show Me How" : "Show Me How", "The ways to do it in Firewalla, what else each changes, and the steps")}
                     ${F.go("Open on Internet Patterns", F.target("patterns", { g: c.group.id, v: c.kind === "allow" ? "blocked" : undefined }), "card-button small pl-btn dim")}</td></tr>
-                ${open ? `<tr class="ct-assess-row"><td colspan="7">${ptShowMeHow(c, c.group)}</td></tr>` : ""}`; }).join("");
-            const internetDone = internet.done.map(d => `<tr>
-                <td>${d.kind === "block" ? `<span class="bad">Block</span>` : `<span class="good">Allow</span>`} <span class="muted small">from Internet Patterns</span></td>
-                <td data-sort="5">${ctStatusTag("done")}</td><td>${F.esc(d.name)}</td><td>Internet</td>
-                <td>${F.count(d.sites.length)} site${d.sites.length === 1 ? "" : "s"}: ${d.sites.slice(0, 3).map(F.esc).join(", ")}${d.sites.length > 3 ? ` and ${d.sites.length - 3} more` : ""}
-                    <div class="small muted">${F.esc(d.title || "")} · seen done ${F.dateTime(d.done_at)}</div></td>
-                <td data-sort="${d.at || ""}">${ctLast(d.at)}</td><td></td></tr>`).join("");
-            // A ring per Need status: its share of every planned change.
-            const ringOf = (id, sub) => (([, label, tone]) => F.ring(label, count(id), count(id) / Math.max(1, total), count(id) ? (tone === "muted" || tone === "new" ? "" : tone) : "good", F.target("planned", { t: id }), sub))(CT_NEED_STATUS.find(x => x[0] === id));
+                ${open ? `<tr class="ct-assess-row"><td colspan="6">${ptShowMeHow(c, c.group)}</td></tr>` : ""}`; }).join("");
+            const others = list.length + internetChanges.length;
             return `<div class="status-view ct-view">
-                <section class="st-verdict ${waitingOnYou ? "warn" : total ? "info" : "good"}">
-                    <div class="st-verdict-main"><div class="st-headline">${waitingOnYou ? `${waitingOnYou} Need${waitingOnYou === 1 ? "" : "s"} Waiting on You` : total ? `${total} Planned Change${total === 1 ? "" : "s"}, None Waiting on You` : "No Planned Changes"}</div>
-                        <div class="st-summary">Your Needs, in your own words, and Policy decisions waiting for your Firewalla rules to change. When the rules match, a change moves to ${F.go("Allowed Connections", "allowed")} (or off both pages, if it is now blocked).</div></div>
-</section>
-                <div class="ring-row">
-                    ${ringOf("you", "answer them")}
-                    ${ringOf("accept", "tick and accept")}
-                    ${ringOf("ask", "press Ask Claude")}
-                    ${ringOf("claude", "nothing to do")}
-                    ${ringOf("setup", "Show Me How")}
-                    ${ringOf("done", "the router allows them")}
-                </div>
+                <section class="st-verdict ${needs.length || others ? "info" : "good"}">
+                    <div class="st-verdict-main"><div class="st-headline">${needs.length ? `${needs.length} Need${needs.length === 1 ? "" : "s"} In Progress` : "No Needs In Progress"}${awaiting.length ? ` · ${awaiting.length} Awaiting Configuration` : ""}${others ? ` · ${others} Other Change${others === 1 ? "" : "s"} Waiting for Setup` : ""}</div>
+                        <div class="st-summary">Your Needs, in your own words: for each, the Sources, Targets and ports you fill in, Claude's answers to your questions, and Show Me How for the Firewalla steps.</div></div>
+                </section>
                 <section class="st-box" data-busy-scope>
                     <div class="st-head"><h2>Add a Need</h2></div>
                     <div class="ct-need-form">
                         <textarea class="ct-need-text" data-keep-text="ct-need-new" rows="2" placeholder="What should it be able to do? e.g. print and scan from my phone"></textarea>
-                        ${ctSidePicker(s, "new-src", "", false)}<span class="ct-arrow">→</span>${ctSidePicker(s, "new-dst", "", true)}
+                        ${ctSides(s, "new-src", "", false)}<span class="ct-arrow">→</span>${ctSides(s, "new-dst", "", true)}
                         <button type="button" class="card-button" data-view-action="ct-need-add">Add Need</button>
                     </div>
-                    <div class="small muted">Source: the client, kind or group that needs it · Target: what it must reach · a kind (e.g. All Echo / Amazon) covers every client of that Type / Manufacturer / Model, now and later, as the Type columns on ${F.go("Allowed Connections", "allowed")} show them · Other… adds a client that isn't on the network yet${(n => n ? ` · <span class="warn">${n} client${n === 1 ? " has" : "s have"} no Type yet, so no kind includes ${n === 1 ? "it" : "them"}</span>` : "")(Object.values(s.devices).filter(d => !d.type).length)}</div>
+                    <div class="small muted">Source: the client, kind or group that needs it · Target: what it must reach · a kind (e.g. All Echo / Amazon) covers every client of that Type / Manufacturer / Model, now and later, as the Type columns on ${F.go("Allowed Connections", "allowed")} show them · Other… adds a client that isn't on the network yet (kept under ${F.go("Planned Clients", F.target("onboarding", {}))} on Client Onboarding)${(n => n ? ` · <span class="warn">${n} client${n === 1 ? " has" : "s have"} no Type yet, so no kind includes ${n === 1 ? "it" : "them"}</span>` : "")(Object.values(s.devices).filter(d => !d.type).length)}</div>
                 </section>
                 <section class="st-box">
-                    <div class="cl-tools"><div class="lt-tabs">${tabs}</div></div>
-                    <div class="cl-scroll" data-fit-screen="48"><table class="cl-table ct-table" data-colfilter>
-                        <thead><tr><th>Need</th><th>Status</th><th>Source</th><th>Target</th><th>Ports</th><th>Added</th><th></th></tr></thead>
-                        <tbody>${shown.map(needRow).join("") + (showPolicy ? policyRows + internetRows : "") + (tab === "done" ? internetDone : "")}</tbody></table>
-                        ${count(tab) ? "" : tab === "done" ? `<div class="muted lt-empty">No Need is done yet: one moves here once the router allows every port you accepted for it.</div>`
-                            : tab === "open" ? `<div class="muted lt-empty">Nothing planned. Add a Need above, or choose Allow or Block on a connection on the ${F.go("New Connections Review", "policy")} page.</div>`
-                            : `<div class="muted lt-empty">No Need is in ${F.esc(CT_NEED_STATUS.find(x => x[0] === tab)[1])}.</div>`}</div>
-                    <div class="small muted lt-note">Status: ${CT_NEED_STATUS.map(([id, label, , hint]) => `<strong>${label}</strong> ${F.esc(hint.charAt(0).toLowerCase() + hint.slice(1))}`).join(" · ")}</div>
-                    <div class="small muted lt-note">Ask Claude on a Need: Ask waits for the hourly check, Ask Now answers in about a minute (one of your ${F.count(s.claude?.cap ?? 40)} a day, shared with Questions; ${F.count(s.claude?.today?.asked ?? 0)} used today) · leave the question blank for Claude's proposal of its ports, or write to Claude (here or in its conversation on Questions): it replies and updates the ports · accepted ports show in yellow on ${F.go("Allowed Connections", "allowed")} until the router allows them · Show Me How on a Need gives the Firewalla steps for its ports still waiting; once the router allows all of them the Need moves to Done · Policy changes' steps are on the ${F.go("New Connections Review", "policy")} page (Rule Changes) and ${F.go("Show Me How", "howto")}</div>
+                    <div class="st-head"><h2>In-Progress Needs</h2><span class="small muted">▶ opens a Need: its rows, ports and Questions · ▼ closes it</span></div>
+                    ${needs.length ? `<div class="cl-scroll"><table class="cl-table ct-table ct-needs">
+                        <thead><tr><th></th><th>#</th><th>Need</th><th>Sources</th><th>Targets</th><th>Claude</th><th></th></tr></thead>
+                        <tbody>${needs.map((n, i) => needRow(n, i, false)).join("")}</tbody></table></div>`
+                        : `<div class="muted lt-empty">${awaiting.length ? "None: every Need is awaiting configuration below." : "No Needs yet: add one above."}</div>`}
                 </section>
-                <section class="st-box">
-                    <div class="st-head"><h2>New Clients</h2><span class="small muted">not on the network yet</span>
-                        <button type="button" class="card-button small" data-view-action="ct-proposed-add">Add a New Client</button></div>
-                    ${proposed.length ? `<div class="cl-scroll"><table class="cl-table ct-table"><thead><tr><th>Client</th><th>Type</th><th>Manufacturer</th><th>Model</th><th>Added</th><th></th></tr></thead>
-                        <tbody>${proposedRows}</tbody></table></div>
-                        <div class="small muted">Waiting to join. When one joins it lands in Quarantine: onboard it on ${F.go("Client Onboarding", F.target("onboarding", {}))} and pick it as this planned client there, so its name, details and Needs come with it.${(() => {
-                            const q = (((data.groups?.groups || []).find(g => String(g.id) === "1") || {}).members || []).length;
-                            return q ? ` <b class="warn">${F.count(q)} client${q === 1 ? " is" : "s are"} in Quarantine now.</b>` : "";
-                        })()}</div>` : `<div class="muted small">None. Add one here, or with Other… when adding a Need.</div>`}
-                </section>
+                ${awaiting.length ? `<section class="st-box">
+                    <div class="st-head"><h2>Awaiting Configuration</h2><span class="small muted">you pressed I'm Doing This · each goes once the router does everything it asks</span>
+                        <button type="button" class="card-button small" data-view-action="ct-check-now" data-tip="Read your target lists from Firewalla again now (otherwise every 5 minutes) and check every step and row">Check Now</button></div>
+                    <div class="cl-scroll"><table class="cl-table ct-table ct-needs">
+                        <thead><tr><th></th><th>#</th><th>Need</th><th>Sources</th><th>Targets</th><th>Claude</th><th></th></tr></thead>
+                        <tbody>${awaiting.map((n, i) => needRow(n, i, true)).join("")}</tbody></table></div>
+                </section>` : ""}
+                ${others ? `<section class="st-box">
+                    <div class="st-head"><h2>Other Changes Waiting for Setup</h2><span class="small muted">from New Connections Review and Internet Patterns</span></div>
+                    <div class="cl-scroll"><table class="cl-table ct-table">
+                        <thead><tr><th>Change</th><th>Source</th><th>Target</th><th>Ports</th><th>Added</th><th></th></tr></thead>
+                        <tbody>${policyRows}${internetRows}</tbody></table></div>
+                </section>` : ""}
             </div>`;
         }
     };
@@ -3606,6 +3694,12 @@
         every: 30,
         async onAction(action, value) {
             const f = { ...onbFilter() };
+            // Planned Clients (D-1123): the Planned Changes actions, then its data again.
+            if (["ct-proposed-add", "ct-proposed-rename", "ct-delete", "ct-set"].includes(action)) {
+                const r = await ctAction(action, value);
+                if (r?.ok && r.data) rgFetched.set(CT_SOURCE, { at: Date.now(), data: r.data });
+                return r;
+            }
             if (action === "ob-pick") { onbGo({ mac: value || undefined }); return null; }
             // Pressing the way already chosen changes nothing (27 Nov 2026): it used to drop every tick and answer.
             if (action === "ob-mode" && value === f.mode) return null;
@@ -3720,7 +3814,7 @@
                 const head = `<div class="st-head"><h2>Onboard ${F.esc(p.client.name)}</h2><a href="#" class="pl-close" data-view-action="ob-pick" data-value="">✕ Close</a></div>`;
                 const link = p.planned?.link;
                 const linkLine = link ? `<div class="small good">This is your planned client <b>${F.esc(link.name)}</b>: its name, details and ${F.count(link.needs)} Need${link.needs === 1 ? "" : "s"} came with it.
-                    ${btn("plain", "ob-planned", "undo", "Not This One", `${link.name} goes back to Planned Changes with its Needs`)}</div>` : "";
+                    ${btn("plain", "ob-planned", "undo", "Not This One", `${link.name} goes back to Planned Clients with its Needs`)}</div>` : "";
                 const nameBox = `<div class="hw-form"><label class="small">Name <input class="hw-port" data-view-search="name" value="${F.esc(f.name || p.name)}" placeholder="${F.esc(p.client.name)}"></label></div>`;
                 const how = `<div class="hw-ask"><b>How should it get its access?</b>
                     <span class="hw-seg"><button type="button" class="${p.mode === "mirror" ? "on-g" : ""}" data-view-action="ob-mode" data-value="mirror">Mirror Another Client</button><button type="button" class="${p.mode === "scratch" ? "on-g" : ""}" data-view-action="ob-mode" data-value="scratch">Start From Scratch</button></span></div>
@@ -3881,7 +3975,7 @@
             const changes = (page.changes || []).filter(x => x.request?.kind === "onboard");
             const changeBox = `<section class="st-box"><div class="st-head"><h2>Changes</h2></div>${changes.length ? hwChanges(changes) : `<div class="small muted">Nothing in progress.</div>`}</section>`;
             return `<div class="status-view howto-view">${banner}${checkBox}
-                <div class="st-row"><div class="st-main">${rotBox}${quarantineBox}${setup}${learnBox}${looseBox}</div><div class="st-side">${changeBox}</div></div></div>`;
+                <div class="st-row"><div class="st-main">${rotBox}${quarantineBox}${setup}${learnBox}${looseBox}${ctPlannedClients(rgFetch(CT_SOURCE), q.length)}</div><div class="st-side">${changeBox}</div></div></div>`;
         }
     };
 
@@ -7846,7 +7940,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         source() {
             const f = hwFilter();
             // Any protocol: every port (a port typed earlier doesn't count).
-            const q = ["act", "a", "b", "proto", "port", "both", "let"].filter(k => f[k] && !(k === "port" && f.proto !== "tcp" && f.proto !== "udp"))
+            const q = ["act", "a", "b", "proto", "port", "both", "let"].filter(k => f[k] && !(k === "port" && !["tcp", "udp", "mixed"].includes(f.proto)))
                 .map(k => `${k}=${encodeURIComponent(f[k])}`).join("&");
             return "/api/howto-page" + (q ? "?" + q : "");
         },
@@ -7933,8 +8027,11 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             // Test For (owner, 22 Nov 2026): the condition tested, in the
             // standard colours: Allowed green, Blocked red when picked.
             const seg = `<span class="hw-seg"><button type="button" class="${act === "allow" ? "on-g" : ""}" data-view-action="act" data-value="allow">Allowed</button><button type="button" class="${act === "block" ? "on-r" : ""}" data-view-action="act" data-value="block">Blocked</button></span>`;
-            const port = `<select data-view-search="proto">${[["any", "Any"], ["tcp", "TCP"], ["udp", "UDP"]].map(([v, t]) => `<option value="${v}"${(f.proto || "any") === v ? " selected" : ""}>${t}</option>`).join("")}</select>
-                ${f.proto === "tcp" || f.proto === "udp" ? `<input class="hw-port" data-view-search="port" value="${F.esc(f.port || "")}" placeholder="leave empty for every port">
+            // TCP and UDP (D-1116): several protocols in one plan, as a Need's ports are.
+            const port = `<select data-view-search="proto">${[["any", "Any"], ["tcp", "TCP"], ["udp", "UDP"], ["mixed", "TCP and UDP"]].map(([v, t]) => `<option value="${v}"${(f.proto || "any") === v ? " selected" : ""}>${t}</option>`).join("")}</select>
+                ${f.proto === "mixed" ? `<input class="hw-port" data-view-search="port" value="${F.esc(f.port || "")}" placeholder="tcp:445,5510;udp:137">
+                <div class="small muted hw-port-help">Each protocol with its ports, separated by a semicolon: <b>tcp:445,5510;udp:137</b>. One plan, with a list line for each.</div>`
+                : f.proto === "tcp" || f.proto === "udp" ? `<input class="hw-port" data-view-search="port" value="${F.esc(f.port || "")}" placeholder="leave empty for every port">
                 <div class="small muted hw-port-help">One port: <b>445</b> · a range: <b>8000-8100</b> · several, separated by commas: <b>80,443,8000-8100</b>. Empty means every ${f.proto.toUpperCase()} port.</div>
                 ${f.port && !/^\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*$/.test(String(f.port).replace(/\s+/g, "")) ? `<div class="small bad hw-port-help">"${F.esc(f.port)}" isn't a port list Firewalla accepts, so every ${f.proto.toUpperCase()} port is used below.</div>` : ""}`
                 : `<span class="small muted">every port, TCP and UDP</span>`}`;

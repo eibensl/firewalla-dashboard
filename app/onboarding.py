@@ -37,7 +37,7 @@ from access import (
     howto_id, howto_left_behind, howto_load, howto_lock, howto_mark_done, howto_matching, howto_reserve_step, howto_reserved, howto_save, howto_trial,
 )
 from listcheck import api_quarantine_settings, list_check_lines
-from connections import connections_changed, details_load, details_lock, details_save
+from connections import connections_changed, details_load, details_lock, details_save, need_swap_side
 
 QUARANTINE = "1"   # Firewalla's Quarantine group id
 # Rule purposes Firewalla makes and keeps itself: never copied by hand.
@@ -857,7 +857,7 @@ def ob_planned(x):
         maker = str(d.get("maker") or "").lower()
         guess = bool(maker and vendor and (maker in vendor or vendor in maker or maker.split()[0] == vendor.split()[0]))
         options.append({"id": pid, "name": p["name"], "type": d.get("type"), "maker": d.get("maker"), "model": d.get("model"), "guess": guess,
-                        "needs": sum(1 for n in st["needs"] if f"p:{pid}" in (n.get("src"), n.get("dst")))})
+                        "needs": sum(1 for n in st["needs"] if f"p:{pid}" in n.get("src", "").split(",") + n.get("dst", "").split(","))})
     options.sort(key=lambda o: (not o["guess"], str(o["name"]).lower()))
     if link and link.get("pid"):
         link = {"pid": link["pid"], "name": link["proposed"]["name"], "needs": len(link.get("needs") or []), "at": link.get("at")}
@@ -1247,9 +1247,7 @@ def api_onboarding_planned(payload: dict = Body(default={})):
                 st["proposed"][old["pid"]] = old["proposed"]
                 for n in st["needs"]:
                     if n.get("id") in (old.get("needs") or []):
-                        for k in ("src", "dst"):
-                            if n.get(k) == "d:" + mac:
-                                n[k] = "p:" + old["pid"]
+                        need_swap_side(n, "d:" + mac, "p:" + old["pid"])
                 if old.get("prev") is None:
                     st["devices"].pop(mac, None)
                 else:
@@ -1265,11 +1263,7 @@ def api_onboarding_planned(payload: dict = Body(default={})):
                 return {"ok": False, "error": "That planned client is gone."}
             moved = []
             for n in st["needs"]:
-                hit = False
-                for k in ("src", "dst"):
-                    if n.get(k) == "p:" + pid:
-                        n[k], hit = "d:" + mac, True
-                if hit:
+                if need_swap_side(n, "p:" + pid, "d:" + mac):
                     moved.append(n.get("id"))
             prev = st["devices"].get(mac)
             details = {k: v for k, v in (p.get("details") or {}).items() if v}

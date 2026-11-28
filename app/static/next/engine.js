@@ -491,7 +491,31 @@
             g.forEach(r => r.classList.toggle("cf-hide", !ok));
         });
         table.dataset.cfShown = tests.length ? `${shown} of ${groups.length}` : "";
+        // A filter that hides rows says so, with Clear Filters (owner, 27 Nov
+        // 2026, D-1118: a filter kept in the browser emptied Planned Changes'
+        // table and nothing on the page said why). A row of its own at the end
+        // of the column titles, so the page's redraw doesn't disturb it.
+        let note = table.tHead.querySelector("tr.cf-note-row");
+        if (tests.length && shown < groups.length) {
+            if (!note) {
+                note = table.tHead.insertRow();
+                note.className = "cf-note-row";
+                note.insertCell().colSpan = parts.heads.length;
+            }
+            note.cells[0].innerHTML = `<span class="warn">Column filters on: ${shown} of ${groups.length} row${groups.length === 1 ? "" : "s"} shown</span>
+                <button type="button" class="card-button small" data-cf-clear>Clear Filters</button>`;
+        } else note?.remove();
     }
+    // Clear Filters: every column filter of that table, in this browser.
+    document.addEventListener("click", e => {
+        const b = e.target.closest?.("[data-cf-clear]"), table = b?.closest("table");
+        const parts = table && sortParts(table);
+        if (!parts) return;
+        delete tableFilters[sortKeyOf(table, parts)];
+        try { localStorage.setItem(FILTER_STORE, JSON.stringify(tableFilters)); } catch (_) { /* no storage */ }
+        table.tHead.querySelector("tr.cf-row")?.remove();
+        applyFilter(table);
+    });
     function onFilterInput(e) {
         const el = e.target.closest?.("[data-cf-col]");
         const table = el?.closest("table");

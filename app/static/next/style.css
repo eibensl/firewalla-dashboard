@@ -2323,6 +2323,8 @@ body.col-sizing { cursor: col-resize; user-select: none; }
 table.col-sized th, table.col-sized td { white-space: normal; overflow-wrap: anywhere; overflow: hidden; }
 /* Column filters: a row of drop-downs under a table's titles (data-colfilter). */
 .cf-row td { padding: 2px 4px 6px; border-bottom: 1px solid var(--line); }
+.cf-note-row td { padding: 4px 6px; text-align: left; border-bottom: 1px solid var(--line); }   /* rows hidden by a filter, with Clear Filters (D-1118) */
+.cf-note-row .card-button { margin-left: 8px; }
 /* A filter never widens its column (owner, 20 Nov 2026: Allowed Connections
    scrolled sideways): it takes the column's width, whatever its choices say. */
 .cf-pick, .cf-box { width: 1px; min-width: 100%; font-size: 11px; padding: 2px 4px; box-sizing: border-box; }
@@ -2359,6 +2361,22 @@ tr.cf-hide { display: none; }
 .ct-planned { background: color-mix(in srgb, var(--violation) 16%, transparent); box-shadow: inset 3px 0 0 var(--violation); border-radius: 3px; padding: 0 4px; }
 span.ct-planned { color: var(--warn-text); }
 .ct-assess-row > td { padding-top: 0; }
+/* A Need's panel sits in a table row: its text reads from the left, not centred
+   like the table's cells (owner, 27 Nov 2026, D-1115: bullets looked empty). */
+.ct-assess { text-align: left; }
+/* Conversation / Claude Asks You fold away, with a large Show / Hide (owner, 27 Nov 2026) */
+.ct-fold > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 8px; padding: 4px 0; }
+.ct-fold > summary::-webkit-details-marker { display: none; }
+.ct-fold > summary::before { content: "\25B8"; font-size: 18px; color: var(--accent); width: 14px; }
+.ct-fold[open] > summary::before { content: "\25BE"; }
+.ct-fold-title { font-size: 15px; font-weight: 700; }
+.ct-fold-hint::after { content: "Show"; font-size: 13px; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); border-radius: 4px; padding: 0 6px; }
+.ct-fold[open] .ct-fold-hint::after { content: "Hide"; }
+.pl-rulechange { margin: 6px 0; padding: 6px 10px; border-left: 3px solid var(--accent); background: var(--inset); font-size: 13px; display: grid; gap: 6px; text-align: left; }   /* D-1119 */
+.ct-sides { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }   /* several Sources or Targets (D-1117) */
+.ct-side-label { font-size: 12px; color: var(--muted); font-weight: 600; }
+.ct-ports-box { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--claude-line); }
+.ct-box-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .ct-assess { margin: 0 0 6px; padding: 8px 12px; border: 1px solid var(--claude-line); border-radius: 8px; background: color-mix(in srgb, var(--claude) 10%, transparent); display: flex; flex-direction: column; gap: 6px; }
 .ct-lines { margin: 2px 0; }
 .ct-lines td { vertical-align: top; }
@@ -2695,3 +2713,30 @@ a.gr-chip.gr-chip-client { border-color: #9aa0a6; background: rgba(154, 160, 166
 /* Test a Website: For Accurate Results as bullets (D-980) */
 .sw-steps { margin: 4px 0 6px; padding-left: 18px; }
 .sw-steps li { margin: 2px 0; }
+/* Planned Changes Needs (D-1122): numbered rows that open, a Need's rows, port lines */
+.ct-needs .ct-tog { width: 34px; padding: 0 4px; }
+.ct-toggle { background: none; border: 0; color: var(--accent); font-size: 20px; line-height: 1; cursor: pointer; padding: 4px 8px; border-radius: 4px; }
+.ct-toggle:hover { background: var(--inset); }
+.ct-need-row.open > td { border-bottom: 0; }
+.ct-needs .ct-words { text-align: left; max-width: 420px; }
+.ct-need-done > td { background: color-mix(in srgb, var(--good) 10%, transparent); }
+.ct-claude.blue { border-color: var(--accent); }
+.ct-claude.good { border-color: var(--good); color: var(--good); }
+.ct-claude.warn { border-color: var(--warn); color: var(--warn); }
+.ct-claude.bad { border-color: var(--bad); color: var(--bad); }
+.ct-claude.muted { opacity: .8; }
+.ct-row { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 6px; background: var(--inset); display: grid; gap: 6px; text-align: left; }
+.ct-row.ct-row-done { border-left-color: var(--good); background: color-mix(in srgb, var(--good) 10%, var(--inset)); }
+.ct-row-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ct-row-act.allow { color: var(--good); }
+.ct-row-act.block { color: var(--bad); }
+.ct-row-sides { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ct-row-sides .ct-side-label { min-width: 62px; }
+.ct-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 12px; font-size: 13px; }
+.ct-chip-x { background: none; border: 0; color: var(--bad); cursor: pointer; padding: 0 2px; }
+.ct-side-add { max-width: 220px; }
+.ct-lines .ct-line-done > td { background: color-mix(in srgb, var(--good) 14%, transparent); }
+.ct-line-add textarea { resize: none; min-height: 0; height: 28px; width: 170px; }
+.ct-lines .ct-line-editing > td { background: var(--inset); }
+.ct-row-more { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
+.ct-steps { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; text-align: left; }   /* D-1125 */

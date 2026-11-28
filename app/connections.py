@@ -51,7 +51,7 @@ from flows import (
 )
 from access import (
     access_is_gear, access_isolated, access_local_rules, access_rule_text, access_sides,
-    check_local_access, howto_load, howto_plan,
+    check_local_access, howto_load, howto_plan, howto_seen, HOWTO_STEP_KEYS,
 )
 from policy import (
     local_block_kind, local_port_label, policy_data, policy_howto_progress, policy_state_load,
@@ -79,6 +79,9 @@ def details_load():
     st.setdefault("deleted", {})
     st.setdefault("needs", [])
     st.setdefault("proposed", {})
+    for need in st["needs"]:
+        if "rows" not in need:
+            need_convert(need)
     return st
 
 
@@ -355,6 +358,74 @@ def connections_options(shown, added):
 NEED_DIRECTIONS = ("source_starts", "target_starts", "both")
 NEED_SOURCES = ("Seen", "Maker", "Standard")
 NEED_CHECK_PAIRS = 40       # device pairs checked per line (a group side has many)
+NEED_PROTOCOLS = ("tcp", "udp", "tcpudp", "icmp", "any")   # tcpudp = TCP and UDP; any = every port
+NEED_MAX_ROWS, NEED_MAX_LINES = 10, 20
+NEED_FINISH_SECONDS = 60    # Awaiting Configuration: done on two looks this far apart, then the Need goes
+
+
+# A Need's rows (owner, 27 Nov 2026, D-1122): a Need is your words plus one or
+# more rows; a row is a set of Sources to a set of Targets, Allow or Block, and
+# port lines you fill in yourself (Protocol, Ports, Who Starts), the same for
+# every Source and Target on it. Claude only answers in Questions. The Need's
+# own "src" / "dst" are every row's Sources / Targets together (the names,
+# Claude's facts and the other pages read those).
+def need_convert(need):
+    """A Need from before rows: one row with its sides, Allow, and the ports
+    you had accepted from Claude as its lines (one per protocol and who
+    starts)."""
+    lines = {}
+    for p in need.pop("ports", None) or []:
+        proto = p.get("protocol") if p.get("port") != "any" or p.get("protocol") == "icmp" else "any"
+        line = lines.setdefault((proto, p.get("direction")), {"protocol": proto, "ports": [], "direction": p.get("direction") or "source_starts"})
+        if proto in ("tcp", "udp"):
+            line["ports"].append(str(p.get("port")))
+    need["rows"] = [{"id": "1", "src": need.get("src") or "", "dst": need.get("dst") or "", "action": "allow",
+                     "lines": [{"id": str(i), "protocol": x["protocol"], "ports": ",".join(dict.fromkeys(x["ports"])), "direction": x["direction"]}
+                               for i, x in enumerate(lines.values(), 1)]}]
+
+
+def need_sync(need):
+    """The Need's src / dst: its rows' sides together, in order."""
+    for k in ("src", "dst"):
+        need[k] = ",".join(dict.fromkeys(p for r in need["rows"] for p in need_parts(r[k])))
+
+
+def need_swap_side(need, old, new):
+    """A side renamed in every row (a planned client matched to the real one,
+    or back); True when the Need had it."""
+    hit = False
+    for r in need.get("rows") or []:
+        for k in ("src", "dst"):
+            parts = need_parts(r[k])
+            if old in parts:
+                r[k], hit = ",".join(new if p == old else p for p in parts), True
+    if hit:
+        need_sync(need)
+    return hit
+
+
+def need_line_ports(line):
+    """One line as single ports ({protocol, port, direction}, as need_port
+    takes them): TCP and UDP is both; "445, 5510, 5000-5010" is three."""
+    if line["protocol"] in ("icmp", "any"):
+        return [{"protocol": "icmp" if line["protocol"] == "icmp" else "tcp", "port": "any", "direction": line["direction"]}]
+    protocols = ("tcp", "udp") if line["protocol"] == "tcpudp" else (line["protocol"],)
+    return [{"protocol": pr, "port": n, "direction": line["direction"]} for pr in protocols for n in need_port_list(line["ports"])]
+
+
+def need_port_list(text):
+    """"445, 5510 5000-5010" -> ["445", "5510", "5000-5010"]; None when one
+    isn't a port (1-65535) or a range (low-high)."""
+    out = []
+    for token in re.split(r"[\s,;]+", str(text or "").strip()):
+        if not token:
+            continue
+        m = re.fullmatch(r"(\d{1,5})(?:-(\d{1,5}))?", token)
+        if not m or not 1 <= int(m[1]) <= 65535 or (m[2] and not int(m[1]) < int(m[2]) <= 65535):
+            return None
+        out.append(token)
+    return list(dict.fromkeys(out)) or None
+
 
 
 def need_port(line):
@@ -478,12 +549,24 @@ def need_kind_macs(key, devices):
             and (not k["model"] or d.get("model") == k["model"])}
 
 
+def need_parts(key):
+    """A Need's side may be several (owner, 27 Nov 2026, D-1117: two PCs to the
+    NAS in one Need): "d:<MAC>,g:<id>,..." -> its parts."""
+    return [k for k in str(key or "").split(",") if k]
+
+
 def need_sides(key, sides, groups, devices=None):
     """The devices a Need's side stands for: one device, a group's members
     or every device of a kind (Firewalla's own equipment left out), every
-    device ("all"), none for a proposed device or the internet. devices =
-    the page's devices (MAC -> details), for kinds; the last page built
-    when not given."""
+    device ("all"), none for a proposed device or the internet; several
+    parts (D-1117): all of theirs. devices = the page's devices (MAC ->
+    details), for kinds; the last page built when not given."""
+    if "," in key:
+        out = {}
+        for part in need_parts(key):
+            for s in need_sides(part, sides, groups, devices):
+                out.setdefault(s["mac"], s)
+        return list(out.values())
     if key.startswith("d:"):
         side = sides.get(key[2:].upper())
         return [side] if side else []
@@ -501,6 +584,8 @@ def need_sides(key, sides, groups, devices=None):
 
 def need_side_name(key, sides, groups, details):
     """A Need's side in words, as the page and Show Me How name it."""
+    if "," in key:
+        return " + ".join(need_side_name(part, sides, groups, details) for part in need_parts(key))
     if key == "internet":
         return "Internet"
     if key == "all":
@@ -515,11 +600,14 @@ def need_side_name(key, sides, groups, details):
 
 
 def need_group(key, groups):
-    return next((g for gid, g in groups.items() if str(gid) == key[2:]), None) if key.startswith("g:") else None
+    return next((g for gid, g in groups.items() if str(gid) == key[2:]), None) if key.startswith("g:") and "," not in key else None
 
 
 def need_describe(key, sides, groups, data, details):
     """A Need's side as Claude gets it."""
+    if "," in key:
+        return {"kind": f"{len(need_parts(key))} sides together (one Need covers each of them)",
+                "each": [need_describe(part, sides, groups, data, details) for part in need_parts(key)]}
     if key == "internet":
         return {"kind": "the internet"}
     group_names = lambda side: [groups[g]["name"] for g in side.get("groups") or [] if g in groups]
@@ -699,8 +787,11 @@ def need_facts(need_id):
     if need.get("assessment"):
         a = need["assessment"]
         facts["your_last_assessment"] = {k: a.get(k) for k in ("summary", "questions", "lines", "implications")}
-    if need.get("ports"):
-        facts["lines_owner_already_accepted"] = [{k: x.get(k) for k in ("protocol", "port", "direction", "purpose")} for x in need["ports"]]
+    # What you have filled in so far (D-1122): you fill the fields, Claude advises.
+    facts["owner_rows_so_far"] = [{"sources": need_side_name(r["src"], sides, groups, details), "targets": need_side_name(r["dst"], sides, groups, details),
+                                   "action": r["action"], "lines": [{"protocol": {"tcpudp": "TCP and UDP"}.get(x["protocol"], x["protocol"].upper()),
+                                                                     "ports": x.get("ports") or "all", "who_starts": x["direction"]} for x in r["lines"]]}
+                                  for r in need.get("rows") or []]
     return facts
 
 
@@ -782,47 +873,70 @@ def connections_needs(details, rows, sides, groups, devices):
     rules = access_local_rules()
     isolated = access_isolated()
     changes = [c for c in howto_load().get("changes") or [] if str(c.get("item") or "").startswith("n|")]
+    name = lambda key: need_side_name(key, sides, groups, details)
     out = []
     for need in details["needs"]:
         n = dict(need)
         src, dst = need_sides(need["src"], sides, groups, devices), need_sides(need["dst"], sides, groups, devices)
-        macs = {s["mac"] for s in src + dst}
-        seen = {(r["src"], r["dst"], p["key"]) for r in rows if r["src"] in macs and r["dst"] in macs
-                for p in r["ports"] if p["dir"] in ("fwd", "both")}
-        seen |= {(r["dst"], r["src"], p["key"]) for r in rows if r["src"] in macs and r["dst"] in macs
-                 for p in r["ports"] if p["dir"] in ("back", "both")}
-        check = lambda x: need_line_check(x, need, src, dst, groups, rules, isolated, seen)
-        a = need.get("assessment")
-        if a and a.get("lines") and not a.get("declined_at"):
-            n["checks"] = {x["id"]: check(x) for x in a["lines"]}
-        # Labels as Allowed Connections shows them; key = port key | direction.
-        tag = lambda x: {**x, "key": need_port(x)[0] + "|" + x["direction"], "label": need_port(x)[1]}
-        n["ports"] = []
-        for x in need.get("ports") or []:
-            c = check(x)
-            n["ports"].append({**tag(x), "check": c, "state": "set_up" if c["today"] in ("used", "unused", "allowed") else "waiting"})
-        if a:
-            accepted = {p["key"] for p in n["ports"]}
-            n["assessment"] = {**a, "lines": [{**tag(x), "accepted": tag(x)["key"] in accepted} for x in a.get("lines") or []]}
-        n["done"] = bool(n["ports"]) and all(p["state"] == "set_up" for p in n["ports"])
+        # Each row (D-1122): its sides one by one, and each line's ports checked
+        # by the dashboard. Allow: set up once the router allows it every way it
+        # asked; Block: once it blocks it.
+        n["rows"], n["ports"], n["howto"] = [], [], []
+        for row in need.get("rows") or []:
+            rsrc, rdst = need_sides(row["src"], sides, groups, devices), need_sides(row["dst"], sides, groups, devices)
+            macs = {s["mac"] for s in rsrc + rdst}
+            seen = {(r["src"], r["dst"], p["key"]) for r in rows if r["src"] in macs and r["dst"] in macs
+                    for p in r["ports"] if p["dir"] in ("fwd", "both")}
+            seen |= {(r["dst"], r["src"], p["key"]) for r in rows if r["src"] in macs and r["dst"] in macs
+                     for p in r["ports"] if p["dir"] in ("back", "both")}
+            good = ("blocked",) if row["action"] == "block" else ("used", "unused", "allowed")
+            lines, ports = [], []
+            for line in row["lines"]:
+                each = []
+                for x in need_line_ports(line):
+                    c = need_line_check(x, {**need, "src": row["src"], "dst": row["dst"]}, rsrc, rdst, groups, rules, isolated, seen)
+                    each.append({**x, "key": need_port(x)[0] + "|" + x["direction"], "label": need_port(x)[1], "check": c,
+                                 "state": "set_up" if c["today"] in good else "waiting", "row": row["id"]})
+                lines.append({**line, "label": ", ".join(p["label"] for p in each), "ports_each": each,
+                              "state": "set_up" if each and all(p["state"] == "set_up" for p in each) else "waiting"})
+                ports += each
+            n["rows"].append({**row, "lines": lines, "src_name": name(row["src"]), "dst_name": name(row["dst"]),
+                              "src_parts": [{"key": k, "name": name(k)} for k in need_parts(row["src"])],
+                              "dst_parts": [{"key": k, "name": name(k)} for k in need_parts(row["dst"])],
+                              "state": "empty" if not lines else "set_up" if all(x["state"] == "set_up" for x in lines) else "waiting"})
+            n["ports"] += ports
+            for h in need_howto(row, [p for p in ports if p["state"] != "set_up"], rsrc, rdst):
+                n["howto"].append({**h, "act": row["action"], "row": row["id"]})
+        n["done"] = bool(n["rows"]) and all(r["state"] == "set_up" for r in n["rows"])
         if need.get("kind") == "keep":
             n["keep_state"], n["keep_text"] = need_keep_state(need)
             n["done"] = n["keep_state"] == "ready"
-        n["src_name"], n["dst_name"] = need_side_name(need["src"], sides, groups, details), need_side_name(need["dst"], sides, groups, details)
+        n["src_name"], n["dst_name"] = name(need["src"]), name(need["dst"])
         # A kind side: its devices now (the page lists them on hover).
         n["members"] = {k: [s["mac"] for s in side] for k, side in (("src", src), ("dst", dst)) if need[k].startswith("k:") or need[k] == "all"}
-        n["howto"] = need_howto(need, [p for p in n["ports"] if p["state"] != "set_up"], src, dst)
         mine = [c for c in changes if c.get("item") == "n|" + need["id"]]
+        # Awaiting Configuration (owner, 27 Nov 2026, D-1125): I'm Doing This
+        # was pressed from this Need's Show Me How. Its saved steps come with
+        # it, each seen in your rules or not, as Show Me How's Changes has them.
+        n["changes"] = [{**{k: c.get(k) for k in ("id", "title", "source", "started", "status", "request", "undo", "item", "fixes", "back")},
+                         "steps": [{**{k: x.get(k) for k in HOWTO_STEP_KEYS if x.get(k) is not None}, "title": x["title"], "seen": howto_seen(x["watch"])}
+                                   for x in c.get("steps") or []],
+                         "result": c.get("status") == "done" or n["done"]} for c in mine]
+        n["awaiting"] = need.get("kind") != "keep" and bool(mine)
+        n["awaiting_since"] = min((c.get("started") or 0) for c in mine) if mine else None
         n["change"] = {k: mine[0].get(k) for k in ("id", "status", "started", "title")} if mine else None
         out.append(n)
     # A change waits for the Keep Needs made from it (do those first).
     for n in out:
         n["waits_on"] = [{"id": k["id"], "text": k["text"], "done": k["done"]} for k in out
                          if k.get("kind") == "keep" and k.get("for_item") == "n|" + n["id"]]
-    # After every check: the checks read today's ports, not planned ones.
+    # After every check: the checks read today's ports, not planned ones. An
+    # Allow row's ports go onto Allowed Connections (a Block row's don't).
     for n in out:
-        if n["ports"]:
-            connections_plan_row(rows, n)
+        for r in n["rows"]:
+            ports = [p for p in n["ports"] if p["row"] == r["id"]]
+            if r["action"] == "allow" and ports:
+                connections_plan_row(rows, {**n, "src": r["src"], "dst": r["dst"], "ports": ports})
     return out
 
 
@@ -861,28 +975,37 @@ def need_keep_state(need):
 
 
 def need_howto(need, ports, src, dst):
-    """Show Me How picks for a Need's ports still waiting: one per protocol
-    and who starts it (TCP 631 and 443 together). None for a new device
+    """Show Me How picks for a Need's ports still waiting: one per who starts
+    it, every protocol together (owner, 27 Nov 2026, D-1116: TCP 445 and UDP
+    137 are one change; until then one per protocol). None for a new device
     (not on the network yet) or the internet (no limits there). A kind
     side is picked as its devices today (Show Me How takes devices and
     groups); src, dst = the sides' devices."""
     if not ports or need["src"].startswith("p:") or need["src"] == "all" or need["dst"] in ("internet",) or need["dst"].startswith("p:"):
         return []
-    ref = lambda key, devs: ",".join("d:" + s["mac"] for s in devs) if key.startswith("k:") else key
+    # A kind becomes its devices today; several parts (D-1117) go each as
+    # itself, unless one is a kind: then the side's devices, as for a kind.
+    ref = lambda key, devs: (",".join("d:" + s["mac"] for s in devs) if any(p.startswith("k:") for p in need_parts(key)) else key)
     side_a, side_b = ref(need["src"], src), ref(need["dst"], dst)
     if not side_a or not side_b:
         return []
     picks = {}
     for p in ports:
         proto = p["protocol"] if p["protocol"] in ("tcp", "udp") and p["port"] != "any" else "any"
-        picks.setdefault((proto, p["direction"]), []).append(p["port"])
+        picks.setdefault(p["direction"], {}).setdefault(proto, []).append(p["port"])
     out = []
-    for (proto, direction), nums in picks.items():
+    for direction, by in picks.items():
         a, b = (side_b, side_a) if direction == "target_starts" else (side_a, side_b)
-        port = ",".join(dict.fromkeys(nums)) if proto != "any" else ""
-        out.append({"act": "allow", "a": a, "b": b, "proto": proto if proto != "any" else "", "port": port,
-                    "both": direction == "both",
-                    "label": (f"{proto.upper()} {port.replace(',', ', ')}" if proto != "any" else "every port")})
+        nums = {pr: ",".join(dict.fromkeys(ns)) for pr, ns in by.items() if pr != "any"}
+        if "any" in by or not nums:
+            proto, port, label = "", "", "every port"
+        elif len(nums) == 1:
+            proto, port = next(iter(nums.items()))
+            label = f"{proto.upper()} {port.replace(',', ', ')}"
+        else:
+            proto, port = "mixed", ";".join(f"{pr}:{n}" for pr, n in nums.items())
+            label = " and ".join(f"{pr.upper()} {n.replace(',', ', ')}" for pr, n in nums.items())
+        out.append({"act": "allow", "a": a, "b": b, "proto": proto, "port": port, "both": direction == "both", "label": label})
     return out
 
 
@@ -893,6 +1016,13 @@ def connections_plan_row(rows, n):
     port plain, or "Expected, not seen yet" when no traffic used it yet.
     Every one names its Need (hover)."""
     if n["src"] == "all":
+        return
+    # Several Sources or Targets (D-1117): each pair gets its own row.
+    if "," in n["src"] or "," in n["dst"]:
+        for a in need_parts(n["src"]):
+            for b in need_parts(n["dst"]):
+                if a != b:
+                    connections_plan_row(rows, {**n, "src": a, "dst": b})
         return
     side = lambda k: k[2:].upper() if k.startswith("d:") else k
     src, dst = side(n["src"]), side(n["dst"])
@@ -1000,12 +1130,28 @@ def api_connections_delete_device(payload: dict = Body(default={})):
         st = details_load()
         if target.startswith("p:") and target[2:] in st["proposed"]:
             maker = ((st["proposed"].pop(target[2:]).get("details")) or {}).get("maker")
-            st["needs"] = [n for n in st["needs"] if target not in (n.get("src"), n.get("dst"))]
+            st["needs"] = [n for n in st["needs"] if target not in need_parts(n.get("src")) + need_parts(n.get("dst"))]
         elif target.startswith("d:") and target[2:].upper() in shown["devices"]:
             mac = target[2:].upper()
             maker = shown["devices"][mac]["maker"]
             st["deleted"][mac] = time.time()
-            st["needs"] = [n for n in st["needs"] if target not in (n.get("src"), n.get("dst"))]
+            # A deleted client leaves each Need it is in: one with several
+            # Sources or Targets (D-1117) keeps the others.
+            # A row losing its last Source or Target goes; a Need losing its
+            # last row goes.
+            kept = []
+            for n in st["needs"]:
+                left = []
+                for r in n["rows"]:
+                    src_left = [p for p in need_parts(r["src"]) if p != target]
+                    dst_left = [p for p in need_parts(r["dst"]) if p != target]
+                    if src_left and dst_left:
+                        left.append({**r, "src": ",".join(src_left), "dst": ",".join(dst_left)})
+                if left:
+                    n["rows"] = left
+                    need_sync(n)
+                    kept.append(n)
+            st["needs"] = kept
         else:
             return connections_changed("That client isn't on these pages.")
         if f.flag("maker_too") and maker:
@@ -1044,6 +1190,78 @@ def api_connections_list(payload: dict = Body(default={})):
     return connections_changed(None)
 
 
+def need_sides_wrong(st, src, dst):
+    """Why a Source / Target pair can't be a Need's (or a row's), else None."""
+    ok_side = lambda s, target: ((s.startswith(("d:", "g:")) and len(s) > 2) or (s.startswith("p:") and s[2:] in st["proposed"])
+                                 or (need_kind(s) or {}).get("type") and s.count("|") <= 2 or (target and s == "internet")
+                                 or (not target and s == "all" and dst == "internet"))
+    # Several Sources or Targets (D-1117): clients, groups or kinds, never
+    # All Devices, the Internet or a new client among several.
+    several = lambda s: all((p.startswith(("d:", "g:")) and len(p) > 2) or ((need_kind(p) or {}).get("type") and p.count("|") <= 2)
+                            for p in need_parts(s)) and len(need_parts(s)) <= 10
+    side_ok = lambda s, target: several(s) if "," in s else ok_side(s, target)
+    if not side_ok(src, False) or not side_ok(dst, True):
+        return "Pick a Source and a Target (All Devices goes with Internet only; several Sources or Targets are clients, groups or kinds)."
+    if set(need_parts(src)) & set(need_parts(dst)) - {p for p in need_parts(src) if p.startswith("k:")}:
+        return "The same client or group can't be both a Source and a Target."
+    # Same kind both sides (Echo <-> Echo, NAS <-> NAS) is a Need; the
+    # same device or group twice isn't.
+    if src == dst and not src.startswith("k:"):
+        return "Pick a Source and a different Target."
+    return None
+
+
+@app.post("/api/connections/need-rows")
+def api_connections_need_rows(payload: dict = Body(default={})):
+    """A Need's rows as the page now has them (D-1122): [{id, src, dst,
+    action: allow|block, lines: [{id, protocol: tcp|udp|tcpudp|icmp|any,
+    ports: "445, 5510, 5000-5010", direction}]}]. Every row is checked;
+    nothing is saved unless all are right."""
+    f = Fields(payload)
+    need_id, given = f.text("id", 40), payload.get("rows")
+    if not isinstance(given, list) or not 1 <= len(given) <= NEED_MAX_ROWS:
+        return connections_changed(f"A Need has 1 to {NEED_MAX_ROWS} rows: delete the Need to take its last row away.")
+    with details_lock:
+        st = details_load()
+        need = next((n for n in st["needs"] if n["id"] == need_id), None)
+        if not need:
+            return connections_changed("That need is gone.")
+        if need.get("kind") == "keep":
+            return connections_changed("A Keep Need keeps one pair as it is today: it has no rows to change.")
+        rows = []
+        for i, r in enumerate(given, 1):
+            r = r if isinstance(r, dict) else {}
+            src, dst = ",".join(dict.fromkeys(need_parts(str(r.get("src") or "")[:400]))), ",".join(dict.fromkeys(need_parts(str(r.get("dst") or "")[:400])))
+            if not src or not dst:
+                return connections_changed(f"Row {i} needs at least one Source and one Target (remove the row instead).")
+            if wrong := need_sides_wrong(st, src, dst):
+                return connections_changed(f"Row {i}: {wrong}")
+            action = r.get("action") if r.get("action") in ("allow", "block") else None
+            if not action:
+                return connections_changed(f"Row {i}: pick Allow or Block.")
+            lines = []
+            for j, x in enumerate((r.get("lines") or [])[:NEED_MAX_LINES], 1):
+                x = x if isinstance(x, dict) else {}
+                protocol, direction = str(x.get("protocol") or ""), str(x.get("direction") or "")
+                if protocol not in NEED_PROTOCOLS or direction not in NEED_DIRECTIONS:
+                    return connections_changed(f"Row {i}, line {j}: pick its Protocol and Who Starts.")
+                ports = ""
+                if protocol in ("tcp", "udp", "tcpudp"):
+                    numbers = need_port_list(x.get("ports"))
+                    if not numbers:
+                        return connections_changed(f"Row {i}, line {j}: type ports from 1 to 65535, such as 445, 5510 or 5000-5010.")
+                    ports = ", ".join(numbers)
+                lines.append({"id": str(x.get("id") or j)[:12], "protocol": protocol, "ports": ports, "direction": direction})
+            rows.append({"id": str(r.get("id") or i)[:12], "src": src, "dst": dst, "action": action, "lines": lines})
+        if len({r["id"] for r in rows}) != len(rows):
+            rows = [{**r, "id": str(i)} for i, r in enumerate(rows, 1)]
+        need["rows"] = rows
+        need_sync(need)
+        need["changed_at"] = time.time()
+        details_save(st)
+    return connections_changed(None)
+
+
 @app.post("/api/connections/need")
 def api_connections_need(payload: dict = Body(default={})):
     """Add, change or remove a Need: your words for what a Source must do
@@ -1063,15 +1281,8 @@ def api_connections_need(payload: dict = Body(default={})):
         else:
             if not text:
                 return {"ok": False, "error": "Write the need first."}
-            ok_side = lambda s, target: ((s.startswith(("d:", "g:")) and len(s) > 2) or (s.startswith("p:") and s[2:] in st["proposed"])
-                                         or (need_kind(s) or {}).get("type") and s.count("|") <= 2 or (target and s == "internet")
-                                         or (not target and s == "all" and dst == "internet"))
-            if not ok_side(src, False) or not ok_side(dst, True):
-                return {"ok": False, "error": "Pick a Source and a Target (All Devices goes with Internet only)."}
-            # Same kind both sides (Echo <-> Echo, NAS <-> NAS) is a Need; the
-            # same device or group twice isn't.
-            if src == dst and not src.startswith("k:"):
-                return {"ok": False, "error": "Pick a Source and a different Target."}
+            if action == "add" and (wrong := need_sides_wrong(st, src, dst)):
+                return {"ok": False, "error": wrong}
             if action == "add":
                 # problem: added from Troubleshoot (something isn't working).
                 # kind "keep": from Show Me How's What Else This Changes, a
@@ -1088,16 +1299,17 @@ def api_connections_need(payload: dict = Body(default={})):
                                              "both": r.flag("both")}}
                     if not extra["for_request"]["a"] or not extra["for_request"]["b"]:
                         return {"ok": False, "error": "Which change is this pair kept from?"}
-                st["needs"].append({"id": need_id, "text": text, "src": src, "dst": dst, "at": time.time(), **extra})
+                st["needs"].append({"id": need_id, "text": text, "src": src, "dst": dst, "at": time.time(), **extra,
+                                    "rows": [{"id": "1", "src": src, "dst": dst, "action": "allow", "lines": []}]})
             else:
+                # ✎ Edit changes your words; Sources, Targets and ports are
+                # changed on the Need's rows (D-1122).
                 need = next((n for n in st["needs"] if n["id"] == need_id), None)
                 if not need:
                     return {"ok": False, "error": "That need is gone."}
-                # Claude's proposal was for the old words or sides: it stays,
-                # marked as made before the change, until you ask again.
-                if need.get("assessment") and (need["text"], need["src"], need["dst"]) != (text, src, dst):
+                if need.get("assessment") and need["text"] != text:
                     need["assessment"]["stale"] = True
-                need.update(text=text, src=src, dst=dst, changed_at=time.time())
+                need.update(text=text, changed_at=time.time())
         details_save(st)
     result = connections_changed(None)
     result["id"] = need_id
@@ -1184,42 +1396,50 @@ def api_connections_need_answers(payload: dict = Body(default={})):
     return connections_changed(None)
 
 
-@app.post("/api/connections/need-accept")
-def api_connections_need_accept(payload: dict = Body(default={})):
-    """Accept some (lines: ids) or all (all: true) of Claude's proposed lines
-    for a Need: they become its ports, waiting for setup. decline: true
-    puts the proposal away (the Need stays). remove: an accepted port
-    ("<port key>|<direction>") taken off again."""
-    f = Fields(payload)
-    need_id, remove = f.text("id", 40), f.text("remove", 60)
-    picked = set(f.strings("lines", 20, 4))
+@app.post("/api/connections/check-now")
+def api_connections_check_now():
+    """Awaiting Configuration's Check Now (owner, 27 Nov 2026, D-1129): your
+    target lists are read from the MSP again (otherwise every 5 minutes, so
+    a list you just saved isn't seen yet), the started changes are checked,
+    and the page is built again, so each step's ✓ and each row's green show
+    now. The rest (rules, groups) is read every minute anyway."""
+    from traffic import msp_lists_now   # traffic.py loads after this file
+    from access import howto_mark_done
+    error = msp_lists_now()
+    howto_mark_done()
+    result = connections_changed(None)
+    if error:
+        result["warning"] = f"Your target lists couldn't be read again just now ({error}): the steps show the last read."
+    return result
+
+
+def connections_finish():
+    """(owner, 27 Nov 2026, D-1125) A Need in Awaiting Configuration whose rows
+    the router all does is gone entirely, once two looks at least a minute
+    apart agree (a router read in between can't remove it by mistake). A
+    Need that stops being done starts over."""
+    data = connections_cache["data"]
+    if not data or not router_ready():
+        return
+    done = {n["id"] for n in data.get("needs") or [] if n.get("awaiting") and n.get("done")}
+    now, changed = time.time(), False
     with details_lock:
         st = details_load()
-        need = next((n for n in st["needs"] if n["id"] == need_id), None)
-        if not need:
-            return connections_changed("That need is gone.")
-        ports = need.setdefault("ports", [])
-        a = need.get("assessment") or {}
-        same = lambda x: need_port(x)[0] + "|" + x["direction"]
-        if remove:
-            need["ports"] = [p for p in ports if same(p) != remove]
-        elif f.flag("decline"):
-            if not a:
-                return connections_changed("There is no proposal to decline.")
-            a["declined_at"] = time.time()
-        else:
-            if not a.get("lines") or a.get("declined_at"):
-                return connections_changed("There is no proposal to accept.")
-            lines = a["lines"] if f.flag("all") else [x for x in a["lines"] if x["id"] in picked]
-            if not lines:
-                return connections_changed("Tick the lines to accept first.")
-            have = {same(p) for p in ports}
-            for x in lines:
-                if same(x) not in have:
-                    ports.append({k: x[k] for k in ("protocol", "port", "direction", "purpose", "source", "confidence")}
-                                 | {"accepted_at": time.time(), "line": x["id"], "assessed_at": a.get("at")})
-        details_save(st)
-    return connections_changed(None)
+        keep = []
+        for need in st["needs"]:
+            if need["id"] in done:
+                if not need.get("done_seen_at"):
+                    need["done_seen_at"], changed = data.get("updated_at") or now, True
+                elif now - need["done_seen_at"] >= NEED_FINISH_SECONDS and (data.get("updated_at") or 0) > need["done_seen_at"]:
+                    changed = True
+                    continue
+            elif need.get("done_seen_at"):
+                need.pop("done_seen_at")
+                changed = True
+            keep.append(need)
+        if changed:
+            st["needs"] = keep
+            details_save(st)
 
 
 @app.get("/api/connections-page")
@@ -1227,6 +1447,7 @@ def api_connections_page():
     """Both pages' data (built at most once a minute), with Claude's status
     on each Need and the Needs' Questions conversations (fresh each time)."""
     from assistant import questions_db, questions_lock, questions_thread_list
+    connections_finish()
     with connections_lock:
         if not connections_cache["data"] or time.time() - connections_cache["at"] > CONNECTIONS_CACHE_SECONDS:
             connections_cache["data"] = connections_build()

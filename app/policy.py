@@ -782,6 +782,7 @@ def policy_build(now=None):
                 "last_allowed": max((x["last_allowed"] for x in c["pair_list"]), default=0),
                 "last_blocked": max((x["last_blocked"] for x in c["pair_list"]), default=0),
                 "deciding": (c["pair_list"][0].get("deciding") or {}).get("text"),
+                "rule_change": c.get("rule_change"),
                 # What else is on for its two devices (owner, 18 Nov 2026).
                 "also_on": {"src": access_also_on(sides.get(c["src"]["mac"])), "dst": access_also_on(sides.get(c["dst"]["mac"]))},
                 **extra}
@@ -838,6 +839,23 @@ def policy_build(now=None):
         elif now - (c["last_seen"] or 0) <= POLICY_TRIAGE_SECONDS:
             triage.append(conn_out(c, tag="new"))
     patterned = []   # blocked tries that may be a Blocked Internal Traffic Pattern (D-1104)
+
+    def rule_change(c):
+        """(owner, 27 Nov 2026, D-1119) A New Connection whose rules flipped
+        after its tries (was Block, now Allow, or back): the tries were judged
+        under the old rule, so it needs no decision. "proved": a try since the
+        change went the new way. None when nothing flipped, or when a try
+        since went the old way (the change didn't work: a Violation)."""
+        if c["rules"] not in ("allowed", "blocked"):
+            return None
+        at = max([(verdicts.get(f"{s}|{d}|{c['port_key']}") or [None, 0])[1] or 0 for s, d in c["pairs"]] or [0])
+        if not at or at <= (c["first_seen"] or 0):
+            return None
+        good, bad = ("last_allowed", "last_blocked") if c["rules"] == "allowed" else ("last_blocked", "last_allowed")
+        if any((p[bad] or 0) > at for p in c["pair_list"]):
+            return None
+        return {"at": at, "was": "blocked" if c["rules"] == "allowed" else "allowed", "now": c["rules"],
+                "by": (c["pair_list"][0].get("deciding") or {}).get("text"), "proved": any((p[good] or 0) > at for p in c["pair_list"])}
 
     # The flow moves on by itself first: Pending Action -> Pending
     # Confirmation once your rules do it, the watch, back to Review.
@@ -953,9 +971,22 @@ def policy_build(now=None):
             decided.append(conn_out(c, decision=shown))
         elif policy_paused_only(st, key, c["first_seen"], c["last_seen"]):
             continue   # Seen only while monitoring was stopped (D-919): no card, not settled either.
+        elif (rc := rule_change(c)) and rc["proved"]:
+            # Decided by your rule change (D-1119): a try since went the new way.
+            word = {"allowed": "Allow", "blocked": "Block"}
+            decision = decisions[key] = {"intent": "allow" if rc["now"] == "allowed" else "block", "at": now, "label": label(c),
+                                         "kind": "rulechange", "status": "decided", "rule_change": rc}
+            policy_message(st, now, f"{label(c)}: your rules changed on {time.strftime('%d %b %H:%M', time.localtime(rc['at']))} "
+                                    f"(was {word[rc['was']]}, now {word[rc['now']]}) and a try since went that way: Decided.")
+            st["row_picks"].pop(key, None)
+            st["nc_refs"].pop(key, None)
+            dirty = True
+            decided.append(conn_out(c, decision={k: decision.get(k) for k in ("intent", "at", "kind")}))
         elif bp_candidate(c):
             patterned.append(c)
         else:
+            if rc:
+                c["rule_change"] = rc   # the banner on its New Connections row (D-1119)
             undecided(c)
     # Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104) take
     # their tries first; the rest go on as any other connection. (Run with
@@ -1298,6 +1329,7 @@ def policy_review_units(data, now, traffic=None):
                                 "your_decision": "Allow" if intent == "allow" else "Block",
                                 "decided": time.strftime("%Y-%m-%d", time.localtime((first.get("decision") or {}).get("at") or now)),
                                 "how_decided": {"default": "settled by default (rules alone)", "auto": "joined a decided group",
+                                                "rulechange": "your rules changed after its tries, and a try since went the new way",
                                                 "accept": "accepted as the router handled it", "changed": "changed in Firewalla",
                                                 "nodev": "no client at that address: decided as the router handled it",
                                                 "false_alarm": "false alarm"}.get((first.get("decision") or {}).get("kind"), "by you"),
@@ -1922,7 +1954,7 @@ def policy_page(st, conns, triage, patterns, review, decided, now):
     def row_of(c, **extra):
         return {"key": c["key"], "src": c["src"], "dst": c["dst"], "port": c["port"], "port_key": c["port_key"],
                 "rule": word.get(c["rules"], "Unclear"), "blocked": c["blocked_flows"], "allowed": c["allowed_flows"],
-                "last_seen": c["last_seen"], **extra}
+                "last_seen": c["last_seen"], "rule_change": c.get("rule_change"), **extra}
 
     def title_of(rows):
         srcs = list(dict.fromkeys(r["src"]["name"] for r in rows))
@@ -2699,6 +2731,7 @@ POLICY_HOW_WORDS = {
     "keep": "{a} (Matches Rules)", "accept": "Kept Router Rule ({a})", "changed": "{a} (Rule Changed)",
     "make_work": "Made My Rule Work ({a})", "kept_my_rule": "Kept My Rule (Violation)", "quieted": "Quieted This Pattern (Violation)", "false_alarm": "Kept My Rule (Violation)",
     "default": "Settled by Default ({a})", "auto": "Joined a Decided Group ({a})", "nodev": "No Client There ({a})",
+    "rulechange": "Decided by Your Rule Change ({a})",
     "chose": "{a} (Your Choice)",
 }
 

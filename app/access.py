@@ -1894,10 +1894,45 @@ def howto_expand(refs, sides, groups):
     return list(devices.values()), list(units.values()), picked
 
 
+HOWTO_PORT_LIST = r"\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*"
+
+
+def howto_suffix_ends(suffix):
+    """A list line's end per protocol (D-1116): a mixed ask's suffix
+    ",tcp:445,5510;udp:137" gives ",tcp:445,5510" and ",udp:137"; any other
+    suffix is its own one end ("" = every port)."""
+    suffix = suffix or ""
+    return ["," + part.lstrip(",") for part in suffix.split(";")] if ";" in suffix else [suffix]
+
+
+def howto_asked_set(port, suffix):
+    """The port numbers asked for, as a list line writes them ("445", "8000-8100"),
+    for taking just them out of a line; None for every port. A mixed ask
+    gives its first protocol's (port[0] is that protocol)."""
+    if not port or port[1] == "any" or ":" not in (suffix or ""):
+        return None
+    return set(howto_suffix_ends(suffix)[0].split(":", 1)[1].split(","))
+
+
 def howto_port(proto, port):
-    """(checker port or None, list-line suffix, words)."""
+    """(checker port or None, list-line suffix, words). proto "mixed" (owner,
+    27 Nov 2026, D-1116: a Need's TCP 445 and UDP 137 are one change) takes
+    port as "tcp:445,5510;udp:137": one plan, a list line per protocol."""
     proto = str(proto or "any").lower()
-    port = re.sub(r"\s+", "", str(port or ""))
+    port = re.sub(r"\s+", "", str(port or "")).lower()
+    if proto == "mixed":
+        parts = {}
+        for part in port.split(";"):
+            p, _, nums = part.partition(":")
+            if p in ("tcp", "udp") and re.fullmatch(HOWTO_PORT_LIST, nums):
+                parts[p] = ",".join(dict.fromkeys((parts.get(p, "") + "," + nums).strip(",").split(",")))
+        if len(parts) == 1:
+            return howto_port(*next(iter(parts.items())))
+        if not parts:
+            return None, "", "every port"
+        first, nums = next(iter(parts.items()))
+        return ((first, int(nums.split(",")[0].split("-")[0])), "," + ";".join(f"{p}:{n}" for p, n in parts.items()),
+                " and ".join(f"{p.upper()} {n.replace(',', ', ')}" for p, n in parts.items()))
     # Any protocol means every port (the page hides the port box then).
     if proto not in ("tcp", "udp"):
         return None, "", "every port"
@@ -1929,15 +1964,16 @@ def howto_asked_probes(port, suffix, want=None, rules=()):
         if want == "allowed":
             return [port] + [p for p in HOWTO_REST_PORTS if not port or p[0] == port[0]]
         return [port]
-    proto, _, numbers = suffix.lstrip(",").partition(":")
     out, spans = [], []
-    for part in numbers.split(","):
-        low, _, high = part.partition("-")
-        for n in (low, high):
-            if n.isdigit() and (proto, int(n)) not in out:
-                out.append((proto, int(n)))
-        if low.isdigit() and high.isdigit() and int(high) - int(low) > 1:
-            spans.append((int(low), int(high)))
+    for end in howto_suffix_ends(suffix):   # each protocol of a mixed ask (D-1116)
+        proto, _, numbers = end.lstrip(",").partition(":")
+        for part in numbers.split(","):
+            low, _, high = part.partition("-")
+            for n in (low, high):
+                if n.isdigit() and (proto, int(n)) not in out:
+                    out.append((proto, int(n)))
+            if low.isdigit() and high.isdigit() and int(high) - int(low) > 1:
+                spans.append((proto, int(low), int(high)))
     if spans:
         named = []
         for r in rules:
@@ -1949,7 +1985,7 @@ def howto_asked_probes(port, suffix, want=None, rules=()):
                 for p in [str(r["protocol"]).lower()] if str(r.get("protocol") or "").lower() in ("tcp", "udp") else ["tcp", "udp"]:
                     named += [(p, int(n)) for n in own.groups() if n]
         for p, n in named:
-            if p == proto and (p, n) not in out and any(low < n < high for low, high in spans):
+            if (p, n) not in out and any(sp == p and low < n < high for sp, low, high in spans):
                 out.append((p, n))
     return out[:HOWTO_PROBES_MAX] or [port]
 
@@ -2095,7 +2131,7 @@ def howto_existing_list(unit, action, direction, suffix="", ips=()):
                 continue
             lines = [str(t).strip() for t in (tl or {}).get("targets") or [] if str(t).strip() and not str(t).startswith("#")]
             ends = {t[len(t.partition(",")[0].partition(":")[0]):].strip().lower() for t in lines}
-            if tl and ends == {suffix.lower()}:
+            if tl and ends == {e.lower() for e in howto_suffix_ends(suffix)}:
                 return r, tl, "port"
             addresses = {t.partition(",")[0].partition(":")[0].strip() for t in lines}
             if tl and suffix and addresses and addresses <= set(ips) and same_devices is None:
@@ -2136,6 +2172,69 @@ def howto_list_users_words(users, but):
     more = f" and {len(others) - 6} more" if len(others) > 6 else ""
     return (f" Rule{'s' if len(others) != 1 else ''} {named}{more} use{'s' if len(others) == 1 else ''} this list too, "
             f"so {'it changes' if len(others) == 1 else 'they change'} with it.")
+
+
+def howto_line_parts(line):
+    """A list line "192.168.1.20,tcp:445,5510" -> ("192.168.1.20", "tcp",
+    ["445", "5510"]); no protocol or ports -> ("<address>", "", [])."""
+    address, _, rest = str(line).strip().partition(",")
+    proto, _, plist = rest.partition(":")
+    return address.partition(":")[0].strip().lower(), proto.strip().lower(), [p.strip() for p in plist.split(",") if p.strip()]
+
+
+def howto_port_in(number, ports):
+    """Is this port (or range) in a line's ports, as a number or inside a range there?"""
+    lo, _, hi = str(number).partition("-")
+    lo, hi = int(lo), int(hi or lo)
+    for p in ports:
+        a, _, b = p.partition("-")
+        if a.isdigit() and (b or a).isdigit() and int(a) <= lo and hi <= int(b or a):
+            return True
+    return False
+
+
+def howto_line_covered(targets, line):
+    """Does a list already hold this line's address, protocol and every one
+    of its ports (in one line, as a number or in a range; a line for the
+    address with no ports holds every port)? (owner, 27 Nov 2026, D-1126:
+    a step was seen only when the very same text was there.)"""
+    address, proto, ports = howto_line_parts(line)
+    for t in targets or []:
+        a, p, have = howto_line_parts(t)
+        if a != address:
+            continue
+        if not have and (not p or p == proto):
+            return True
+        if p == proto and ports and all(howto_port_in(x, have) for x in ports):
+            return True
+    return False
+
+
+def howto_lines_with(targets, lines):
+    """The new lines put into a list (owner, 27 Nov 2026, D-1126): a line for
+    an address and protocol the list already has gets the missing ports
+    added to it, in place, keeping its own (a list's
+    "192.168.1.20,tcp:445,5001,6690,7575,8180,8181" gets 5510, not a second
+    line for .254 without 8180 and 8181); anything else is a new line.
+    -> ([(old line, new line)], [lines to add])."""
+    def order(p):
+        lo = p.partition("-")[0]
+        return (int(lo) if lo.isdigit() else 10 ** 6, p)
+    edits, adds = {}, []
+    for line in lines:
+        if howto_line_covered(list(targets or []) + [n for n in edits.values()], line):
+            continue
+        address, proto, ports = howto_line_parts(line)
+        old = next((t for t in targets or [] if howto_line_parts(t)[0] == address and howto_line_parts(t)[1] == proto
+                    and howto_line_parts(t)[2] and ports), None)
+        if old is None:
+            adds.append(line)
+            continue
+        base = edits.get(old, str(old).strip())
+        a, p, have = howto_line_parts(base)
+        merged = sorted(dict.fromkeys(have + [x for x in ports if not howto_port_in(x, have)]), key=order)
+        edits[old] = f"{base.split(',')[0]},{base.split(',', 1)[1].partition(':')[0]}:{','.join(merged)}"
+    return list(edits.items()), adds
 
 
 def howto_lines_without(targets, ips, proto, asked):
@@ -2195,7 +2294,7 @@ def howto_spare_list(ips, suffix):
         if not lines or addresses != set(ips):
             continue
         ends = {t[len(t.partition(",")[0].partition(":")[0]):].strip().lower() for t in lines}
-        if ends == {suffix.lower()}:
+        if ends == {e.lower() for e in howto_suffix_ends(suffix)}:
             return tid, tl, "as_is"
         if best[0] is None:
             best = (tid, tl, "edit")
@@ -2529,7 +2628,7 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
     new_name = howto_fit([gname, srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ")
     ngid = "new-own"
     ref = {"kind": "group", "id": ngid, "name": new_name}
-    asked = set(suffix.split(":", 1)[1].split(",")) if port and port[1] != "any" and ":" in (suffix or "") else None
+    asked = howto_asked_set(port, suffix)
     who = ", ".join(x["name"] for x in srcs)
     left = howto_left_behind(gid, groups)
     steps = [{"title": f"Make a group \"{new_name}\" with only {', '.join(howto_id(x) for x in srcs)}",
@@ -2732,7 +2831,7 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
         ips, reserved = howto_addresses(d)
         for ip in ips:
             addresses.append({"mac": d["mac"], "name": d["name"], "ip": ip, "reserved": reserved})
-    lines = list(dict.fromkeys(f"{x['ip']}{suffix}" for x in addresses))
+    lines = list(dict.fromkeys(f"{x['ip']}{end}" for x in addresses for end in howto_suffix_ends(suffix)))   # a line per protocol (D-1116)
     dst_ips = {x["ip"] for x in addresses}
     # An address in use that isn't the device's reservation is a shared one
     # (the DS923+ high-availability cluster's .254 follows the active node).
@@ -2754,24 +2853,37 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
         old_rule, old_list, why = howto_existing_list(u, rule_action, direction, suffix, dst_ips)
         if old_rule and old_list:
             extended += 1
-            have = {str(t).strip().lower() for t in old_list["targets"]}
-            missing = [l for l in lines if l.lower() not in have]
+            changed, missing = howto_lines_with(old_list["targets"], lines)
+            new_targets = [dict(changed).get(t, t) for t in old_list["targets"]] + missing
             users = howto_list_users((old_rule.get("matching") or {}).get("id"))
             # A list named after its old port only: worth renaming.
             named = re.findall(r"\d{2,5}", old_list.get("name") or "")
             rename = (f" Its name mentions only port {', '.join(named)}: you may want to rename it to include {words}."
                       if why == "devices" and named and not any(n in suffix for n in named) else "")
-            if missing:
-                steps.append({"title": f"Add {len(missing)} line{'s' if len(missing) != 1 else ''}{' for ' + words if why == 'devices' else ''} to your list \"{old_list['name']}\"",
-                              "msp": {"path": ["Target Lists", old_list["name"]], "fields": [["Targets", "add these lines", "\n".join(missing)]], "lines": missing},
+            if changed or missing:
+                plural = lambda n: f"{n} line{'s' if n != 1 else ''}"
+                what = " and ".join(x for x in (f"Change {plural(len(changed))}" if changed else "",
+                                                ("add " if changed else "Add ") + plural(len(missing)) if missing else "") if x)
+                # A line changed in place: the whole list as it ends up, to copy
+                # and paste over everything in the box (owner, 27 Nov 2026: a copy
+                # of "old → new" pasted both lines with arrows); what changes is
+                # said in the note. Only added lines: just those, to add.
+                fields = [["Targets", f"replace everything in the box with these {len(new_targets)} lines", "\n".join(new_targets)]] if changed \
+                    else [["Targets", "add these lines", "\n".join(missing)]]
+                what_changes = " ".join(x for x in (("Changed: " + "; ".join(f"{o} becomes {n}" for o, n in changed) + ".") if changed else "",
+                                                    ("Added: " + "; ".join(missing) + ".") if missing and changed else "") if x)
+                undo = (f"Put its lines back as they were: {'; '.join(old_list['targets'])}." if changed
+                        else f"Remove the added lines: {'; '.join(missing)}.")
+                steps.append({"title": f"{what}{' for ' + words if why == 'devices' else ''} in your list \"{old_list['name']}\"",
+                              "msp": {"path": ["Target Lists", old_list["name"]], "fields": fields, "lines": new_targets if changed else missing},
                               "app": {"note": "Target lists can only be edited on the MSP website."},
-                              "note": f"Rule #{old_rule.get('pid')} already uses it On {u['name']}, so no new rule is needed. Then Save & Apply.{rename}"
+                              "note": f"{what_changes + ' ' if what_changes else ''}Rule #{old_rule.get('pid')} already uses it On {u['name']}, so no new rule is needed. Then Save & Apply.{rename}"
                                       + howto_list_users_words(users, old_rule.get("pid")),
-                              "picture": "msp-targetlist-edit.jpg", "undo": f"Remove those lines from \"{old_list['name']}\".",
-                              "watch": {"kind": "list", "id": str((old_rule.get("matching") or {}).get("id")), "name": old_list["name"], "lines": missing}})
+                              "picture": "msp-targetlist-edit.jpg", "undo": f"In \"{old_list['name']}\": {undo}",
+                              "watch": {"kind": "list", "id": str((old_rule.get("matching") or {}).get("id")), "name": old_list["name"], "lines": lines}})
             # Every rule that uses this list gets the new lines (its other users are On the same unit).
             for r in [old_rule] + [x for x in users if str(x.get("pid")) != str(old_rule.get("pid"))]:
-                replace[str(r.get("pid"))] = {**r, "sim_targets": list(old_list["targets"]) + missing}
+                replace[str(r.get("pid"))] = {**r, "sim_targets": new_targets}
             continue
         list_id = f"TL-new-{i}"
         if spare[0]:
@@ -2935,7 +3047,7 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                 # Only the ports asked for leave a line that names several (owner,
                 # 23 Nov 2026, D-921: "192.168.5.254,tcp:7575,8180" was removed
                 # whole to close 8180, taking 7575 away too): howto_lines_without.
-                asked = set(suffix.split(":", 1)[1].split(",")) if port and port[1] != "any" and ":" in (suffix or "") else None
+                asked = howto_asked_set(port, suffix)
                 keep_lines, edits = howto_lines_without(tl.get("targets"), ips, port[0] if port else None, asked)
                 gone = [o for o, n in edits if n is None]
                 changed = [(o, n) for o, n in edits if n]
@@ -3326,7 +3438,7 @@ def howto_keep_ends(opened, suffix):
     (howto_try's "opened"): ",tcp:445,139", a whole protocol for a port
     nothing names, no end for every port; the asked ports when unknown."""
     if not opened:
-        return [suffix]
+        return howto_suffix_ends(suffix)
     if None in opened:
         return [""]
     out = []
@@ -3338,7 +3450,7 @@ def howto_keep_ends(opened, suffix):
             out.append(f",{proto}:1-65535")
         else:
             out.append(f",{proto}:{','.join(str(n) for n in sorted(set(ns)))}")
-    return out or [suffix]
+    return out or howto_suffix_ends(suffix)
 
 
 def howto_keep_steps(fix, todo, sides, groups, suffix, asked=frozenset(), want="allowed"):
@@ -3867,7 +3979,9 @@ def howto_seen(watch):
         named = [known] if known else [tl for tl in lists if norm(tl.get("name")) == norm(watch["name"])]
         want = {norm(l) for l in watch["lines"]}
         if kind == "list":
-            return any(want <= {norm(t) for t in tl.get("targets") or []} for tl in named)
+            # Every line's address, protocol and ports are in the list, however
+            # they are written there (D-1126).
+            return any(all(howto_line_covered(tl.get("targets") or [], l) for l in watch["lines"]) for tl in named)
         return any(not (want & {norm(t) for t in tl.get("targets") or []}) for tl in named)
     if kind == "rule":
         return howto_rule_pid(watch) is not None
