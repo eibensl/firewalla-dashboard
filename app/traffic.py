@@ -4303,13 +4303,16 @@ def patterns_replace_info(group, macs, name_of, maker_of, rows, first, st, now):
                    "text": (f"DAP protects {len(covered)} of {len(macs)} clients: {', '.join(names(covered)[:6])}"
                             f"{f' and {len(covered) - 6} more' if len(covered) > 6 else ''}. They are the ones to turn it off on, last."
                             if covered else "DAP protects none of its clients: nothing to turn off once the list is in.")})
-    def reaching(ports):
+    def reaching(ports, by_address=False):
+        # Real connections only: a lookup Firewalla answered or blocked itself
+        # is recorded as protocol "dns" with no address (28 Nov 2026: a NAS's
+        # blocked lookup of analytics.plex.tv read as asking a name server).
         found = {}
         for mac, dest, ip, protocol, port, *_ in rows:
-            if str(port) in ports:
-                found.setdefault(dest, set()).add(mac)
+            if str(port) in ports and str(protocol).lower() in ("tcp", "udp") and ip:
+                found.setdefault(ip if by_address else dest, set()).add(mac)
         return found
-    dns = reaching(("53", "853"))
+    dns = reaching(("53", "853"), by_address=True)
     checks.append({"id": "dns", "title": "Name Lookups (DNS)", "ok": not dns,
                    "text": "; ".join(f"{', '.join(names(ms)[:3])}{' and more' if len(ms) > 3 else ''} ask {d} directly"
                                      for d, ms in sorted(dns.items())) + ": put it on the list, or they can't look names up."
