@@ -4435,6 +4435,13 @@ def patterns_page(gid, view, st):
         gid = str(group["id"])
         if rp["stage"] in ("list_in", "watching"):
             rp["blocks"] = [{"pid": p, "name": n} for p, n in patterns_block_rules(gid)]
+            # Its allow list and rule, for the Replace DAP box (what is in place).
+            rp["allows"] = [{"pid": str(r.get("pid")), "name": r.get("name") or access_rule_text(r),
+                             "list": ((msp.get("lists") or {}).get(str((r.get("matching") or {}).get("id"))) or {}).get("name"),
+                             "lines": len(((msp.get("lists") or {}).get(str((r.get("matching") or {}).get("id"))) or {}).get("targets") or [])}
+                            for r in (state.get("policy_rules") or {}).get("rules") or []
+                            if r.get("disabled") is not True and r.get("action") == "allow" and (r.get("applies_on") or {}).get("kind") == "group"
+                            and str((r.get("applies_on") or {}).get("id")) == gid and (r.get("matching") or {}).get("kind") == "target_list"]
             rp["tried"] = patterns_tried(gid, rows, remembered, retained, st, name_of)
             rp["list_in_at"] = st["list_in"].get(gid)
         if rp["on"]:

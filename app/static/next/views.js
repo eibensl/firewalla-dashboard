@@ -8682,18 +8682,44 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         data-view-action="pt-replace" data-value="${F.esc(JSON.stringify([gid, !on]))}" data-tip="${on ? "Turn it off: back to this group's internet patterns only. Nothing in Firewalla changes" : "Turn it on: the steps that give this group its own allow list in place of Device Active Protect"}">
         <span class="pl-switch-track"><span class="pl-switch-knob"></span></span><span class="pl-switch-label">${on ? "On" : "Off"}</span></button>`;
     const PT_CHECK = { true: ["✓", "good"], false: ["!", "warn"], null: ["·", "muted"] };
-    function ptReplaceBox(r, g, extra = "") {
+    // The stages as steps: done ✓, now ●, to come ○.
+    const PT_STEPS = [["learning", "Learning"], ["making", "Making Its List"], ["list_in", "Allow List In"], ["dap_off", "DAP Off"], ["watching", "Watching"]];
+    function ptStepper(stage) {
+        const at = stage === "watching" ? 4 : Math.max(0, PT_STEPS.findIndex(s => s[0] === stage));
+        return `<div class="pt-steps-line">${PT_STEPS.map(([, label], i) => `<span class="pt-step ${i < at ? "done" : i === at ? "now" : "next"}">${i < at ? "✓" : i === at ? "●" : "○"} ${label}</span>`).join('<span class="pt-step-gap">→</span>')}</div>`;
+    }
+    function ptReplaceSections(s, g, f, blocked, changeLines) {
+        const r = s.replace;
         const note = r.default ? (r.on ? "on by default: DAP protects none of its clients" : "off by default: DAP protects some of its clients") : r.on && r.since ? `on since ${F.dateTime(r.since)}` : "";
         const head = `<div class="st-head"><h2>Replace DAP${note ? ` <span class="small muted">· ${note}</span>` : ""}</h2>${ptReplaceSwitch(g.id, r.on)}</div>`;
         if (!r.on) return `<section class="st-box">${head}<ul class="small muted pt-notes">
             <li>Turn it on for the steps that give ${F.esc(g.name)} its own allow list, with the rest of the internet blocked, in place of DAP.</li>
             <li>Nothing changes in Firewalla until you do the steps.</li></ul></section>`;
         const left = (r.checks || []).filter(c => c.ok === false).length;
-        return `<section class="st-box">${head}
-            <div class="small"><b>Stage: ${PT_STAGE[r.stage] || "Learning"}.</b> ${r.stage !== "learning" ? "" : r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
-            <table class="cl-table pt-ready"><thead><tr><th></th><th>Check</th><th>What It Found</th></tr></thead><tbody>
+        const checks = `<table class="cl-table pt-ready"><thead><tr><th></th><th>Check</th><th>What It Found</th></tr></thead><tbody>
             ${(r.checks || []).map(c => `<tr><td class="${PT_CHECK[c.ok][1]}">${PT_CHECK[c.ok][0]}</td><td class="nowrap"><b>${F.esc(c.title)}</b></td><td class="pt-ready-text">${F.esc(c.text)}</td></tr>`).join("")}
-            </tbody></table>${extra}</section>`;
+            </tbody></table>`;
+        const listed = ["list_in", "watching"].includes(r.stage);
+        if (!listed) return `<section class="st-box">${head}${ptStepper(r.stage)}
+            <div class="small">${r.stage !== "learning" ? "" : r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
+            ${checks}${ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f, true)}</section>`;
+        // Its list and block are in: what is in place, then a box for each job.
+        const rule = x => `<a class="rule-link" href="#" data-rule="${F.esc(x.pid)}">#${F.esc(x.pid)} ${F.esc(x.name)}</a>`;
+        const allows = (r.allows || []).map(a => `${a.list ? `<b>${F.esc(a.list)}</b> (${F.count(a.lines)} line${a.lines === 1 ? "" : "s"}), allowed by ` : ""}${rule(a)}`).join("; ");
+        const inPlace = `<section class="st-box">${head}${ptStepper(r.stage)}
+            <ul class="small pt-notes">
+                ${allows ? `<li><b>Its list:</b> ${allows}</li>` : ""}
+                <li><b>The rest of the internet blocked by:</b> ${(r.blocks || []).map(rule).join(", ") || "--"}${r.list_in_at ? ` · in place since ${F.dateTime(r.list_in_at)}` : ""}</li>
+                <li><b>Next:</b> ${r.stage === "list_in" ? `turn DAP off on the ${F.count(r.dap.covered)} client${r.dap.covered === 1 ? "" : "s"} it still protects (Turn DAP Off, below), once Tried But Not Allowed stays quiet for a few days.` : "nothing: DAP protects none of its clients. Watch Tried But Not Allowed."}</li>
+                <li><b>Emergency Undo:</b> if something stops working, pause or delete ${(r.blocks || []).map(rule).join(", ") || "its block rule"} in the Firewalla app (Rules) or on the MSP. The group reaches every site again; its list stays.</li>
+            </ul>
+            <details class="pt-fold"><summary class="small">The checks before its list</summary>${checks}</details></section>`;
+        const box = (title, note, body) => `<section class="st-box"><div class="st-head"><h2>${title}${note ? ` <span class="small muted">· ${note}</span>` : ""}</h2></div>${body}</section>`;
+        const tried = box("Tried But Not Allowed", "what its clients tried that its own block stopped · New: never reached before", ptTried(r, g));
+        const dapOff = r.stage === "list_in" ? box("Turn DAP Off", `DAP still protects ${F.count(r.dap.covered)} of its ${F.count(r.dap.of)} clients`,
+            changeLines("dapoff") || `<div class="small muted">Working out the steps…</div>`) : "";
+        const allowList = box("Allow List", "what its list keeps · add a destination here, or with Add to List above", ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f, false));
+        return inPlace + tried + dapOff + allowList;
     }
     function ptReplaceList(list, f) {
         if (!list.length) return "";
@@ -8707,7 +8733,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     }
     // A group's allow list (D-1161): what it keeps, the dry run (the
     // destinations of this period it would have blocked) and its change.
-    function ptAllowList(s, g, rows, changeHtml, blocked, f) {
+    function ptAllowList(s, g, rows, changeHtml, blocked, f, heading) {
         const r = s.replace;
         if (blocked) return `<ul class="small muted pt-notes"><li>Pick what its allow list keeps on the ${F.go("Allowed", F.target("patterns", { ...f, v: undefined, by: undefined }))} view.</li></ul>`;
         const kept = rows.filter(x => x.retain), cut = rows.filter(x => !x.retain);
@@ -8732,12 +8758,12 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 : late ? `<span class="warn">no answer yet</span>` : "not asked"}
             · ${btn("plain", "pt-claude", g.id, cl.status === "answered" ? "Ask Again" : "Ask Claude", "Claude looks at this group's destinations and says what each is for: needed, updates, optional or not needed. One Ask Now question; it decides nothing")}
             ${sugg.length && !locked ? btn("plain", "pt-retain", JSON.stringify([g.id, sugg, true]), `Use Claude's Suggestions (${F.count(sugg)})`, "Tick every destination Claude calls Needed or Updates; untick any you disagree with") : ""}</li>`;
-        return `<div class="pt-allow"><h3>Allow List</h3>
+        return `<div class="pt-allow">${heading ? "<h3>Allow List</h3>" : ""}
             <div class="pt-allow-top"><ul class="small pt-notes">
                 <li><b>Retained:</b> ${F.count(kept.length)} of ${F.count(rows.length)} destinations of this period${locked ? " (in progress: Not Doing This first, to change it)" : ` · ${pick(true, "Select All", "Keep every destination of this period")} ${pick(false, "Clear All", "Keep none: start again")}`}</li>
                 ${claude}
                 ${r.retain?.unseen?.length ? `<li><b>Kept, not seen this period:</b> ${r.retain.unseen.map(F.esc).join(", ")}</li>` : ""}
-            </ul>${dry}</div>${table}${changeHtml}${ptTried(r, g)}</div>`;
+            </ul>${dry}</div>${table}${changeHtml}</div>`;
     }
     // Tried But Not Allowed and the emergency undo (D-1161 part 3), once its list and block are in.
     function ptTried(r, g) {
@@ -8750,13 +8776,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             <td data-sort="${x.devices.length}"><span data-tip="${F.esc(x.devices.map(d => d.name).join(", "))}">${F.count(x.devices.length)}</span></td><td class="num" data-sort="${x.tries}">${F.count(x.tries)}</td>
             <td class="nowrap" data-sort="${x.first || 0}">${F.dateTime(x.first)}</td><td class="nowrap" data-sort="${x.last || 0}">${F.dateTime(x.last)}</td>
             <td data-sort="${x.claude?.verdict || ""}">${ptVerdict(x.claude)}</td><td>${act(x)}</td></tr>`).join("");
-        const blocks = (r.blocks || []).map(b => `<a class="rule-link" href="#" data-rule="${F.esc(b.pid)}">#${F.esc(b.pid)} ${F.esc(b.name)}</a>`).join(", ");
-        return `<h3>Tried But Not Allowed</h3>
-            <ul class="small pt-notes"><li>What its clients tried that its own block stopped${r.list_in_at ? ` (block in since ${F.dateTime(r.list_in_at)})` : ""}. <b>New</b>: never reached before.</li></ul>
-            ${tried.length ? `<div class="pt-table"><table class="cl-table"><thead><tr><th>Destination</th><th>Clients</th><th class="num">Tries</th><th>First</th><th>Last</th><th>Claude</th><th>Action</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
-                : `<div class="small muted">Nothing blocked by its list yet.</div>`}
-            <h3>Emergency Undo</h3>
-            <ul class="small pt-notes"><li>If something stops working: pause or delete ${blocks || "its block rule"} in the Firewalla app (Rules) or on the MSP. The group reaches every site again; its list stays. The allow list's Show Me How then offers the block again.</li></ul>`;
+        return tried.length ? `<div class="pt-table"><table class="cl-table"><thead><tr><th>Destination</th><th>Clients</th><th class="num">Tries</th><th>First</th><th>Last</th><th>Claude</th><th>Action</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
+            : `<div class="small muted">Nothing blocked by its list yet. New ones also show in Needs You and as the menu's *.</div>`;
     }
     // What waits on Replace DAP (D-1161 part 4): each item with its actions; it clears when acted on.
     function ptNeeds(needs, f) {
@@ -8999,6 +9020,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                     <ul class="st-summary pt-facts">
                         <li>${F.count(g.devices)} Client${g.devices === 1 ? "" : "s"} (Mfgr(s): ${ptMakers(s.makers, g.devices)})</li>
                         ${s.replace ? `<li>DAP protects: ${F.count(s.replace.dap.covered)} of ${F.count(s.replace.dap.of)}</li>` : ""}
+                        ${s.replace?.on ? `<li>Replace DAP stage: ${PT_STAGE[s.replace.stage] || "Learning"}</li>` : ""}
                         <li>Destinations collected between: ${ptShortDay(Math.max(period.start, s.recorded_since || 0))} - ${ptShortDay(period.kind === "custom" ? period.end - 1 : Date.now() / 1000)}</li>
                     </ul>
                 </div></section>
@@ -9012,7 +9034,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                         ${s.dap?.since ? `<li><strong>DAP blocks:</strong> ${F.count(s.dap.blocks)} this period, on ${F.count(s.dap.clients)} client${s.dap.clients === 1 ? "" : "s"}. Counted from each client's DAP rule since ${F.dateTime(s.dap.since)} (they leave no flow record).</li>` : ""}
                     </ul></section>
                 ${ptNeeds(s.needs, f)}
-                ${s.replace ? ptReplaceBox(s.replace, g, s.replace.on ? ptAllowList(s, g, s.rows || [], changeLines("lockdown") + changeLines("dapoff"), blocked, f) : "") : ""}
+                ${s.replace ? ptReplaceSections(s, g, f, blocked, changeLines) : ""}
                 ${levels || `<section class="st-box"><div class="muted lt-empty">${blocked ? "Nothing blocked for this group with this choice." : "Nothing recorded for this group with this choice."}</div></section>`}
                 ${blocked ? box("Now Allowed", "every client has reached it since its last block · leaves 7 days after that block", now) : ""}
                 ${changes}
