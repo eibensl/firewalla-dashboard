@@ -3143,7 +3143,9 @@ def eh_ack_apply(c, uid, unit, now):
         # 2026: a rebuild dropped the owner's three acknowledgements). Nor
         # when nothing was checked this time: the controller stopped listing
         # the unit for a moment, which says nothing about what it covered.
-        if looked and not set(keys) & set(a.get("keys") or []):
+        # (One that covers no check, saved from 24 to 28 Nov 2026, counts as
+        # covering whatever fails now, so the hold doesn't drop it either.)
+        if looked and not set(keys) & set(a.get("keys") or keys):
             acks.pop(uid, None)      # the next time is fresh
             eh_meta(c, "look_acks", acks)
         return
