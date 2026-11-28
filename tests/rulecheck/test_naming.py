@@ -40,7 +40,7 @@ check("ask: My Own", onboarding.ob_pre("c~IoT~TL"), ("own", "IoT", "TL"))
 check("ask: My Own drops other characters, 8 at most", onboarding.ob_pre("c~I o<T~ABCDEFGHIJ"), ("own", "IoT", "ABCDEFGH"))
 check("list prefix given: used as is", access.howto_own_list_name({"name": "IoT Printer .7"}, [{"name": "NAS 1"}], [{"name": "NAS 1", "mac": "M"}], prefix="TL "),
       "TL NAS 1 IoT Printer")
-check("list prefix None: numbered", access.howto_own_list_name({"name": "G30 Printer .7"}, [{"name": "NAS 1"}], [{"name": "NAS 1", "mac": "M"}]),
-      "T12 NAS 1 Printer")
+check("list prefix None: numbered by its group (T## = G##, 28 Nov 2026)", access.howto_own_list_name({"name": "G30 Printer .7"}, [{"name": "NAS 1"}], [{"name": "NAS 1", "mac": "M"}]),
+      "T30 NAS 1 Printer")
 print("\n".join(fails) or f"all {checks} pass")
 sys.exit(1 if fails else 0)

@@ -32,7 +32,7 @@ from router import access_device_protect, feature_settings, internet_interface_n
 from access import (
     HOWTO_GROUP_SWITCHES, HOWTO_STEP_KEYS, HOWTO_UNTRIED_INTERNET, access_allowed_owner, access_is_gear, access_isolated, access_local_rules, access_paused, access_rule_text,
     access_list_entries, access_local_rows, access_sides, access_target_list_side, check_local_access, howto_addresses, howto_app, howto_direction, howto_expect, howto_fit,
-    howto_group_number, howto_list_number, howto_short_name,
+    howto_group_list_prefix, howto_group_number, howto_list_number, howto_short_name,
     howto_port,
     howto_id, howto_left_behind, howto_load, howto_lock, howto_mark_done, howto_matching, howto_reserve_step, howto_reserved, howto_save, howto_trial,
 )
@@ -1046,7 +1046,7 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
         # What goes before the new names is asked (owner, 27 Nov 2026, D-1092):
         # numbered like yours, nothing, or characters you type.
         kind, g_pre, t_pre = ob_pre(pre)
-        out["pre"], out["pre_offer"] = {"kind": kind, "group": g_pre, "list": t_pre}, {"group": howto_group_number(groups).strip(), "list": howto_list_number().strip()}
+        out["pre"], out["pre_offer"] = {"kind": kind, "group": g_pre, "list": t_pre}, {"group": howto_group_number(groups).strip(), "list": howto_group_list_prefix(howto_group_number(groups)).strip() or howto_list_number().strip()}
         group_prefix = howto_group_number(groups) if kind in ("num", None) else (g_pre + " " if g_pre else "")
         list_prefix = None if kind in ("num", None) else (t_pre + " " if t_pre else "")
         gname = howto_fit([base], prefix=group_prefix)

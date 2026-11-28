@@ -38,7 +38,7 @@ from status import (
     api_status_page, wan_peaks_summary, wan_uptime_summary,
 )
 from access import (
-    access_covers, access_local_rules, access_peer_sides, access_rule_text, access_sides, howto_app, howto_fit, howto_list_number,
+    access_covers, access_local_rules, access_peer_sides, access_rule_text, access_sides, howto_app, howto_fit, howto_group_list_prefix, howto_list_number,
     howto_reserved, howto_seen, howto_short_name,
 )
 from connections import connections_details, connections_guess, details_load
@@ -4079,6 +4079,10 @@ def patterns_list_name(gname, tail):
     for name in lists:
         if name == base or howto_short_name(name) == base:
             return name
+    # Its group's number (owner, 28 Nov 2026: T## = G##, "T14 TP-Link Allow List" for G14).
+    pre = howto_group_list_prefix(gname)
+    if pre:
+        return howto_fit([howto_short_name(gname)], tail=tail, prefix=pre)
     with patterns_names_lock:
         try:
             given = policy_read_json(PATTERNS_NAMES_FILE) or {}

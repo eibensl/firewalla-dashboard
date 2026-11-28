@@ -2135,6 +2135,26 @@ def howto_list_rule_name(on_name, list_name):
     return howto_fit([on_name], tail=f"to {what}" if what else "")
 
 
+def howto_group_list_prefix(name):
+    """"T14 " for a group named "G14 …" (owner, 28 Nov 2026: a list for a
+    group carries its group's number, T## = G##); "" otherwise."""
+    m = re.match(r"^[Gg](\d{2,3})\b", str(name or ""))
+    return f"T{m.group(1)} " if m else ""
+
+
+def howto_unit_list_prefix(unit, groups=None):
+    """The number a list of this unit's gets: its group's, for a group or a
+    client in a group; "" when it has none."""
+    pre = howto_group_list_prefix((unit or {}).get("name"))
+    if pre or (unit or {}).get("kind") == "group":
+        return pre
+    mac = str((unit or {}).get("id") or "").upper()
+    for g in (groups or access_sides()[1]).values():
+        if mac and mac in {str(m).upper() for m in g.get("members") or []}:
+            return howto_group_list_prefix(g.get("name"))
+    return ""
+
+
 def howto_list_number(taken=()):
     """"T11 " when most of your lists are numbered that way (T01 ... T10):
     the next number, with the same letters and width. "" otherwise."""
@@ -2173,7 +2193,9 @@ def howto_own_list_name(unit, dst_picked, dsts, taken=(), groups=None, prefix=No
     what = (howto_short_name(whole.get("name")) if whole else howto_short_name(dst_picked[0]["name"]) if len(dst_picked) == 1
             else howto_short_name(dsts[0]["name"]) if len(dsts) == 1 else f"{len(dsts)} clients")
     # prefix: what goes in front, as Client Onboarding asked (D-1092); None = numbered like your lists.
-    base = name = howto_fit([what, howto_short_name(unit["name"])], joiner=" ", prefix=howto_list_number(taken) if prefix is None else prefix)
+    # Numbered by its group (T## = G##, owner 28 Nov 2026), else after your other lists.
+    prefix = (howto_unit_list_prefix(unit, groups) or howto_list_number(taken)) if prefix is None else prefix
+    base = name = howto_fit([what, howto_short_name(unit["name"])], joiner=" ", prefix=prefix)
     used = {str(tl.get("name") or "").strip().lower() for tl in msp["lists"].values()} | {str(n).strip().lower() for n in taken}
     n = 2
     while name.strip().lower() in used:
@@ -2750,7 +2772,20 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
             decided.setdefault(str(r["deciding"].get("pid")), []).append(b)
     deciding = set(decided)
     gname = g.get("name") or str(gid)
-    new_name = howto_fit([gname, srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ")
+    # The new group gets the next G number and its lists the same T number
+    # (owner, 28 Nov 2026: T## = G##; it was "G03 PC Stacy .6 - …", a second G03).
+    gnum = howto_group_number(groups)
+    new_name = howto_fit([howto_short_name(gname), srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ", prefix=gnum)
+    tpre = howto_group_list_prefix(new_name)
+    unnumbered = lambda n: re.sub(r"^[A-Za-z]{1,2}\d{2,3}\s+", "", str(n or ""))
+    given = set()   # the lists this plan names: two copies of "T03 Cams" and "T07 Cams" would both be "T31 Cams - …"
+
+    def unique(n):
+        base, k = n, 2
+        while n.lower() in given:
+            n, k = howto_fit([base[:HOWTO_NAME_MAX - 1 - len(str(k))]], tail=str(k)), k + 1
+        given.add(n.lower())
+        return n
     ngid = "new-own"
     ref = {"kind": "group", "id": ngid, "name": new_name}
     asked = howto_asked_set(port, suffix)
@@ -2823,7 +2858,7 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
             # (28 Nov 2026: these were kept under "lines", the name that holds what
             # you asked for, so the new Allow list below was written with the lines
             # of the last list copied here.)
-            lname = howto_fit([tl.get("name") or "List", srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ")
+            lname = unique(howto_fit([unnumbered(tl.get("name")) or "List", srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ", prefix=tpre))
             steps += howto_list_copy_steps(r, lname, copied, new_name)
             copy = {**copy, "sim_targets": copied}
         elif pid in deciding:
@@ -2838,7 +2873,7 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
                 st["untried"] = HOWTO_UNTRIED_INTERNET
     if act == "allow":
         # What was asked, for the new group only: a target list of B + an Allow On it.
-        lname = howto_fit([list_name or "List", srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ")
+        lname = unique(howto_fit([unnumbered(list_name) or "List", srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ", prefix=tpre))
         steps = list(prereq) + steps
         steps.append({"title": f"Create the target list \"{lname}\"",
                       "msp": {"path": ["Target Lists", "Create Target List"], "fields": [["List Name", lname, lname], ["Category", "Private", None],
@@ -3638,7 +3673,8 @@ def howto_keep_steps(fix, todo, sides, groups, suffix, asked=frozenset(), want="
         uname = (groups.get(uid) or {}).get("name") or uid if kind == "group" else sides[uid]["name"]
         lines = list(dict.fromkeys(f"{ip}{end}" for y in ys for end in howto_keep_ends(opened.get(y["mac"]), suffix)
                                    for ip in howto_addresses(y)[0]))
-        lname = howto_fit([uname, ys[0]["name"]], " from ", f"+{len(ys) - 1}" if len(ys) > 1 else "", prefix="Keep ")
+        lname = howto_fit([uname, ys[0]["name"]], " from ", f"+{len(ys) - 1}" if len(ys) > 1 else "",
+                          prefix=howto_unit_list_prefix({"kind": kind, "id": uid, "name": uname}, groups) + "Keep ")
         have = {(st.get("watch") or {}).get("mac") for st in fix["steps"] if (st.get("watch") or {}).get("kind") == "reserved"}
         for y in ys:
             if y.get("ip") and not howto_addresses(y)[1] and y["mac"] not in have:
@@ -4502,8 +4538,11 @@ def howto_renumber_lists(steps, earlier):
     list of the same name is the same list (the rows share it) and is left."""
     taken = howto_new_lists(earlier)
     number = lambda name: (re.match(r"^([A-Za-z]{1,2}\d{2,3})\s", name) or [None, None])[1]
+    # A group's number is shared by its lists on purpose (T## = G##): never moved.
+    made = [m.group(1) for s in list(earlier) + list(steps) for m in [re.search(r'Make a group "([^"]+)"', str(s.get("title") or ""))] if m]
+    group_numbers = {howto_group_list_prefix(n).strip() for n in [g.get("name") for g in access_sides()[1].values()] + made} - {""}
     for name in howto_new_lists(steps):
-        if name in taken or not number(name) or number(name) not in {number(t) for t in taken}:
+        if name in taken or not number(name) or number(name) in group_numbers or number(name) not in {number(t) for t in taken}:
             taken.append(name)
             continue
         new = howto_list_number(taken) + name[len(number(name)) + 1:]
