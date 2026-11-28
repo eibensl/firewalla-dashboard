@@ -242,6 +242,7 @@
             } else c.innerHTML = linkRules(html);
             c.viewShown = view;
             c.dataset.viewHtml = html;
+            helpSections(c);   // a redraw takes the section ?s off: put them back
             // The hovered part's lit / dimmed look goes back on before the
             // page is measured: measured first, the new map is drawn
             // undimmed and fades again at every redraw (a strobe).
@@ -1658,7 +1659,7 @@
         const page = pages.find(p => p.id === pageId);
         $("pageTitle").textContent = page.label;
         $("pageSubtitle").textContent = page.subtitle;
-        pageHint();
+        pageHelp();
         showSite();
         renderNav();   // the active heading names this page
         if (!samePage) $("canvasScroller").scrollTo(0, 0);
@@ -2387,10 +2388,9 @@
         if ($("infoDialog").open) $("infoDialog").close();
         navPopOpen = null;
         renderNav();
-        if (again) tourSave({ ...tourMemo(), hints: {} });   // taken again: the page hints show again too
+        if (again) tourSave({ ...tourMemo(), hints: {} });   // taken again: each page's ? glows again too
         tour.stops = (window.DashboardCards.tourStops || []).filter(s => !s.targets || tourParts(s).length);
         tour.at = 0;
-        $("pageHint").hidden = true;
         // A hidden menu (Hide Menu) or a phone's folded one slides out for
         // the tour, or every stop would light a part that is off screen
         // (27 Nov 2026); tourEnd puts it back. Drawn again once it has slid.
@@ -2409,7 +2409,7 @@
         // Never older than the setup's Finish, so a PC clock behind the NAS's
         // doesn't start the tour once more (27 Nov 2026).
         tourSave({ ...tourMemo(), done: Math.max(Date.now() / 1000, Number(state.data?.setup_done_at) || 0) });
-        pageHint();
+        pageHelp();
     }
 
     function tourDraw() {
@@ -2465,18 +2465,53 @@
         if (data.setup_done_at && data.setup_done_at > (tourMemo().done || 0) && !$("infoDialog").open) tourStart();
     }
 
-    // The page's first-visit line (only once the tour was taken or skipped in this browser).
-    function pageHint() {
-        const memo = tourMemo(), text = (window.DashboardCards.pageHints || {})[state.page], box = $("pageHint");
-        const show = !!text && !!memo.done && !(memo.hints || {})[state.page] && tour.at < 0;
-        box.hidden = !show;
-        if (show) box.innerHTML = `<span><b>First time here:</b> ${F.esc(text)}</span><button type="button" class="btn small" data-hint-got>Got It</button>`;
+    // Help (owner, 27 Nov 2026, D-1112; it replaced the first-visit line): the
+    // circled ? after the page's title opens its help (help.js): brief bullets
+    // on what the page is for. It glows on a page you haven't opened it on,
+    // once the tour was taken or skipped (per browser; Take the Tour Again
+    // makes them glow again).
+    function pageHelp() {
+        const bullets = (window.DashboardHelp?.pages || {})[state.page], btn = $("pageHelp"), memo = tourMemo();
+        btn.hidden = !bullets;
+        btn.classList.toggle("help-new", !!bullets && !!memo.done && !(memo.hints || {})[state.page] && tour.at < 0);
     }
-    $("pageHint").addEventListener("click", e => {
-        if (!e.target.closest("[data-hint-got]")) return;
+    function openHelp(title, bullets) {
+        $("infoTitle").textContent = title;
+        $("infoBody").innerHTML = `<ul class="help-list">${bullets.map(b => `<li>${F.esc(b)}</li>`).join("")}</ul>`;
+        if (!$("infoDialog").open) $("infoDialog").showModal();
+    }
+    // Section help (D-1113): a ? after each section heading that has help on
+    // this page, matched by the heading's own text (its first words, before
+    // any count or note inside it).
+    function helpSections(root) {
+        const mine = (window.DashboardHelp?.sections || {})[state.page];
+        if (!mine) return;
+        root.querySelectorAll("h2, h3").forEach(h => {
+            const text = (h.firstChild?.nodeType === Node.TEXT_NODE ? h.firstChild.textContent : "").trim();
+            if (!mine[text] || h.querySelector(".help-q")) return;
+            const b = document.createElement("button");
+            Object.assign(b, { type: "button", className: "help-q help-sec", textContent: "?" });
+            b.dataset.helpSection = text;
+            b.setAttribute("aria-label", `How to use ${text}`);
+            b.dataset.tip = "How to use this section";
+            h.appendChild(b);
+        });
+    }
+    canvas().addEventListener("click", e => {
+        const b = e.target.closest?.("[data-help-section]");
+        if (!b) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const text = b.dataset.helpSection, bullets = ((window.DashboardHelp?.sections || {})[state.page] || {})[text];
+        if (bullets) openHelp(`${text.replace(/^\d+ · /, "")}: How To Use It`, bullets);
+    });
+    $("pageHelp").addEventListener("click", () => {
+        const page = pages.find(p => p.id === state.page), bullets = (window.DashboardHelp?.pages || {})[state.page];
+        if (!page || !bullets) return;
+        openHelp(`${page.label}: What This Page Is For`, bullets);
         const memo = tourMemo();
         tourSave({ ...memo, hints: { ...(memo.hints || {}), [state.page]: 1 } });
-        pageHint();
+        pageHelp();
     });
 
     // refresh: redraw the current page now (a view's own extra fetch landed).

@@ -730,8 +730,17 @@ body.nav-collapsed #navFoot { margin-top: auto; }
 .message { margin: 10px 20px 0; padding: 8px 12px; border-radius: 6px; font-size: 13px; }
 .message[hidden] { display: none; }
 /* A page's first-visit line (after the guided tour, D-1078). */
-.page-hint { margin: 10px 20px 0; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--inset); font-size: 13px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.page-hint[hidden] { display: none; }
+/* Help (D-1112): the circled ? after the page title, and its pop-up's bullets */
+.title-row { display: flex; align-items: center; gap: 10px; }
+.help-q { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 1.5px solid var(--accent); background: transparent; color: var(--accent);
+          font: 700 13px/1 inherit; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; padding: 0; }
+.help-q[hidden] { display: none; }
+.help-q:hover { background: var(--accent); color: var(--bg, #000); }
+.help-q.help-new { animation: help-glow 1.6s ease-in-out infinite; }
+@keyframes help-glow { 0%, 100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .help-q.help-new { animation: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 45%, transparent); } }
+.help-q.help-sec { width: 18px; height: 18px; font-size: 11px; margin-left: 8px; vertical-align: middle; }
+.help-list { margin: 4px 0 0; padding-left: 20px; display: grid; gap: 6px; max-width: 560px; }
 /* Guided tour (D-1078): the lit part of the menu, everything else dimmed, one card beside it. */
 .tour { position: fixed; inset: 0; z-index: 300000; }
 .tour[hidden] { display: none; }
@@ -2192,7 +2201,6 @@ details.tf-group > summary::-webkit-details-marker { display: none; }
 .lc-facts dd { margin: 0; overflow-wrap: anywhere; }
 .lc-steps { margin: 0; padding-left: 20px; }
 .lc-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.lc-what { margin: 0 0 6px; padding-left: 18px; }
 .lc-declined { margin-top: 10px; } .lc-declined > summary { cursor: pointer; }
 .lc-no { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0; }
 /* Target Lists › Lines: a line, an address and a list of ports have nowhere to break, so the table couldn't narrow and ran

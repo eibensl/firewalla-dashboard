@@ -2955,7 +2955,7 @@
             if (action === "lc-run") return post("/api/list-check/run", {});
             if (action === "lc-decline") { const [what, id] = String(value).split(/\|(.*)/s); return post("/api/list-check/decline", { id, offer: what === "offer" }); }
             // ▸ Steps, their tabs and Print Steps (shared with Show Me How).
-            if (["saved-steps", "saved-tab", "print-steps", "hw-how"].includes(action)) { await hwStepAction(action, value, {}); return null; }
+            if (["saved-steps", "saved-tab", "print-steps"].includes(action)) { await hwStepAction(action, value, {}); return null; }
             return null;
         },
         render(data, ctx) {
@@ -3001,14 +3001,9 @@
                 </article>`;
             };
             const lcToDo = (lc?.items || []).filter(x => !x.declined), lcDeclined = (lc?.items || []).filter(x => x.declined);
-            const lcBox = `<section class="st-box" id="tl-check"><div class="st-head"><h2>List Check</h2><a href="#" class="pl-how" data-view-action="hw-how" data-value="lc">ⓘ What It Checks</a>
+            const lcBox = `<section class="st-box" id="tl-check"><div class="st-head"><h2>List Check</h2>
                     <span class="small muted">${lc ? `checked ${F.dateTime(lc.at)} · looks again every minute` : "the first check comes a few minutes after a restart"}
                         ${btn("plain", "lc-run", "", "Check Now", "Reads your lists from your MSP again, then checks (they are otherwise read every 5 minutes)")}</span></div>
-                ${hwHow.has("lc") ? `<ul class="small muted lc-what">
-                    <li>A target list holds addresses, not clients, so it doesn't follow clients that come and go.</li>
-                    <li><b>Leftover Lines:</b> an address no client has any more is still in a list. A client that gets it later gets that access.</li>
-                    <li><b>Not In The List:</b> a client whose group mates are in a list while it isn't (often one that joined later).</li>
-                    <li><b>Shared List:</b> rules on more than one group or client use the list, so a change for one changes the others. Each should have a list of its own.</li></ul>` : ""}
                 ${!lc ? "" : !lc.items.length ? `<div class="small good">Every list is in step with your clients.</div>` : `
                     ${lcToDo.length ? `<div class="small muted">Each box is one job on its own. The numbered steps inside a box belong together: do them in order. A box goes by itself once its list or rule is put right.</div>
                         <h3>To Do <span class="small muted">· ${F.count(lcToDo.length)}</span></h3>${lcToDo.map(lcItem).join("")}` : `<div class="small good">Nothing to do.</div>`}
@@ -3370,13 +3365,6 @@
     // with Change), the Firewalla gear and the non-Firewalla links between
     // it, and how much traffic history the router keeps. Read only.
     const AS_TONE = { Full: "good", Partial: "warn", Hidden: "bad", Ask: "warn", "Not Seen Yet": "muted" };
-    const AS_MEANS = {
-        Full: "On Firewalla gear end to end: VqLAN, Isolation and Allowed Devices work between clients on the same network, and rules between networks and to the internet.",
-        Partial: "On a non-Firewalla switch or AP: VqLAN, Isolation and Allowed Devices don't work between it and clients on the same gear and network. Rules between networks and to the internet still do.",
-        Hidden: "Behind another router: Firewalla sees one address for all of them, so no rule can be made per client.",
-        Ask: "Not reported by any Firewalla AP or switch: answer the question about it.",
-        "Not Seen Yet": "Offline since the check started, or online for less than 10 minutes and not yet reported.",
-    };
     const asWhere = p => !p ? "--" : p.kind === "wifi" ? `${p.gear} · ${p.ssid || "Wi-Fi"}${p.band ? ` (${String(p.band).replace("g", " GHz").replace("2 GHz", "2.4 GHz")})` : ""}`
         : p.kind === "wired" ? `${p.gear} · port ${p.port}` : p.kind === "vpn" ? `VPN (${p.gear})` : p.gear || "--";
     const asHow = new Set();
@@ -3567,11 +3555,8 @@
                         : a.offer?.state === "later" ? `Ask Me Later: asked again ${F.dateTime(a.offer.ask_after)}` : "not started"}</span></div>
                     <div class="as-offer">${AS_OFFER_TEXT}</div>
                     <div class="lc-acts">${btn("pl-act blue", "as-offer", "yes", "Run Assessment", "Start the assessment: its findings show here and count in Needs You.")}</div></section>`}
-                <section class="st-box"><div class="st-head"><h2>Enforcement Levels</h2><a href="#" class="pl-how" data-view-action="as-how" data-value="levels">ⓘ What They Mean</a>
+                <section class="st-box"><div class="st-head"><h2>Enforcement Levels</h2>
                     <span class="small muted">${histDays != null ? F.esc(h.text || "") + (h.checked_at ? ` · checked ${F.dateTime(h.checked_at)}` : "") : "Router history: checked once a day"}</span></div>
-                    ${asHow.has("levels") ? `<ul class="small muted lc-what">${Object.entries(AS_MEANS).map(([k, v]) => `<li><b>${F.esc(k)}:</b> ${F.esc(v)}</li>`).join("")}
-                        <li>A router behind the Firewalla can't be found from the maker (TP-Link makes routers and smart plugs) or Firewalla's device type, so <b>Hidden</b> comes only from your answer.</li>
-                        <li>No router rule ever sees two clients on the same network talking, on Firewalla gear or not (tested 16 Nov 2026): between them only VqLAN, Isolation and Allowed Devices decide.</li></ul>` : ""}
                     <div class="small muted">Between clients on the same network, only Firewalla's switches and access points can enforce VqLAN, Isolation and Allowed Devices. This page finds where each client is, so the assessment never recommends something that can't work there.</div></section>
                 <section class="st-box"><div class="st-head"><h2>Your Equipment</h2><span class="small muted">pick each unit's picture for Topology · ${F.count(a.gear.length)} Firewalla units${(a.links || []).length ? ` · ${F.count(a.links.length)} non-Firewalla link${a.links.length === 1 ? "" : "s"}` : ""}</span></div>
                     <div class="al-hist-wrap"><table class="cl-table" data-export="asGear"><thead><tr><th>Name</th><th>Kind</th><th>Connects To</th><th>Picture</th></tr></thead><tbody>${gearRows}</tbody></table></div>
@@ -6041,10 +6026,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // Settings → Theme (owner, 19 Nov 2026, D-680; Sci-Fi 20 Nov): Sci-Fi,
     // Dark or Light, saved on the NAS for every browser. Each choice shows a small preview drawn in
     // that theme's own colours (the swatch carries data-theme).
-    // Settings → Guided Tour (D-1078): the tour again, and with it each page's first-visit line.
+    // Settings → Guided Tour (D-1078): the tour again, and with it each page's ? glows again (D-1112).
     // No note under the title, like the cards beside it (D-1028, D-1033).
     const settingsTourBox = () => `<section class="st-box"><div class="st-head"><h2>Guided Tour</h2>${btn("plain", "tour-start", "1", "Take the Tour Again",
-        "A one-minute walk along the menu. Each page's first-visit line shows again afterwards.")}</div></section>`;
+        "A one-minute walk along the menu. Each page's ? (its help) glows again afterwards, until you open it.")}</div></section>`;
     function settingsThemeBox() {
         const T = window.FirewallaDashboard?.theme;
         if (!T) return "";
@@ -7181,7 +7166,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     const hwBack = f => /^#[\w-]/.test(String(f.back || "")) ? f.back : "";
     const hwGo = f => window.FirewallaDashboard.showPage(F.target("howto", f), "replace");
     let hwPage = null;
-    const hwHow = new Set();   // open "How this works" texts
     const hwOpenGroups = new Set();   // groups opened with ▸ in the A / B lists ("side|id")
 
     function hwPicker(side, cat, f) {
@@ -7659,10 +7643,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             onUnits && !d.extra_count && d.units.some(u => u.partly) ? `It goes on the group ${units}, which has no other clients today: anyone added later gets it too` : "",
             d.cut ? "Only the first 400 client pairs were checked" : "",
         ].filter(Boolean);
-        const how = hwHow.has("dir")
-            ? `<div class="small muted lt-note">Each way was tried out against your rules on the dashboard. Only the ways that change nothing you ticked in What Else This Changes are listed, the Recommended one first. Rules go On ${F.esc(units)}. Tick one, press its number to see the steps on the MSP website or the phone app, and press I'm Doing This: the dashboard then watches for each step and for the result. It never changes Firewalla itself.</div>` : "";
         return `${hwConditions(d)}${hwImpact(d, i, f)}
-            <section class="st-box"><div class="st-head"><h2>How To Make It True</h2><a href="#" class="pl-how" data-view-action="hw-how" data-value="dir">ⓘ How this works</a></div>${how}
+            <section class="st-box"><div class="st-head"><h2>How To Make It True</h2></div>
                 ${gate}
                 ${warn.length ? `<div class="hw-warn">${warn.map(w => `<div>⚠ ${F.esc(w)}</div>`).join("")}</div>` : ""}</section>`;
     }
@@ -7670,7 +7652,6 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     // page: f is that page's choices (the address on Show Me How, the open
     // panel on Policy). The new choices, or null when it isn't one of them.
     async function hwStepAction(action, value, f) {
-        if (action === "hw-how") { if (hwHow.has(value)) hwHow.delete(value); else hwHow.add(value); return f; }
         if (action === "fix") { const [i, id] = String(value).split("|"); f["fx" + i] = f["fx" + i] === id ? undefined : id; return f; }
         if (action === "hw-open") { const [i, id] = String(value).split(/\|(.*)/s); hwOpenOpts.set(value, !hwStepsOpen(value, f["fx" + i] === id)); return f; }
         if (action === "hw-more") { f["more" + value] = f["more" + value] ? undefined : 1; return f; }
@@ -7911,9 +7892,9 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 hwGo(f);
                 return null;
             }
-            if (["hw-how", "fix", "hw-open", "hw-more", "dc", "keep", "keep-all", "tab", "copy", "saved-steps", "saved-tab", "print-steps"].includes(action)) {
+            if (["fix", "hw-open", "hw-more", "dc", "keep", "keep-all", "tab", "copy", "saved-steps", "saved-tab", "print-steps"].includes(action)) {
                 const changed = await hwStepAction(action, value, f);
-                if (!["hw-how", "copy", "print-steps"].includes(action)) hwGo(changed);
+                if (!["copy", "print-steps"].includes(action)) hwGo(changed);
                 return null;
             }
             if (action === "hw-chg") { f.chg = f.chg === value ? undefined : value; hwGo(f); return null; }
