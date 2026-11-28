@@ -3958,7 +3958,8 @@ def patterns_own_list_ids(gname):
 # ------------------------------------------------
 PATTERNS_SHARED_CLOUDS = {"amazonaws.com", "cloudfront.net", "azure-devices.net", "azure.com", "azurewebsites.net", "windows.net",
                           "googleapis.com", "google.com", "gstatic.com", "akamai.net", "akamaiedge.net", "akamaihd.net",
-                          "edgekey.net", "fastly.net", "cloudflare.com", "cloudflare.net", "a2z.com"}
+                          "edgekey.net", "fastly.net", "cloudflare.com", "cloudflare.net"}
+# (a2z.com is Amazon's own device domain, not a shared cloud: *.a2z.com is fine. Owner, 28 Nov 2026, D-1174.)
 
 
 def patterns_whole_domain(line):
@@ -4022,6 +4023,35 @@ def patterns_list_lines(dests, macs=(), wide=True):
     return list(dict.fromkeys(sorted(exact) + [f"*.{w}" for w in sorted(wild)] + sorted(plain & reached)))
 
 
+def patterns_reached_under(macs, cloud):
+    """The names under a shared cloud the clients reached in a year."""
+    macs = [str(m).upper() for m in macs or []]
+    if not macs:
+        return []
+    try:
+        flush_internet_traffic()
+        with internet_traffic_connection() as connection:
+            return sorted({r[0] for t in ("internet_traffic_daily", "internet_traffic_hourly") for r in connection.execute(
+                f"SELECT DISTINCT LOWER(destination) FROM {t} WHERE device_mac IN ({','.join('?' * len(macs))}) AND LOWER(destination) LIKE ?",
+                (*macs, f"%.{cloud}"))})
+    except Exception as exc:
+        print("Internet Patterns cloud check:", exc)
+        return []
+
+
+def patterns_narrower(names, cloud):
+    """The narrowest lines that still cover what the clients used under a
+    shared cloud (D-1174): "*.<the name without its first part>" when that
+    is still inside the cloud (a1kf…-ats.iot.us-east-1.amazonaws.com ->
+    *.iot.us-east-1.amazonaws.com), else the name itself."""
+    out = set()
+    for n in names:
+        rest = n.partition(".")[2]
+        out.add(f"*.{rest}" if rest.endswith("." + cloud) else n)
+    # A line another one covers is dropped.
+    return sorted(l for l in out if not any(o != l and o.startswith("*.") and l.lstrip("*.").endswith(o[1:]) for o in out))
+
+
 def patterns_line_covers(name, lines):
     """Whether a list with these lines lets this name through: the exact
     line, or "*.<it or a parent>" (D-1172: a plain domain covers only
@@ -4059,6 +4089,17 @@ def patterns_rule_warnings(gid, gname):
         tl = lists.get(lid) or {}
         have = {str(x).split(",")[0].strip().lower() for x in tl.get("targets") or []}
         bare = sorted(l for l in have if patterns_whole_domain(l) and l not in PATTERNS_SHARED_CLOUDS and not patterns_line_held(f"*.{l}", have))
+        # A "*." on a shared cloud lets them reach all of it (owner, 28 Nov
+        # 2026, D-1174: T13 had *.amazonaws.com where its clients used only
+        # servers under iot.us-east-1.amazonaws.com).
+        for cloud in sorted(c for c in PATTERNS_SHARED_CLOUDS if f"*.{c}" in have):
+            g = next((g for g in (state.get("groups") or {}).get("groups") or [] if str(g.get("id")) == str(gid)), {})
+            used = patterns_narrower(patterns_reached_under(g.get("members") or [], cloud), cloud)
+            out.append({"pid": "", "list": tl.get("name"), "wide": f"*.{cloud}", "lines": used,
+                        "after": "Its clients can reach far more than they need until it is narrowed.",
+                        "text": f"{tl.get('name') or lid}: *.{cloud} lets its clients reach all of {cloud}, anyone's servers and storage there"
+                                + (f". They used only {', '.join(used)}: put {'that' if len(used) == 1 else 'those'} in its place on the MSP" if used
+                                   else f". They used nothing under it: take it out on the MSP")})
         if bare:
             out.append({"pid": "", "list": tl.get("name"), "lines": [f"*.{l}" for l in bare],
                         "text": f"{tl.get('name') or lid}: {', '.join(bare)} let through only {'that exact name' if len(bare) == 1 else 'those exact names'}, "
@@ -4762,7 +4803,7 @@ def patterns_needs_publish(now=None):
         macs = [str(m).upper() for m in g["members"]]
         if patterns_replace_switch(st, gid, patterns_dap_cover(macs)[0])["on"]:
             for w in patterns_rule_warnings(gid, g.get("name") or gid):
-                items.append({"kind": "rule", "group": gid, "group_name": g.get("name"), "pid": w["pid"], "text": w["text"], "at": now})
+                items.append({"kind": "rule", "group": gid, "group_name": g.get("name"), "pid": w["pid"], "text": w["text"], "after": w.get("after"), "at": now})
         since = st["list_in"].get(gid)
         if not since:
             continue

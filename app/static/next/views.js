@@ -8722,7 +8722,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ${(r.checks || []).map(c => `<tr><td class="${PT_CHECK[c.ok][1]}">${PT_CHECK[c.ok][0]}</td><td class="nowrap"><b>${F.esc(c.title)}</b></td><td class="pt-ready-text">${F.esc(c.text)}</td></tr>`).join("")}
             </tbody></table>`;
         const listed = ["list_in", "watching"].includes(r.stage);
-        const warn = (r.warnings || []).map(w => `<div class="small bad">! ${F.esc(w.text)}. Its clients may be cut off until it is fixed.</div>`).join("")
+        const warn = (r.warnings || []).map(w => `<div class="small bad">! ${F.esc(w.text)}. ${F.esc(w.after || "Its clients may be cut off until it is fixed.")}</div>`).join("")
             // Lines a wider *. line already covers (D-1173): optional, never a Needs You.
             + (r.tidy || []).map(x => `<div class="small muted">Not needed on ${F.esc(x.list)}: ${x.lines.map(l => `<code>${F.esc(l)}</code>`).join(", ")}. A <code>*.</code> line on it already covers ${x.lines.length === 1 ? "it" : "them"}; taking ${x.lines.length === 1 ? "it" : "them"} out is optional.</div>`).join("");
         if (!listed) return `<section class="st-box">${head}${ptStepper(r.stage)}${warn}
@@ -8846,7 +8846,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const items = needs?.items || [];
         if (!items.length) return "";
         const others = [...new Set(items.filter(x => x.group !== gid).map(x => x.group_name))];
-        const line = x => x.kind === "rule" ? `<li class="bad"><b>${F.esc(x.group_name)}:</b> ! ${F.esc(x.text)}. Its clients may be cut off until it is fixed. ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
+        const line = x => x.kind === "rule" ? `<li class="bad"><b>${F.esc(x.group_name)}:</b> ! ${F.esc(x.text)}. ${F.esc(x.after || "Its clients may be cut off until it is fixed.")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
             : x.kind === "tried"
             ? `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.dest)}${x.owner ? ` (${F.esc(x.owner)})` : ""} was blocked by its list · ${F.count(x.devices.length)} client${x.devices.length === 1 ? "" : "s"} tried it, first ${F.dateTime(x.at)}
                 · ${btn("plain", "pt-retain", JSON.stringify([x.group, [x.dest], true]), "Retain", "Add it to the group's list: a Show Me How appears under Tried But Not Allowed")} ${btn("plain", "pt-keep", JSON.stringify([x.group, x.dest, "keep"]), "Keep Blocked", "It may stay blocked")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
