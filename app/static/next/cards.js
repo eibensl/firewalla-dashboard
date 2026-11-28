@@ -684,12 +684,15 @@
             const wifi = (data.wifi_stations || {})[mac];
             const wired = (data.wired_clients || {})[mac];
             const isWifi = wifi && wifi.connection_type === "wifi";
+            // Not reported by Firewalla gear, but placed by your answer on Network Assessment (28 Nov 2026).
+            const answered = !isWifi && !wired ? (data.answered_places || {})[mac] : null;
             return {
                 device, mac,
                 name: device.name || device.ip || mac,
                 network: D.networkName(data, device.interface_uuid),
                 status: device.stale ? "stale" : device.online ? "online" : "offline",
-                connection: isWifi ? "wifi" : wired ? "wired" : "unresolved",
+                connection: isWifi ? "wifi" : wired ? "wired" : answered ? answered.connection : "unresolved",
+                answeredPlace: answered ? answered.label : null,
                 ap: isWifi ? wifi.ap_name : null,
                 band: isWifi ? wifi.band : null,
                 ssid: isWifi ? wifi.ssid : null,

@@ -2846,9 +2846,10 @@
             cell: r => r.network !== "--" ? F.go(F.esc(r.network), F.target(page, { network: r.network })) : "--" };
         const groups = { key: "groups", label: "Groups", sort: r => r.groups[0]?.name || "~", csv: r => r.groups.map(g => g.name).join("; "),
             cell: r => r.groups.length ? r.groups.map(g => `<a href="#" data-group="g${F.esc(g.id)}">${F.esc(g.name)}</a>`).join(", ") : `<span class="muted">--</span>` };
-        const via = { key: "via", label: "Connected Via", sort: r => r.ap || r.switchName || "~", csv: r => r.ap ? `${r.ap} ${F.band(r.band)} ${r.rssi ?? ""} dBm` : r.switchName ? `${r.switchName} port ${r.port}` : "",
+        const via = { key: "via", label: "Connected Via", sort: r => r.ap || r.switchName || r.answeredPlace || "~", csv: r => r.ap ? `${r.ap} ${F.band(r.band)} ${r.rssi ?? ""} dBm` : r.switchName ? `${r.switchName} port ${r.port}` : r.answeredPlace || "",
             cell: r => r.ap ? `${F.go(F.esc(r.ap), F.target("wifi", { ap: r.ap }))} · ${F.band(r.band)} · <span class="${signalTone(r.rssi, -60, -70)}">${r.rssi ?? "--"} dBm</span>`
-                : r.switchName ? `${F.go(F.esc(r.switchName), F.target("wired", { switch: r.switchName }))} · port ${F.esc(r.port)}` : `<span class="muted">${r.connection === "unresolved" ? "not resolved" : "--"}</span>` };
+                : r.switchName ? `${F.go(F.esc(r.switchName), F.target("wired", { switch: r.switchName }))} · port ${F.esc(r.port)}`
+                : r.answeredPlace ? `<span class="muted">${F.esc(r.answeredPlace)}</span>` : `<span class="muted">${r.connection === "unresolved" ? "not resolved" : "--"}</span>` };
         const data24 = { key: "data", label: "Data, 24 h ↓ / ↑", num: true, desc: true, sort: r => r.data24, csv: r => `${r.down} / ${r.up}`,
             cell: r => r.data24 ? `${F.bytes(r.down)} / ${F.bytes(r.up)}` : `<span class="muted">--</span>` };
         // Reserved: green dot = its address is the reserved one; yellow =
@@ -2884,7 +2885,9 @@
             return [name, pick("type"), pick("maker"), pick("model"), guess, mac, net];
         }
         if (tab === "wifi") return [name,
-            { key: "ap", label: "Access Point", sort: r => r.ap || "~", csv: r => r.ap, cell: r => F.go(F.esc(r.ap || "--"), F.target("wifi", { ap: r.ap })) },
+            { key: "ap", label: "Access Point", sort: r => r.ap || r.answeredPlace || "~", csv: r => r.ap || r.answeredPlace,
+                cell: r => r.ap ? F.go(F.esc(r.ap), F.target("wifi", { ap: r.ap }))
+                    : r.answeredPlace ? `<span class="muted" data-tip="No Firewalla access point reports this client: this is your answer on Network Assessment">${F.esc(r.answeredPlace)}</span>` : "--" },
             { key: "ssid", label: "SSID", sort: r => r.ssid || "", csv: r => r.ssid, cell: r => F.esc(r.ssid || "--") },
             { key: "band", label: "Band · Ch", sort: r => (r.band || "") + String(r.channel).padStart(3, "0"), csv: r => `${F.band(r.band)} ${r.channel ?? ""}`, cell: r => `${F.band(r.band)} · ${r.channel ?? "--"}` },
             { key: "std", label: "Standard", sort: r => r.standard, csv: r => r.standard, cell: r => F.esc(r.standard) },
@@ -2894,7 +2897,8 @@
                 cell: r => `${D.linkText(r.link)} <span class="muted">· ${r.link.streams || "--"}</span>` },
             live];
         if (tab === "wired") return [name, ip, reserved, mac, net,
-            { key: "switch", label: "Switch", sort: r => r.switchName || "~", csv: r => r.switchName, cell: r => r.switchName ? F.go(F.esc(r.switchName), F.target("wired", { switch: r.switchName })) : "--" },
+            { key: "switch", label: "Switch", sort: r => r.switchName || r.answeredPlace || "~", csv: r => r.switchName || r.answeredPlace, cell: r => r.switchName ? F.go(F.esc(r.switchName), F.target("wired", { switch: r.switchName }))
+                : r.answeredPlace ? `<span class="muted" data-tip="No Firewalla switch reports this client: this is your answer on Network Assessment">${F.esc(r.answeredPlace)}</span>` : "--" },
             { key: "port", label: "Port", num: true, sort: r => Number(r.port) || 0, csv: r => r.port, cell: r => F.esc(r.port || "--") },
             { key: "speed", label: "Link Speed", num: true, desc: true, sort: r => r.linkSpeed || 0, csv: r => r.linkSpeed, cell: r => F.linkSpeed(r.linkSpeed) },
             { key: "vlan", label: "VLAN", num: true, sort: r => r.vlan ?? -1, csv: r => r.vlan, cell: r => F.esc(r.vlan ?? "--") },

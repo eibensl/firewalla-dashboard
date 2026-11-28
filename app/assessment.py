@@ -95,7 +95,8 @@ ASSESSMENT_CHOICES = {
     "unplaced": [("fw_switch", "Plugged Into a Firewalla Switch", "Full"),
                  ("fw_wifi", "On Firewalla Wi-Fi", "Full"),
                  ("router_port", "Plugged Straight Into the Router", "Full"),
-                 ("switch", "Through a Non-Firewalla Switch or AP", "Partial"),
+                 ("switch", "Through a Non-Firewalla Switch", "Partial"),
+                 ("ap", "On a Non-Firewalla Wi-Fi Access Point", "Partial"),
                  ("router", "Behind Another Router", "Hidden")],
     "gear_link": [("bridge", "A Powerline or Unmanaged Switch, Only Firewalla Gear On It", None),
                   ("switch", "A Non-Firewalla Switch or AP That Has Clients Too", None)],
@@ -103,6 +104,20 @@ ASSESSMENT_CHOICES = {
                     ("router", "Another Router", None),
                     ("client", "One Client", None)],
 }
+
+
+# A client no Firewalla switch or AP reports, placed by your answer: Wired
+# Clients (its Switch column) or WiFi Clients (its Access Point column) list
+# it with the answer (owner, 28 Nov 2026: a client answered "Through a
+# Non-Firewalla Switch or AP" was on no client table; the same for one on
+# another maker's access point). state["answered_places"] = {mac: {answer,
+# connection, label}}. Before 28 Nov "switch" was "Switch or AP": an AP
+# answered then reads as a switch until it is answered again.
+ASSESSMENT_PLACE_WORDS = {"router_port": ("wired", "Router port (your answer)"), "switch": ("wired", "Non-Firewalla switch (your answer)"),
+                          "router": ("wired", "Behind another router (your answer)"),
+                          "fw_switch": ("wired", "Firewalla switch, port not reported (your answer)"),
+                          "ap": ("wifi", "Non-Firewalla access point (your answer)"),
+                          "fw_wifi": ("wifi", "Firewalla Wi-Fi, access point not reported (your answer)")}
 
 
 def assessment_load():
@@ -232,6 +247,7 @@ def assessment_build(st):
     # Every client.
     now = time.time()
     clients = []
+    answered_places = {}
     for d in state.get("devices") or []:
         mac = up(d.get("mac"))
         if not mac or mac in gear_macs or "FIREWALLA" in up(d.get("vendor")):
@@ -271,11 +287,16 @@ def assessment_build(st):
             choice = ask(qid, "unplaced", f"How Is {row['name']} Connected?",
                          "It is online, but no Firewalla access point or switch reports it." + (" The switches see it on more than one port." if mac in ambiguous else ""))
             row.update(level=choice[2] if choice else "Ask", why=(f"{choice[1]} (your answer)" if choice else "Not reported by any Firewalla access point or switch"), ask=qid)
+            if choice and choice[0] in ASSESSMENT_PLACE_WORDS:
+                connection, label = ASSESSMENT_PLACE_WORDS[choice[0]]
+                answered_places[mac] = {"answer": choice[0], "connection": connection, "label": label}
         else:
             row.update(level="Not Seen Yet", why="Offline, and not seen on Firewalla gear since this check started")
         if place and not row["online"]:
             row["why"] += " (where it was last seen)"
         clients.append(row)
+
+    state["answered_places"] = answered_places   # a finished copy, for the Clients pages
 
     # VPN clients: their traffic always goes through the router.
     for peers in (state.get("vpn_peers") or {}).values():
