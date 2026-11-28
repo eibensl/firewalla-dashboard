@@ -3940,13 +3940,64 @@ def patterns_own_list_ids(gname):
     return {lid for lid, tl in (msp.get("lists") or {}).items() if str(tl.get("name") or "") == name}
 
 
+# ------------------------------------------------
+# A target list's domain line matches only that exact name (owner, 28 Nov
+# 2026, D-1172: G10's cameras reached no new relay server with tplinknbu.com
+# on its list; adding *.tplinknbu.com made remote video work). The servers
+# under a domain need "*.<domain>" as well. Show Me How writes both for a
+# whole domain (the name a maker registered, tplinknbu.com), never for a
+# shared cloud (*.amazonaws.com would be all of Amazon's cloud).
+# ------------------------------------------------
+PATTERNS_SHARED_CLOUDS = {"amazonaws.com", "cloudfront.net", "azure-devices.net", "azure.com", "azurewebsites.net", "windows.net",
+                          "googleapis.com", "google.com", "gstatic.com", "akamai.net", "akamaiedge.net", "akamaihd.net",
+                          "edgekey.net", "fastly.net", "cloudflare.com", "cloudflare.net", "a2z.com"}
+
+
+def patterns_whole_domain(line):
+    """True for a domain a maker registered (tplinknbu.com, ecowitt.net,
+    example.co.uk): the line that is meant to cover its servers."""
+    s = str(line or "").strip().lower()
+    if not s or s.startswith("*") or "," in s or "/" in s or dest_is_address(s) or "." not in s:
+        return False
+    parts = s.split(".")
+    if len(parts) == 2:
+        return True
+    return len(parts) == 3 and len(parts[2]) == 2 and parts[1] in ("co", "com", "net", "org", "gov", "ac", "edu")
+
+
+def patterns_list_lines(lines):
+    """A list's lines with "*.<domain>" after each whole domain (D-1172)."""
+    out = []
+    for l in lines:
+        out.append(l)
+        if patterns_whole_domain(l) and l.lower() not in PATTERNS_SHARED_CLOUDS:
+            out.append(f"*.{l.lower()}")
+    return list(dict.fromkeys(out))
+
+
+def patterns_line_covers(name, lines):
+    """Whether a list with these lines lets this name through: an exact line,
+    or "*.<parent>" (D-1172: a plain domain covers only itself)."""
+    name = str(name or "").lower()
+    return name in lines or any(l.startswith("*.") and name.endswith(l[1:]) for l in lines)
+
+
 def patterns_rule_warnings(gid, gname):
     """Rules that look like the group's allow list but aren't set up as one
     (owner, 28 Nov 2026: G13's Allow rule was On All Devices and G23's used
-    Rachio's list; both groups were blocked until it was fixed)."""
+    Rachio's list; both groups were blocked until it was fixed), and a whole
+    domain on its list without "*.<domain>" (D-1172)."""
     own = patterns_own_list_ids(gname)
     lists = msp.get("lists") or {}
     out = []
+    for lid in sorted(own):
+        tl = lists.get(lid) or {}
+        have = {str(x).split(",")[0].strip().lower() for x in tl.get("targets") or []}
+        bare = sorted(l for l in have if patterns_whole_domain(l) and l not in PATTERNS_SHARED_CLOUDS and f"*.{l}" not in have)
+        if bare:
+            out.append({"pid": "", "list": tl.get("name"), "lines": [f"*.{l}" for l in bare],
+                        "text": f"{tl.get('name') or lid}: {', '.join(bare)} let through only {'that exact name' if len(bare) == 1 else 'those exact names'}, "
+                                f"not the servers under {'it' if len(bare) == 1 else 'them'}: add {', '.join(f'*.{l}' for l in bare)} on the MSP"})
     for r in (state.get("policy_rules") or {}).get("rules") or []:
         m, on = r.get("matching") or {}, r.get("applies_on") or {}
         if r.get("disabled") is True or r.get("action") != "allow" or m.get("kind") != "target_list":
@@ -4167,9 +4218,9 @@ def patterns_ways(group, kind, items):
     steps}], the way that changes least first."""
     gid, gname, size = str(group["id"]), group.get("name") or str(group["id"]), len(group.get("members") or [])
     on = f"FWG Pro (Router) + {gname}"
-    lines = sorted({i["dest"] for i in items})
-    n = len(lines)
+    n = len({i["dest"] for i in items})
     sites = f"{n} site{'s' if n != 1 else ''}"
+    lines = patterns_list_lines(sorted({i["dest"] for i in items}))
     rules = (state.get("policy_rules") or {}).get("rules") or []
     list_way = lambda action, tail, wid: patterns_list_way(group, action, patterns_list_name(gname, tail), wid, lines, howto_fit([gname], tail=tail))
 
@@ -4285,7 +4336,7 @@ def patterns_ways(group, kind, items):
         rule = next((r for r in rules if str(r.get("pid")) == pid), None)
         lid = str(((rule or {}).get("matching") or {}).get("id") or "")
         old = (msp.get("lists") or {}).get(lid)
-        listed = [t for t in (old or {}).get("targets") or [] if str(t).split(",")[0].strip().lower() in {d.lower() for d in dests}]
+        listed = [t for t in (old or {}).get("targets") or [] if str(t).split(",")[0].strip().lower() in {x for d in dests for x in (d.lower(), f"*.{d.lower()}")}]   # its "*." line too (D-1172)
         if listed:
             edits.append({"title": f"Take {len(listed)} line{'s' if len(listed) != 1 else ''} out of your list \"{old['name']}\"",
                           "msp": {"path": ["Target Lists", old["name"]], "fields": [["Targets", "remove these lines", "\n".join(listed)]], "lines": listed},
@@ -4551,7 +4602,7 @@ def patterns_group_list_lines(gid, gname):
     lines = set()
     for lid, tl in lists.items():
         if lid in ids:
-            lines |= {str(x).split(",")[0].strip().lower().lstrip("*.") for x in tl.get("targets") or [] if str(x).strip() and not str(x).startswith("#")}
+            lines |= {str(x).split(",")[0].strip().lower() for x in tl.get("targets") or [] if str(x).strip() and not str(x).startswith("#")}
     return lines
 
 
@@ -4559,8 +4610,8 @@ def patterns_dap_knew(gid, gname, macs, name_of, retained):
     """What DAP Allowed (owner, 28 Nov 2026: "If Active Protect had something
     needing a site, I want to have it on the list"): each domain DAP allows
     any of the group's clients, with whether its list holds it: on (the
-    domain, or a parent of it, is a line), some (only names under it are
-    lines), none."""
+    domain and the servers under it get through: "*.<it>" or "*.<a parent>"
+    is a line; D-1172), some (it, or some names under it, are lines), none."""
     allowed = {}
     for m in macs:
         for d in (access_device_protect.get(m) or {}).get("allowed") or []:
@@ -4568,8 +4619,11 @@ def patterns_dap_knew(gid, gname, macs, name_of, retained):
     lines = patterns_group_list_lines(gid, gname)
     out = []
     for d, ms in allowed.items():
-        on = d in lines or any(d.endswith("." + l) for l in lines)
-        some = not on and any(l.endswith("." + d) for l in lines)
+        # A shared cloud is never put on as "*." (all of it): its own line counts.
+        # A whole domain needs its servers too ("*.<it>"); a server name, only itself.
+        on = (d in lines) if d in PATTERNS_SHARED_CLOUDS else patterns_line_covers(d, lines) and (
+            not patterns_whole_domain(d) or patterns_line_covers("x." + d, lines))
+        some = not on and (d in lines or any(l.lstrip("*.").endswith("." + d) for l in lines))
         out.append({"dest": d, "devices": sorted({name_of.get(m) or m for m in ms}, key=str.lower), "list": "on" if on else "some" if some else "none",
                     "adding": d in retained})
     out.sort(key=lambda x: ({"none": 0, "some": 1, "on": 2}[x["list"]], x["dest"]))
