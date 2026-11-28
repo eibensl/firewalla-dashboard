@@ -2740,3 +2740,8 @@ a.gr-chip.gr-chip-client { border-color: #9aa0a6; background: rgba(154, 160, 166
 .ct-lines .ct-line-editing > td { background: var(--inset); }
 .ct-row-more { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
 .ct-steps { margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; text-align: left; }   /* D-1125 */
+/* A Need's Show Me How parts (D-1132) */
+.hw-part-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.hw-part { background: var(--inset); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; color: inherit; cursor: pointer; text-align: left; font-size: 13px; }
+.hw-part.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.hw-part.done { border-left: 3px solid var(--good); }

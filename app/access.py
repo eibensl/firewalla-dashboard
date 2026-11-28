@@ -2237,6 +2237,37 @@ def howto_lines_with(targets, lines):
     return list(edits.items()), adds
 
 
+def howto_list_edit_step(list_name, list_id, targets, wanted, title_tail="", note_tail=""):
+    """The step that puts wanted lines into an existing list (D-1126, D-1128):
+    a line for an address and protocol already there gets the missing ports in
+    place, a new address a new line; when a line changes, the Targets box is
+    the whole list as it ends up. -> (step, or None when the list holds them
+    already, the list's lines afterwards)."""
+    changed, missing = howto_lines_with(targets, wanted)
+    new_targets = [dict(changed).get(t, t) for t in targets] + missing
+    if not changed and not missing:
+        return None, new_targets
+    plural = lambda n: f"{n} line{'s' if n != 1 else ''}"
+    what = " and ".join(x for x in (f"Change {plural(len(changed))}" if changed else "",
+                                    ("add " if changed else "Add ") + plural(len(missing)) if missing else "") if x)
+    # A line changed in place: the whole list as it ends up, to copy and paste
+    # over everything in the box (owner, 27 Nov 2026: a copy of "old → new"
+    # pasted both lines with arrows); what changes is said in the note. Only
+    # added lines: just those, to add.
+    fields = [["Targets", f"replace everything in the box with these {len(new_targets)} lines", "\n".join(new_targets)]] if changed \
+        else [["Targets", "add these lines", "\n".join(missing)]]
+    what_changes = " ".join(x for x in (("Changed: " + "; ".join(f"{o} becomes {n}" for o, n in changed) + ".") if changed else "",
+                                        ("Added: " + "; ".join(missing) + ".") if missing and changed else "") if x)
+    undo = (f"Put its lines back as they were: {'; '.join(targets)}." if changed
+            else f"Remove the added lines: {'; '.join(missing)}.")
+    return {"title": f"{what}{title_tail} in your list \"{list_name}\"",
+            "msp": {"path": ["Target Lists", list_name], "fields": fields, "lines": new_targets if changed else missing},
+            "app": {"note": "Target lists can only be edited on the MSP website."},
+            "note": f"{what_changes + ' ' if what_changes else ''}{note_tail}",
+            "picture": "msp-targetlist-edit.jpg", "undo": f"In \"{list_name}\": {undo}",
+            "watch": {"kind": "list", "id": str(list_id), "name": list_name, "lines": list(wanted)}}, new_targets
+
+
 def howto_lines_without(targets, ips, proto, asked):
     """A target list's lines with the asked ports taken away from the lines
     for these addresses: the one place this is worked out (the narrow way
@@ -2853,34 +2884,18 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
         old_rule, old_list, why = howto_existing_list(u, rule_action, direction, suffix, dst_ips)
         if old_rule and old_list:
             extended += 1
-            changed, missing = howto_lines_with(old_list["targets"], lines)
-            new_targets = [dict(changed).get(t, t) for t in old_list["targets"]] + missing
             users = howto_list_users((old_rule.get("matching") or {}).get("id"))
             # A list named after its old port only: worth renaming.
             named = re.findall(r"\d{2,5}", old_list.get("name") or "")
             rename = (f" Its name mentions only port {', '.join(named)}: you may want to rename it to include {words}."
                       if why == "devices" and named and not any(n in suffix for n in named) else "")
-            if changed or missing:
-                plural = lambda n: f"{n} line{'s' if n != 1 else ''}"
-                what = " and ".join(x for x in (f"Change {plural(len(changed))}" if changed else "",
-                                                ("add " if changed else "Add ") + plural(len(missing)) if missing else "") if x)
-                # A line changed in place: the whole list as it ends up, to copy
-                # and paste over everything in the box (owner, 27 Nov 2026: a copy
-                # of "old → new" pasted both lines with arrows); what changes is
-                # said in the note. Only added lines: just those, to add.
-                fields = [["Targets", f"replace everything in the box with these {len(new_targets)} lines", "\n".join(new_targets)]] if changed \
-                    else [["Targets", "add these lines", "\n".join(missing)]]
-                what_changes = " ".join(x for x in (("Changed: " + "; ".join(f"{o} becomes {n}" for o, n in changed) + ".") if changed else "",
-                                                    ("Added: " + "; ".join(missing) + ".") if missing and changed else "") if x)
-                undo = (f"Put its lines back as they were: {'; '.join(old_list['targets'])}." if changed
-                        else f"Remove the added lines: {'; '.join(missing)}.")
-                steps.append({"title": f"{what}{' for ' + words if why == 'devices' else ''} in your list \"{old_list['name']}\"",
-                              "msp": {"path": ["Target Lists", old_list["name"]], "fields": fields, "lines": new_targets if changed else missing},
-                              "app": {"note": "Target lists can only be edited on the MSP website."},
-                              "note": f"{what_changes + ' ' if what_changes else ''}Rule #{old_rule.get('pid')} already uses it On {u['name']}, so no new rule is needed. Then Save & Apply.{rename}"
-                                      + howto_list_users_words(users, old_rule.get("pid")),
-                              "picture": "msp-targetlist-edit.jpg", "undo": f"In \"{old_list['name']}\": {undo}",
-                              "watch": {"kind": "list", "id": str((old_rule.get("matching") or {}).get("id")), "name": old_list["name"], "lines": lines}})
+            step, new_targets = howto_list_edit_step(
+                old_list["name"], (old_rule.get("matching") or {}).get("id"), old_list["targets"], lines,
+                f" for {words}" if why == "devices" else "",
+                f"Rule #{old_rule.get('pid')} already uses it On {u['name']}, so no new rule is needed. Then Save & Apply.{rename}"
+                + howto_list_users_words(users, old_rule.get("pid")))
+            if step:
+                steps.append(step)
             # Every rule that uses this list gets the new lines (its other users are On the same unit).
             for r in [old_rule] + [x for x in users if str(x.get("pid")) != str(old_rule.get("pid"))]:
                 replace[str(r.get("pid"))] = {**r, "sim_targets": new_targets}
@@ -4110,6 +4125,11 @@ def howto_mark_done():
             # Client Onboarding / Offboarding: done when every step is seen
             # (it then leaves Changes; it was never marked done before 27 Nov 2026, D-1086).
             result = bool(steps) and all(s_["seen"] for s_ in steps)
+        elif c.get("status") != "done" and (c.get("request") or {}).get("kind") == "need":
+            # A Need's rows as one change (D-1132): done when every row's is.
+            plans = [howto_plan(q["act"], q["a"], q["b"], q.get("proto"), q.get("port"), q.get("both"), q.get("let"))
+                     for q in c["request"].get("parts") or []]
+            result = bool(plans) and all(pl and all(d["done"] for d in pl["directions"]) for pl in plans)
         elif c.get("status") != "done":
             plan = howto_plan(c["request"]["act"], c["request"]["a"], c["request"]["b"], c["request"].get("proto"), c["request"].get("port"),
                               c["request"].get("both"), c["request"].get("let"))
@@ -4188,20 +4208,20 @@ def api_howto_page(act: str = None, a: str = None, b: str = None, proto: str = N
     return {"catalog": howto_catalog(), "plan": plan, "changes": changes, "keep_needs": keep, "updated_at": time.time()}
 
 
-@app.post("/api/howto/start")
-def api_howto_start(payload: dict = Body(default={})):
-    """I'm Doing This: {act, a, b, proto, port, both, fixes: [fix id per
-    direction], title, source}. The plan is worked out again here; its
-    steps are what the Changes list watches."""
-    # Kept as plain text of bounded size (the plan reads them the same way).
+def howto_request(payload):
+    """A Show Me How request as I'm Doing This takes it, plain text of bounded size."""
     fields = Fields(payload)
     text = lambda k, n: fields.text(k, n, strip=False)
-    req = {"act": "block" if payload.get("act") == "block" else "allow", "a": text("a", 30000), "b": text("b", 30000),
-           "proto": text("proto", 10), "port": text("port", 40), "both": bool(payload.get("both")), "let": text("let", 60000)}
+    return {"act": "block" if payload.get("act") == "block" else "allow", "a": text("a", 30000), "b": text("b", 30000),
+            "proto": text("proto", 10), "port": text("port", 40), "both": bool(payload.get("both")), "let": text("let", 60000)}
+
+
+def howto_request_steps(req, chosen):
+    """The steps of the way ticked for each direction of one request
+    -> (steps, undo, ways picked, expect), or why it can't be done."""
     plan = howto_plan(req["act"], req["a"], req["b"], req["proto"], req["port"], req["both"], req["let"], model=True)
     if not plan:
-        return {"ok": False, "error": "Pick A and B first."}
-    chosen = payload.get("fixes") if isinstance(payload.get("fixes"), list) else []
+        return "Pick A and B first."
     steps, undo, picked, expect = [], [], [], []
     for i, d in enumerate(plan["directions"]):
         # The way you ticked, as the plan has it now: one that does what you
@@ -4211,8 +4231,8 @@ def api_howto_start(payload: dict = Body(default={})):
         want = chosen[i] if i < len(chosen) else None
         fix = None if d["done"] else next((f for f in d["fixes"] if f["id"] == want and f.get("offer") and f["result"]["ok"] == f["result"]["of"]), None)
         if not d["done"] and not fix:
-            return {"ok": False, "error": "The way you ticked isn't offered any more: your rules, or what you ticked to keep, have changed since. "
-                                          "Look at the ways again and tick one." if want else "Tick one of the ways under How To Make It True first."}
+            return ("The way you ticked isn't offered any more: your rules, or what you ticked to keep, have changed since. "
+                    "Look at the ways again and tick one." if want else "Tick one of the ways under How To Make It True first.")
         picked.append((fix or {}).get("id"))
         expect += (fix or {}).get("expect") or []
         for s in (fix or {}).get("steps") or []:
@@ -4222,6 +4242,118 @@ def api_howto_start(payload: dict = Body(default={})):
             steps.append({**{k: s.get(k) for k in HOWTO_STEP_KEYS if s.get(k) is not None},
                           "title": f"{d['label']}: {s['title']}" if plan["both"] else s["title"], "watch": s["watch"]})
             undo.insert(0, s.get("undo"))
+    return steps, undo, picked, expect
+
+
+def howto_steps_join(steps):
+    """A Need's rows as one set of steps (owner, 27 Nov 2026, D-1132). Each row
+    is planned against your rules as they are, so two rows changing the same
+    list would each give the list's whole new text, the second undoing the
+    first: such steps become one, its lines covering every row. Two rows
+    making a new list of the same name make it once with both rows' lines; a
+    step two rows both need (the same rule, a reserved address) is kept once."""
+    out, at_list, made = [], {}, {}
+    seen = set()
+    for st in steps:
+        w = st.get("watch") or {}
+        lid = str(w.get("id") or "")
+        if w.get("kind") == "list" and lid in msp["lists"]:
+            if lid in at_list:
+                at_list[lid]["wanted"] += [l for l in w.get("lines") or [] if l not in at_list[lid]["wanted"]]
+                at_list[lid]["count"] += 1
+                continue
+            at_list[lid] = {"at": len(out), "wanted": list(w.get("lines") or []), "count": 1}
+            out.append(st)
+            continue
+        if w.get("kind") == "list" and str(st.get("title") or "").startswith("Create the target list"):
+            key = str(w.get("name") or "").lower()
+            if key in made:
+                first = out[made[key]]
+                # The other row's lines go into this list's own lines: an address
+                # already on it gets its ports added to its line (not a second line).
+                changed, added = howto_lines_with(first["watch"]["lines"], w.get("lines") or [])
+                if changed or added:
+                    lines = [dict(changed).get(l, l) for l in first["watch"]["lines"]] + added
+                    head = [x for x in str(first["msp"]["fields"][2][2]).split("\n") if x.startswith("#")]
+                    first["msp"]["fields"][2] = ["Targets", f"{len(lines)} line{'s' if len(lines) != 1 else ''}", "\n".join(head + lines)]
+                    first["msp"]["lines"] = lines
+                    first["watch"] = {**first["watch"], "lines": lines}
+                continue
+            made[key] = len(out)
+            st = {**st, "msp": {**st["msp"], "fields": [list(f) for f in st["msp"]["fields"]]}, "watch": dict(w)}
+            out.append(st)
+            continue
+        key = json.dumps([st.get("title"), w], sort_keys=True, default=str)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(st)
+    for lid, g in at_list.items():
+        if g["count"] < 2:
+            continue
+        tl = msp["lists"][lid]
+        first = out[g["at"]]
+        tail = str(first.get("note") or "")
+        tail = tail[tail.index("Rule #"):] if "Rule #" in tail else "Then Save & Apply."
+        step, _ = howto_list_edit_step(tl.get("name"), lid, [str(t).strip() for t in tl.get("targets") or [] if str(t).strip()], g["wanted"],
+                                       "", f"One step for every row of this Need that changes this list. {tail}")
+        out[g["at"]] = step   # None: the list holds every row's lines already
+    return [x for x in out if x]
+
+
+def howto_need_steps(parts):
+    """Every row of a Need (each a request with the ways ticked, "fixes") as one
+    set of steps -> (steps, undo, expect, problems)."""
+    steps, undo, expect, problems = [], [], [], []
+    for i, p in enumerate(parts, 1):
+        r = howto_request_steps(howto_request(p), p.get("fixes") if isinstance(p.get("fixes"), list) else [])
+        if isinstance(r, str):
+            problems.append(f"Row {p.get('row') or i}: {r}")
+            continue
+        steps += r[0]
+        undo += [u for u in r[1] if u and u not in undo]
+        expect += r[3]
+    return howto_steps_join(steps), undo, expect, problems
+
+
+@app.post("/api/howto/need-steps")
+def api_howto_need_steps(payload: dict = Body(default={})):
+    """The Need's steps as I'm Doing This would save them, to show first:
+    {parts: [{act, a, b, proto, port, both, let, fixes, row}]}."""
+    parts = payload.get("parts") if isinstance(payload.get("parts"), list) else []
+    if not 1 <= len(parts) <= 10:
+        return {"ok": False, "error": "A Need has 1 to 10 rows."}
+    steps, undo, _, problems = howto_need_steps([x for x in parts if isinstance(x, dict)])
+    if problems:
+        return {"ok": False, "error": " ".join(problems)}
+    return {"ok": True, "steps": [{k: v for k, v in x.items() if k != "watch"} for x in steps], "undo": undo}
+
+
+@app.post("/api/howto/start")
+def api_howto_start(payload: dict = Body(default={})):
+    """I'm Doing This: {act, a, b, proto, port, both, fixes: [fix id per
+    direction], title, source}, or a Need's rows as one change (D-1132):
+    {parts: [{act, a, b, proto, port, both, let, fixes, row}], ...}. The plan
+    is worked out again here; its steps are what the Changes list watches."""
+    fields = Fields(payload)
+    parts = payload.get("parts") if isinstance(payload.get("parts"), list) else None
+    if parts is not None:
+        parts = [x for x in parts if isinstance(x, dict)][:10]
+        if not parts:
+            return {"ok": False, "error": "A Need has 1 to 10 rows."}
+        steps, undo, expect, problems = howto_need_steps(parts)
+        if problems:
+            return {"ok": False, "error": " ".join(problems)}
+        reqs = [{**howto_request(x), "row": str(x.get("row") or "")[:12]} for x in parts]
+        join = lambda k: ",".join(dict.fromkeys(r for q in reqs for r in q[k].split(",") if r))
+        # The Need's sides together, for the change history (which reads a and b).
+        req, picked = {"kind": "need", "a": join("a"), "b": join("b"), "parts": reqs}, [x.get("fixes") for x in parts]
+    else:
+        req = howto_request(payload)
+        r = howto_request_steps(req, payload.get("fixes") if isinstance(payload.get("fixes"), list) else [])
+        if isinstance(r, str):
+            return {"ok": False, "error": r}
+        steps, undo, picked, expect = r
     if not steps:
         return {"ok": False, "error": "Nothing to change for that pick."}
     change = {"id": os.urandom(6).hex(), "title": fields.text("title", 160, strip=False) or "A change", "source": fields.text("source", 80, strip=False),

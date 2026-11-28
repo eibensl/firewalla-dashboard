@@ -2365,12 +2365,17 @@
         return h ? `<div class="small blue">Being set up: step ${h.seen} of ${h.of} done (I'm Doing This, ${F.dateTime(h.started)})</div>` : "";
     };
     // A row's Show Me How (part 2 makes it one for the whole Need).
-    function ctRowHowto(s, n, r) {
-        const picks = (n.howto || []).filter(h => h.row === r.id);
-        if (!picks.length) return "";
-        return `<div class="ct-howto">${picks.map(h => F.go(`Show Me How · ${h.act === "block" ? "Block" : "Allow"} ${F.esc(h.label)}`, F.target("howto", {
+    // One Show Me How for the whole Need (owner, 27 Nov 2026, D-1132): every
+    // row's ports still waiting, as parts of one page, one set of steps and one
+    // I'm Doing This. It opens on the first part.
+    function ctNeedHowto(s, n) {
+        const parts = n.howto || [];
+        if (!parts.length) return "";
+        const h = parts[0];
+        return F.go(`Show Me How${parts.length > 1 ? ` · ${parts.length} parts` : ""}`, F.target("howto", {
             act: h.act, a: h.a, b: h.b, proto: h.proto || undefined, port: h.port || undefined, both: h.both ? "1" : undefined,
-            item: "n|" + n.id, src: `Planned Changes › ${n.text}`, back: F.href(F.target("planned", { focus: n.id })) }), "card-button small pl-btn blue")).join(" ")}</div>`;
+            need: n.id, part: "0", item: "n|" + n.id, src: `Planned Changes › ${n.text}`, back: F.href(F.target("planned", { focus: n.id })) }),
+            "card-button small pl-btn blue");
     }
     // One row: its Sources and Targets one by one (each with ✕, + Add), Allow
     // or Block, and its port lines (each with ✕) with a line to add another.
@@ -2412,7 +2417,7 @@
             ${side("src", "Source")}${side("dst", "Target")}
             <table class="cl-table ct-lines"><thead><tr><th>Protocol</th><th>Ports</th><th>Who Starts</th><th>Router</th><th></th></tr></thead>
                 <tbody>${lines}${add}</tbody></table>
-            ${ctRowHowto(s, n, r)}</div>`;
+</div>`;
     }
     // A Keep Need: one pair kept as it is today while another change is made.
     function ctKeepBody(n) {
@@ -2494,6 +2499,7 @@
                     : `${n.rows.map((r, j) => ctRow(s, n, r, j, n.rows.length > 1)).join("")}${steps}
                         <div class="ct-row-more"><button type="button" class="card-button small" data-view-action="ct-row-add" data-value="${F.esc(n.id)}"
                             data-tip="Another set of Sources and Targets with their own ports (starts as a copy of the last row's Sources and Targets)">+ Add Row</button>
+                            ${waiting ? "" : ctNeedHowto(s, n)}
                             ${ctProgress(s, "n|" + n.id)}</div>
                         ${ctNeedQuestions(s, n)}`;
                 return `<tr class="ct-need-row${open ? " open" : ""}${n.done ? " ct-need-done" : ""}" data-busy-scope data-item="${F.esc(n.id)}">
@@ -7344,6 +7350,15 @@ ${(m.old || []).map((l, i) => `<span class="msp-del">${F.esc(l)}</span>\n<span c
                 <div class="msp-help">Edit each struck-out line into the highlighted one under it (only the ports named go).</div></div>`;
             return dialog("Edit Target List", body, "Save & Apply");
         }
+        // A step whose Targets box is the whole list as it ends up (D-1128): the
+        // box shown with those lines only, to paste over everything in it.
+        if (path[0] === "Target Lists" && path[1] && /^replace everything/.test(get("Targets")?.[1] || "")) {
+            const lines = m.lines || String(copyOf("Targets") || "").split("\n");
+            const body = `<div class="msp-field"><div class="msp-label"><span>List Name</span></div><div class="msp-input">${F.esc(path[1])}</div></div>
+                <div class="msp-field">${label("Targets", "Targets")}<pre class="msp-area">${lines.map(l => `<span class="msp-add">${F.esc(l)}</span>`).join("\n")}</pre>
+                <div class="msp-help">Select everything in the box, paste these lines over it (Copy), then Save & Apply.</div></div>`;
+            return dialog("Edit Target List", body, "Save & Apply");
+        }
         if (path[0] === "Target Lists" && path[1] && (get("Targets") || get("Remove"))) {
             const adding = !!get("Targets");
             const lines = m.lines || String(copyOf(adding ? "Targets" : "Remove") || "").split("\n");
@@ -7846,6 +7861,65 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ${days ? `<div class="small muted">Last days: ${F.esc(days)}</div>` : ""}</section>`;
     }
 
+    // A Need's Show Me How (owner, 27 Nov 2026, D-1132): each row's ports still
+    // waiting is a part (one per who starts them), shown one at a time with the
+    // usual ways; the way ticked on each part is kept here as you switch. Once
+    // every part has one, the Need's steps are worked out together on the
+    // server (two rows changing one list give one step) and saved with one
+    // I'm Doing This.
+    const hwNeedPicks = new Map();   // "<need>|<part>" -> {fx0, fx1, dc0, dc1, let, ready}
+    const hwNeedSteps = new Map();   // request key -> {data} | {pending}
+    let hwNeedTab = "msp";
+    const hwNeedOf = id => (rgFetch(CT_SOURCE)?.needs || []).find(n => n.id === id) || null;
+    function hwNeedRemember(f, plan) {
+        if (!f.need || !plan || plan.error) return;
+        const ready = plan.directions.every((d, i) => d.done || hwPicked(d, i, f));
+        hwNeedPicks.set(`${f.need}|${f.part || 0}`, { fx0: f.fx0, fx1: f.fx1, dc0: f.dc0, dc1: f.dc1, let: f.let, ready });
+    }
+    const hwPartWords = (n, h, i) => {
+        const r = (n.rows || []).find(x => x.id === h.row) || {};
+        const same = (n.howto || []).filter(x => x.row === h.row).length > 1;
+        return `Row ${F.esc(h.row)}${same ? ` · ${h.a === r.dst ? "Target starts" : "Source starts"}` : ""}: <b class="${h.act === "block" ? "bad" : "good"}">${h.act === "block" ? "Block" : "Allow"}</b> ${F.esc(h.label)}`;
+    };
+    function hwNeedParts(f) {
+        const n = hwNeedOf(f.need);
+        if (!n || (n.howto || []).length < 2) return "";
+        const cur = Number(f.part || 0);
+        return `<section class="st-box hw-parts"><div class="st-head"><h2>This Need's Parts</h2><span class="small muted">tick a way on each part · one set of steps for all of them below</span></div>
+            <div class="hw-part-list">${n.howto.map((h, i) => {
+                const ok = hwNeedPicks.get(`${n.id}|${i}`)?.ready;
+                return `<button type="button" class="hw-part${i === cur ? " on" : ""}${ok ? " done" : ""}" data-view-action="hw-part" data-value="${i}">${ok ? "✓" : "○"} ${hwPartWords(n, h, i)}</button>`;
+            }).join("")}</div></section>`;
+    }
+    // The Need's steps, once every part has a way: worked out together.
+    function hwNeedAll(f) {
+        const n = hwNeedOf(f.need);
+        if (!n || (n.howto || []).length < 2) return "";
+        const parts = n.howto.map((h, i) => ({ h, i, pick: hwNeedPicks.get(`${n.id}|${i}`) }));
+        const todo = parts.filter(x => !x.pick?.ready);
+        if (todo.length) return `<section class="st-box"><div class="st-head"><h2>Steps for This Need</h2></div>
+            <div class="small warn">Tick a way on ${todo.map(x => `<a href="#" data-view-action="hw-part" data-value="${x.i}">Row ${F.esc(x.h.row)}</a>`).join(", ")} first: the steps for the whole Need come here once every part has one.</div></section>`;
+        const body = hwNeedBody(n);
+        const key = JSON.stringify(body);
+        const got = hwNeedSteps.get(key);
+        if (!got) {
+            hwNeedSteps.set(key, { pending: true });
+            post("/api/howto/need-steps", body).then(r => { hwNeedSteps.set(key, { data: r }); window.FirewallaDashboard?.refresh?.(); });
+        }
+        const r = got?.data;
+        if (!r) return `<section class="st-box"><div class="st-head"><h2>Steps for This Need</h2></div><div class="small muted"><span class="ai-spin"></span> Working out the steps for every part together…</div></section>`;
+        if (!r.ok) return `<section class="st-box"><div class="st-head"><h2>Steps for This Need</h2></div><div class="small bad">${F.esc(r.error || "The steps couldn't be worked out.")}</div></section>`;
+        const tabs = [["msp", "MSP website"], ["app", "Phone app"], ["plain", "Plain list"]].map(([t, label]) =>
+            `<button type="button" class="hw-tab${hwNeedTab === t ? " on" : ""}" data-view-action="hw-need-tab" data-value="${t}">${label}</button>`).join("");
+        return `<section class="st-box hw-need-all" data-busy-scope><div class="st-head"><h2>Steps for This Need</h2><span class="small muted">every part together: a list two rows change is one step, with every row's lines</span></div>
+            ${r.steps.length ? `<div class="hw-tabs">${tabs}</div>${hwNeedTab === "plain" ? `<pre class="hw-pre big">${F.esc(hwPlainSteps(r.steps))}</pre>` : hwSteps({ steps: r.steps }, hwNeedTab, { impacts: [] })}`
+                : `<div class="small good">Nothing to change: your rules already do every part.</div>`}
+            ${r.steps.length ? `<div>${btn("allow", "hw-need-start", "", "I'm Doing This")} <span class="small muted">saves these steps for the Need: it moves to Awaiting Configuration on Planned Changes, and each step is ticked off as it is seen</span></div>` : ""}</section>`;
+    }
+    const hwNeedBody = n => ({ parts: n.howto.map((h, i) => {
+        const k = hwNeedPicks.get(`${n.id}|${i}`) || {};
+        return { row: h.row, act: h.act, a: h.a, b: h.b, proto: h.proto || "", port: h.port || "", both: !!h.both, let: k.let || "", fixes: [k.fx0, k.fx1] };
+    }) });
     function hwChanges(changes) {
         if (!changes.length) return `<div class="small muted">Nothing in progress. Press I'm Doing This under a plan to have the dashboard watch for it. Finished changes made from a Policy item stay with that item.</div>`;
         return changes.map(c => {
@@ -7855,7 +7929,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             // Complete, the way you picked, and the Policy item it came from.
             const ways = Object.fromEntries((c.fixes || []).flatMap((id, i) => id ? [["fx" + i, id], ["dc" + i, 1]] : []));
             // Client Onboarding / Offboarding changes reopen their own page.
-            const link = c.request?.kind ? F.href(F.target(c.request.kind === "onboard" ? "onboarding" : "offboarding", { mac: c.request.mac, g: c.request.group || undefined, name: c.request.name || undefined }))
+            const link = c.request?.kind === "need" ? (c.back || F.href(F.target("planned", {})))
+                : c.request?.kind ? F.href(F.target(c.request.kind === "onboard" ? "onboarding" : "offboarding", { mac: c.request.mac, g: c.request.group || undefined, name: c.request.name || undefined }))
                 : F.href(F.target("howto", { act: c.request.act, a: c.request.a, b: c.request.b, proto: c.request.proto, port: c.request.port, both: c.request.both ? 1 : undefined,
                 let: c.request.let || undefined, ...(c.fixes ? ways : { dc0: 1, dc1: c.request.both ? 1 : undefined }),
                 item: c.item || undefined, src: c.item ? c.source || undefined : undefined, back: c.back || undefined }));
@@ -7992,6 +8067,25 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 return null;
             }
             if (action === "hw-chg") { f.chg = f.chg === value ? undefined : value; hwGo(f); return null; }
+            // A Need's parts (D-1132): another part, with the way you ticked there before.
+            if (action === "hw-part") {
+                const n = hwNeedOf(f.need), h = n?.howto?.[Number(value)];
+                if (!h) return null;
+                const k = hwNeedPicks.get(`${n.id}|${value}`) || {};
+                hwGo({ need: f.need, part: String(value), item: f.item, src: f.src, back: f.back, act: h.act, a: h.a, b: h.b, proto: h.proto || undefined,
+                    port: h.port || undefined, both: h.both ? "1" : undefined, fx0: k.fx0, fx1: k.fx1, dc0: k.dc0, dc1: k.dc1, let: k.let });
+                return null;
+            }
+            if (action === "hw-need-tab") { hwNeedTab = value; hwGo(f); return null; }
+            if (action === "hw-need-start") {
+                const n = hwNeedOf(f.need);
+                if (!n) return null;
+                const r = await post("/api/howto/start", { ...hwNeedBody(n), title: `Need: ${n.text}`.slice(0, 160), source: "Planned Changes", item: "n|" + n.id, back: f.back || "" });
+                if (!r.ok) { say(r.error || "Couldn't add it."); return r; }
+                say("Saved: the Need is now under Awaiting Configuration on Planned Changes.");
+                if (hwBack(f)) window.location.hash = hwBack(f);
+                return r;
+            }
             if (action === "hw-every") { f.every = value || undefined; f.pair = undefined; hwGo(f); return null; }
             if (action === "hw-pair") { f.pair = value || undefined; hwGo(f); return null; }
             if (action === "hw-acc") { f.acc = value || undefined; hwGo(f); return null; }
@@ -8049,10 +8143,12 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             // From a Policy item: the decision is made there, so no
             // pickers, help, Today table or Start From here (agreed 15 Nov 2026).
             const decided = !!f.item;
+            hwNeedRemember(f, plan);
+            const needMany = !!f.need && (hwNeedOf(f.need)?.howto || []).length > 1;
             if (plan && plan.error) answer = `<section class="st-box"><div class="bad">${F.esc(plan.error)}</div></section>`;
             else if (plan) {
                 answer = hwAnswer(plan, f, decided);
-                const ready = (decided || f.chg === "1") && plan.directions.some((d, i) => !d.done && d.fixes.some(x => x.offer && hwWorks(x)) && hwOptionsShown(d, i, f));
+                const ready = !needMany && (decided || f.chg === "1") && plan.directions.some((d, i) => !d.done && d.fixes.some(x => x.offer && hwWorks(x)) && hwOptionsShown(d, i, f));
                 if (ready) answer += `<section class="st-box" data-busy-scope>${btn("allow", "start", "", "I'm Doing This")} <span class="small muted">adds the option you ticked to Changes and watches for each step and for the result</span></section>`;
             }
             const banner = `<section class="st-verdict ${inProgress.length ? "warn" : "good"}"><div class="st-verdict-main"><div class="st-headline">${inProgress.length ? `${F.count(inProgress.length)} change${inProgress.length !== 1 ? "s" : ""} in progress` : "No change in progress"}</div>
@@ -8070,7 +8166,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                     <div class="st-summary">${F.esc(what)}</div></div>
                     ${hwBack(f) ? `<a class="card-button pl-btn blue" href="${F.esc(hwBack(f))}">‹ Back to ${/^#planned/.test(hwBack(f)) ? "Planned Changes" : "New Connections Review"} to change it</a>` : ""}</section>`;
                 return `<div class="status-view howto-view">${top}
-                    <div class="st-row"><div class="st-main">${answer}</div><div class="st-side"><section class="st-box"><div class="st-head"><h2>Changes</h2></div>${hwChanges(page.changes)}</section></div></div></div>`;
+                    <div class="st-row"><div class="st-main">${hwNeedParts(f)}${answer}${hwNeedAll(f)}</div><div class="st-side"><section class="st-box"><div class="st-head"><h2>Changes</h2></div>${hwChanges(page.changes)}</section></div></div></div>`;
             }
             return `<div class="status-view howto-view">${banner}${from}
                 <div class="st-row"><div class="st-main">${hwScope(cat, f, plan)}${form}${answer}${plan && !plan.error ? hwEveryPair(f, plan) : ""}</div><div class="st-side">${side}</div></div></div>`;
