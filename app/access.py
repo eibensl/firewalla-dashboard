@@ -402,8 +402,12 @@ def access_rule_text(rule):
     match = rule.get("matching") or {}
     listed = ((msp["lists"].get(str(match.get("id"))) or {}).get("name") or HOWTO_LIST_NAMES.get(str(match.get("id")))
               if match.get("kind") == "target_list" else None)
-    return (rule.get("display_name") or rule.get("name") or (f"Target List: {listed}" if listed else match.get("label"))
+    text = (rule.get("display_name") or rule.get("name") or (f"Target List: {listed}" if listed else match.get("label"))
             or f"Rule {rule.get('pid')}")
+    # A scheduled rule counts as in place all the time, labelled with its
+    # hours wherever it is named (owner, 27 Nov 2026, D-1146). Only the
+    # hours, never "on now", so the text stays the same through the day.
+    return f"{text} ({rule['schedule']['text']})" if rule.get("schedule") else text
 
 
 def access_is_gear(side):

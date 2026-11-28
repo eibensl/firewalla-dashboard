@@ -1078,6 +1078,124 @@ def resolve_rule_applies_on(
     }
 
 
+# RULE SCHEDULES (to-do item 20, owner, 27 Nov 2026, D-1146). Firewalla keeps
+# a rule's schedule as cronTime (one cron expression: minute hour day-of-month
+# month day-of-week, in the box's time zone) and duration (seconds it stays on
+# after each start); expire (seconds from activatedTime, else timestamp) or
+# expireTs (an epoch) end a rule for good (Policy.js, scheduler.js). The
+# dashboard counts a scheduled rule as in place all the time and labels it
+# with its hours everywhere (owner's choice); a rule past its end counts as
+# off, as Firewalla does. The box's time zone is the container's (TZ, the
+# Time Zone chosen on the setup page), set to the router's own.
+CRON_DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+
+
+def cron_field(text, low, high):
+    """One cron field -> the set of values it allows, or None if unreadable."""
+    allowed = set()
+    for part in str(text).split(","):
+        body, _, step = part.partition("/")
+        if not body.strip() or (step and not step.isdigit()) or step == "0":
+            return None
+        if body == "*":
+            first, last = low, high
+        elif "-" in body:
+            a, _, b = body.partition("-")
+            if not (a.isdigit() and b.isdigit()):
+                return None
+            first, last = int(a), int(b)
+        elif body.isdigit():
+            first = last = int(body)
+            if step:
+                last = high
+        else:
+            return None
+        if first < low or last > high or first > last:
+            return None
+        allowed.update(range(first, last + 1, int(step) if step else 1))
+    return allowed
+
+
+def cron_parse(expression):
+    """'0 9 * * 1-5' -> (minutes, hours, days, months, weekdays, day_any,
+    weekday_any) or None. Day-of-week 7 is Sunday too; months read 1-12."""
+    parts = str(expression or "").split()
+    if len(parts) == 6:
+        parts = parts[1:]   # a leading seconds field
+    if len(parts) != 5:
+        return None
+    fields = [cron_field(p, lo, hi) for p, (lo, hi) in zip(parts, [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)])]
+    if any(f is None for f in fields):
+        return None
+    fields[4] = {d % 7 for d in fields[4]}
+    return (*fields, parts[2] == "*", parts[4] == "*")
+
+
+def cron_matches(cron, moment):
+    minutes, hours, days, months, weekdays, day_any, weekday_any = cron
+    t = time.localtime(moment)
+    if t.tm_min not in minutes or t.tm_hour not in hours or t.tm_mon not in months:
+        return False
+    day_ok, weekday_ok = t.tm_mday in days, (t.tm_wday + 1) % 7 in weekdays
+    # Cron's rule: with both day fields limited, either one may match.
+    return (day_ok or weekday_ok) if not (day_any or weekday_any) else (day_ok and weekday_ok)
+
+
+def rule_schedule(cron_time, duration, now=None):
+    """A rule's schedule as the dashboard shows it, or None without one:
+    {cron, duration, text, on_now, until (when on), next (when off)}."""
+    try:
+        seconds = float(duration)
+    except (TypeError, ValueError):
+        seconds = 0
+    if not cron_time or seconds <= 0:
+        return None
+    now = now or time.time()
+    cron = cron_parse(cron_time)
+    out = {"cron": str(cron_time), "duration": seconds, "on_now": None, "until": None, "next": None}
+    length = f"{seconds / 3600:g} h" if seconds >= 3600 else f"{seconds / 60:g} min"
+    if cron is None:
+        out["text"] = f"Scheduled: {cron_time}, for {length} (the dashboard can't read this schedule)"
+        return out
+    minute_now = int(now // 60 * 60)
+    for back in range(0, int(seconds // 60) + 1):
+        start = minute_now - back * 60
+        if cron_matches(cron, start) and now - start < seconds:
+            out["on_now"], out["until"] = True, start + seconds
+            break
+    else:
+        out["on_now"] = False
+        for ahead in range(1, 8 * 24 * 60 + 1):
+            if cron_matches(cron, minute_now + ahead * 60):
+                out["next"] = minute_now + ahead * 60
+                break
+    minutes, hours, _days, _months, weekdays, day_any, weekday_any = cron
+    if len(minutes) == 1 and len(hours) == 1 and day_any and str(cron_time).split()[-2] == "*":
+        start_m = next(iter(hours)) * 60 + next(iter(minutes))
+        end_m = (start_m + int(seconds // 60)) % (24 * 60)
+        clock = lambda m: f"{m // 60:02d}:{m % 60:02d}"
+        span = f"{clock(start_m)}–{clock(end_m)}" if seconds < 86400 else f"from {clock(start_m)} for {length}"
+        run = sorted(weekdays)
+        days_text = ("Every day" if weekday_any or len(run) == 7
+                     else f"{CRON_DAYS[run[0]]}–{CRON_DAYS[run[-1]]}" if len(run) > 2 and run == list(range(run[0], run[-1] + 1))
+                     else ", ".join(CRON_DAYS[d] for d in run))
+        out["text"] = f"Scheduled: {days_text} {span}"
+    else:
+        out["text"] = f"Scheduled: {cron_time} (cron), for {length}"
+    return out
+
+
+def rule_end(rule):
+    """When a rule stops for good (expireTs, or expire seconds after
+    activatedTime / timestamp), or None."""
+    expire_ts = normalize_policy_number(rule.get("expireTs"))
+    if expire_ts:
+        return expire_ts
+    expire = normalize_policy_number(rule.get("expire"))
+    base = normalize_policy_number(rule.get("activatedTime")) or normalize_policy_number(rule.get("timestamp"))
+    return base + expire if expire and base else None
+
+
 def normalize_policy_rule(
     rule,
     identities=None,
@@ -1109,6 +1227,11 @@ def normalize_policy_rule(
     disabled = normalize_policy_boolean(
         rule.get("disabled")
     )
+    # A rule past its end works no more (Firewalla: Policy.isExpired): off
+    # everywhere, as a rule switched off is (D-1146).
+    ends_at = rule_end(rule)
+    expired = bool(ends_at and ends_at < time.time())
+    disabled = bool(disabled) or expired
 
     display_name = rule_identity_text(
         rule.get("_name")
@@ -1210,6 +1333,11 @@ def normalize_policy_rule(
              "ts": normalize_policy_number(hit.get("ts"))}
             if isinstance(hit := rule.get("lastHitFlow"), dict) else None
         ),
+        # Its schedule (in place all the time for the dashboard, labelled
+        # with its hours) and its end (D-1146).
+        "schedule": rule_schedule(rule.get("cronTime"), rule.get("duration")),
+        "ends_at": ends_at,
+        "expired": expired,
     }
 
     # Preserve uncommon identifiers when present. These have

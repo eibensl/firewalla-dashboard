@@ -2048,7 +2048,11 @@
         const sideName = s => F.esc(s.kind === "target_list" ? `Target list: ${s.name}` : s.label);
         body.innerHTML = `<table class="rule-brief">
                 ${brief("Name", `<strong>${F.esc(r.name)}</strong>`)}
-                ${brief("Action", `<span class="pl-chip ${r.action === "allow" ? "allow" : "block"}">${F.esc(r.action === "allow" ? "Allow" : r.action === "block" ? "Block" : r.action || "")}</span>${r.active ? "" : ` <span class="pl-tag warn">PAUSED</span>`}`)}
+                ${brief("Action", `<span class="pl-chip ${r.action === "allow" ? "allow" : "block"}">${F.esc(r.action === "allow" ? "Allow" : r.action === "block" ? "Block" : r.action || "")}</span>${r.expired ? ` <span class="pl-tag warn">ENDED</span>` : r.active ? "" : ` <span class="pl-tag warn">PAUSED</span>`}`)}
+                ${r.schedule ? brief("Schedule", `${F.esc(r.schedule.text.replace(/^Scheduled: /, ""))} · ${r.schedule.on_now === true ? `<span class="good">on now</span>, until ${F.dateTime(r.schedule.until)}`
+                    : r.schedule.on_now === false ? `<span class="muted">off now</span>${r.schedule.next ? `, next on ${F.dateTime(r.schedule.next)}` : ""}` : "the dashboard can't tell when"}
+                    <div class="small muted">The dashboard counts it as in place all the time.</div>`) : ""}
+                ${r.ends_at ? brief(r.expired ? "Ended" : "Ends", F.dateTime(r.ends_at)) : ""}
                 ${brief("Source", sideName(r.from))}
                 ${brief("Direction", F.esc(dir))}
                 ${brief("Destination", sideName(r.to))}

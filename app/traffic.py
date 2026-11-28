@@ -1664,6 +1664,8 @@ def api_rule(pid: str):
         "action": rule.get("action"), "direction": rule.get("direction") or "bidirection", "active": rule.get("active"),
         "purpose": rule.get("purpose"), "hit_count": rule.get("hit_count"), "last_hit_ts": rule.get("last_hit_ts"),
         "created_at": rule.get("created_at"),
+        # Its schedule with whether it is on right now, and its end (D-1146).
+        "schedule": rule.get("schedule"), "ends_at": rule.get("ends_at"), "expired": rule.get("expired"),
         "from": rule_side(rule.get("applies_on"), sides, by_ip),
         "to": rule_side(rule.get("matching"), sides, by_ip),
         "last_hit": {"from": name(hit.get("device")) or hit.get("device_ip"), "to": name(hit.get("dst_mac")) or hit.get("ip"),

@@ -4317,13 +4317,14 @@
             let shown = rules.filter(r => (builtin ? builtin[3](r) : filter.bi !== "admin" || !rgBuiltin(r)) && (!kind || kind[2](r)) && (!filter.rule || String(r.pid) === String(filter.rule))
                 && D.textMatch(filter.search, [r.pid, rgName(r), r.applies_on?.label, r.matching?.label, lists[r.matching?.id]?.name, r.target, r.action]));
             shown.sort((a, b) => (b.hit_count || 0) - (a.hit_count || 0));
-            (window.FirewallaExports ||= {}).rules = { header: ["Rule", "Name", "Action", "Made By", "Type", "Applies to", "Matches", "Direction", "Hits", "Last hit", "Created", "Changed"],
-                rows: shown.map(r => [r.pid, rgName(r), r.action, rgMadeBy(r).filter(Boolean).join(" · "), r.type, r.applies_on?.label || "", (lists[r.matching?.id]?.name ? "Target List: " + lists[r.matching.id].name : r.matching?.label) || "",
+            (window.FirewallaExports ||= {}).rules = { header: ["Rule", "Name", "Action", "Schedule", "Made By", "Type", "Applies to", "Matches", "Direction", "Hits", "Last hit", "Created", "Changed"],
+                rows: shown.map(r => [r.pid, rgName(r), r.action, r.expired ? "Ended" : (r.schedule?.text || "").replace(/^Scheduled: /, ""), rgMadeBy(r).filter(Boolean).join(" · "), r.type, r.applies_on?.label || "", (lists[r.matching?.id]?.name ? "Target List: " + lists[r.matching.id].name : r.matching?.label) || "",
                     r.direction || "", r.hit_count || 0, r.last_hit_ts ? new Date(r.last_hit_ts * 1000).toISOString() : "",
                     r.created_at ? new Date(r.created_at * 1000).toISOString() : "", r.updated_at ? new Date(r.updated_at * 1000).toISOString() : ""]) };
             const row = r => `<tr><td class="muted"><a href="#" data-rule="${F.esc(r.pid)}">#${F.esc(r.pid)}</a></td>
                 <td>${rgName(r) ? `<a href="#" data-rule="${F.esc(r.pid)}">${F.esc(rgName(r))}</a>` : `<span class="muted">—</span>`}</td>
-                <td><span class="pl-tag ${RG_ACT[r.action] || ""}">${F.esc(String(r.action || "").toUpperCase())}</span>${r.active === false ? ` <span class="pl-tag warn">PAUSED</span>` : ""}</td>
+                <td><span class="pl-tag ${RG_ACT[r.action] || ""}">${F.esc(String(r.action || "").toUpperCase())}</span>${r.expired ? ` <span class="pl-tag warn" data-tip="It ended ${F.esc(F.dateTime(r.ends_at))}: it works no more">ENDED</span>` : r.active === false ? ` <span class="pl-tag warn">PAUSED</span>` : ""}
+                    ${r.schedule ? `<div class="small" data-tip="${F.esc(r.schedule.text + ". The dashboard counts it as in place all the time.")}">${F.esc(r.schedule.text.replace(/^Scheduled: /, ""))} · ${r.schedule.on_now === true ? `<span class="good">on now</span>` : r.schedule.on_now === false ? `<span class="muted">off now</span>` : "?"}</div>` : ""}</td>
                 <td>${(who => `<span class="${who === "Admin" ? "" : "muted"}">${who}</span>`)(rgMadeBy(r)[0])}</td>
                 <td>${rgSide(r.applies_on, data)}</td><td><a href="#" data-rule="${F.esc(r.pid)}">${rgMatch(r, lists)}</a>${lists[r.matching?.id] ? `<div class="small muted">your list</div>` : ""}</td>
                 <td class="muted">${F.esc({ bidirection: "both", outbound: "out", inbound: "in" }[r.direction] || r.direction || "")}</td>
