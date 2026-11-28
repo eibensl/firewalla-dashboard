@@ -38,7 +38,8 @@ from status import (
     api_status_page, wan_peaks_summary, wan_uptime_summary,
 )
 from access import (
-    access_covers, access_local_rules, access_peer_sides, access_rule_text, access_sides, howto_app, howto_fit, howto_reserved, howto_seen,
+    access_covers, access_local_rules, access_peer_sides, access_rule_text, access_sides, howto_app, howto_fit, howto_list_number,
+    howto_reserved, howto_seen, howto_short_name,
 )
 from connections import connections_details, connections_guess, details_load
 from policy import (
@@ -4031,6 +4032,21 @@ def patterns_net_others(net, mine):
     return [m for m in protected if m not in mine and m not in locked]
 
 
+def patterns_list_name(gname, tail):
+    """A group's own list, named as your other lists are (D-1061, owner
+    28 Nov 2026: Internet Patterns said "G14 TP-Link .20 Allow List"): the
+    next T number and the group's short name, "T11 TP-Link Allow List". A
+    list already made for it is found whatever its number, so it is never
+    asked for twice."""
+    base = howto_fit([howto_short_name(gname)], tail=tail)
+    for tl in (msp.get("lists") or {}).values():
+        name = str(tl.get("name") or "")
+        if name == base or howto_short_name(name) == base:
+            return name
+    number = howto_list_number()
+    return howto_fit([howto_short_name(gname)], tail=tail, prefix=number) if number else base
+
+
 def patterns_list_way(group, action, lname, wid, lines):
     """A way through one target list of the group's (made, or its missing
     lines added) and that list's rule on the group: {id, list, steps, exists}."""
@@ -4092,7 +4108,7 @@ def patterns_ways(group, kind, items):
         # The group's own allow list (D-1161): the list, its Allow rule, then a
         # Block of the rest of the internet, in that order. Allow beats Block on
         # the same group, so the listed sites still get through.
-        w = list_way("allow", howto_fit([gname], tail="Allow List"), "allow-list")
+        w = list_way("allow", patterns_list_name(gname, "Allow List"), "allow-list")
         steps = list(w["steps"])
         if not patterns_blocks_internet(gid):
             rname = howto_fit([gname], tail="No Internet")
@@ -4146,7 +4162,7 @@ def patterns_ways(group, kind, items):
         return out
     dap = [i for i in items if i.get("by") == "dap"]
     if kind == "allow":
-        w = list_way("allow", howto_fit([gname], tail="Sites"), "list")
+        w = list_way("allow", patterns_list_name(gname, "Sites"), "list")
         ways.append({**w, "title": f"{'Add' if w['exists'] else 'Put'} {sites} {'to' if w['exists'] else 'in'} the group's own list \"{w['list']}\"",
                      "summary": "A target list of exactly these sites, allowed on the group"
                                 + (". A group's rule is checked before a client's Device Active Protect rule, so they get through while it stays on" if dap else ""),
@@ -4208,7 +4224,7 @@ def patterns_ways(group, kind, items):
                      "summary": "Your allow rule stays; it stops covering " + ("this site" if n == 1 else "these sites"),
                      "impact": ["good", "Changes nothing else: what your other rules say then decides " + ("this site" if n == 1 else "these sites")],
                      "recommended": True, "steps": edits})
-    w = list_way("block", howto_fit([gname], tail="Blocked"), "block-list")
+    w = list_way("block", patterns_list_name(gname, "Blocked"), "block-list")
     held = sorted(allowing)
     ways.append({**w, "title": f"{'Add' if w['exists'] else 'Put'} {sites} {'to' if w['exists'] else 'in'} the group's blocked list \"{w['list']}\"",
                  "summary": "A target list of exactly these sites, blocked on the group. A group's rule is checked before a client's Device Active Protect rule",
