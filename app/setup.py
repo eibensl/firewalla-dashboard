@@ -516,28 +516,25 @@ def api_setup_checks():
     else:
         checks.append({"name": "Router Mode", "ok": None,
                        "text": "The router didn't say which mode it runs in. Gold and Purple models always run as a router."})
-    box = (feature_settings.get("box") or {}).get("new_device") or {}
-    tag = box.get("newDeviceTag") if isinstance(box.get("newDeviceTag"), dict) else {}
-    off = [n for n, v in (feature_settings.get("networks") or {}).items()
-           if isinstance((v.get("new_device") or {}).get("newDeviceTag"), dict) and v["new_device"]["newDeviceTag"].get("state") is False]
-    quarantine_on = tag.get("state") is True and not off
-    checks.append({"name": "New Device Quarantine", "ok": quarantine_on,
-                   "text": "On: every new device starts in the Quarantine group." if quarantine_on else
-                   "Off" + (f" on {len(off)} network(s)" if off and tag.get("state") is True else "") +
-                   ". Turn it on: Firewalla app main page › + (more) › New Device Quarantine, on for every network."})
-    # The Quarantine group's two blocking rules (D-932): Block Traffic from &
-    # to Internet, and from & to All Local Networks.
-    from listcheck import api_quarantine_settings
+    # Quarantine (D-932, to-do item 15, D-1145): the same check as Client
+    # Onboarding and Needs You: New Device Quarantine on for the box and every
+    # network (each one off named), the Quarantine group's rules blocking the
+    # internet and Local Networks, and its VqLAN and Device Isolation.
+    from onboarding import ob_quarantine_check
     try:
-        rules = [r for r in (api_quarantine_settings().get("group") or {}).get("rules") or []
-                 if r.get("action") == "block" and r.get("disabled") is not True]
+        quarantine = ob_quarantine_check()
     except Exception:
-        rules = None
-    if rules is not None:
-        checks.append({"name": "Quarantine Group Rules", "ok": len(rules) >= 2,
-                       "text": "The Quarantine group blocks the internet and your local networks." if len(rules) >= 2 else
-                       f"The Quarantine group has {len(rules)} blocking rule(s). It needs two: Block Traffic from & to Internet, "
-                       "and Block Traffic from & to All Local Networks (Firewalla app › the Quarantine group › Rules)."})
+        quarantine = None
+    if quarantine is not None:
+        if quarantine["ok"]:
+            checks.append({"name": "Quarantine", "ok": True,
+                           "text": "Every new device starts in Quarantine, fenced off from the internet and your other devices until you onboard it."})
+        for note in quarantine["notes"]:
+            checks.append({"name": "Quarantine", "ok": False, "text": note})
+    # A Wi-Fi network tied to a group can't be seen from the router: said, not checked.
+    checks.append({"name": "Wi-Fi Networks Tied to a Group", "ok": None,
+                   "text": "If one of your Wi-Fi networks puts its devices in a group, new devices there skip Quarantine and go straight "
+                           "into that group. The router doesn't say which networks do this: check them in the Firewalla app."})
     return {"checks": checks}
 
 

@@ -302,7 +302,7 @@ def ob_quarantine_check():
     for name, setting in (q.get("networks") or {}).items():
         tag = (setting or {}).get("newDeviceTag")
         if isinstance(tag, dict) and tag.get("state") is False:
-            notes.append(f"New Device Quarantine is off on {name}: new clients there skip Quarantine.")
+            notes.append(f"New Device Quarantine is off on {name}: new clients there skip Quarantine. Turn it on for {name} in the Firewalla app (main page › + › New Device Quarantine).")
     g = q.get("group") or {}
     texts = " ".join(str(r.get("matching") or "") for r in g.get("rules") or [] if r.get("action") == "block" and not r.get("disabled"))
     if "Local Networks" not in texts:
@@ -312,6 +312,62 @@ def ob_quarantine_check():
     if not g.get("vqlan") or not g.get("isolation"):
         notes.append("Turn on VqLAN and Device Isolation for the Quarantine group, so quarantined clients can't reach each other on one network.")
     return {"ok": not notes, "notes": notes, "members": g.get("members") or []}
+
+
+# The Quarantine check in Needs You and the menu's * (to-do item 15, owner,
+# 27 Nov 2026, D-1145): checked every minute with the changed-address check,
+# so Quarantine turned off on a network, a Quarantine rule deleted, or VqLAN /
+# Isolation switched off is noticed without opening Client Onboarding. Each
+# problem counts until it is fixed (it then clears itself) or acknowledged on
+# Client Onboarding; an acknowledged one counts again if it is fixed and comes
+# back. Kept in quarantine_check.json: {"first": {note: when first seen},
+# "acked": [notes]}.
+QCHECK_FILE = os.environ.get("FIREWALLA_QCHECK_FILE", "/data/quarantine_check.json")
+qcheck_lock = threading.Lock()
+
+
+def qcheck_update(now=None):
+    """Re-run the Quarantine check and set state["quarantine_check"]
+    ({open, newest_at, notes: [{text, at, acked}]}). Skipped until the
+    router's settings and rules have been read, so a restart can't raise a
+    false "Quarantine is off"."""
+    if (feature_settings.get("box") or {}).get("new_device") is None or not (state.get("policy_rules") or {}).get("rules"):
+        return
+    now = now or time.time()
+    notes = ob_quarantine_check()["notes"]
+    with qcheck_lock:
+        st = policy_read_json(QCHECK_FILE) or {}
+        first = {n: (st.get("first") or {}).get(n) or now for n in notes}
+        acked = [n for n in st.get("acked") or [] if n in notes]
+        if first != st.get("first") or acked != st.get("acked"):
+            temporary = QCHECK_FILE + ".tmp"
+            with open(temporary, "w", encoding="utf-8") as handle:
+                json.dump({"first": first, "acked": acked}, handle)
+            os.replace(temporary, QCHECK_FILE)
+    open_ = [n for n in notes if n not in acked]
+    state["quarantine_check"] = {"open": len(open_), "newest_at": max((first[n] for n in open_), default=0),
+                                 "notes": [{"text": n, "at": first[n], "acked": n in acked} for n in notes], "at": now}
+
+
+@app.post("/api/onboarding/quarantine-ack")
+def api_quarantine_ack(payload: dict = Body(default={})):
+    """Acknowledge a Quarantine problem (text: one; all: every one; undo:
+    true counts it again)."""
+    fields = Fields(payload)
+    text = fields.text("text", 400, strip=False)
+    notes = ob_quarantine_check()["notes"]
+    with qcheck_lock:
+        st = policy_read_json(QCHECK_FILE) or {}
+        acked = [n for n in st.get("acked") or [] if n in notes]
+        pick = notes if payload.get("all") else [n for n in notes if n == text]
+        acked = [n for n in acked if n not in pick] if payload.get("undo") else acked + [n for n in pick if n not in acked]
+        st["acked"] = acked
+        temporary = QCHECK_FILE + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(st, handle)
+        os.replace(temporary, QCHECK_FILE)
+    qcheck_update()
+    return {"ok": True}
 
 
 def ob_group_gives(gid, groups, sides):
@@ -536,6 +592,10 @@ def rotation_worker():
     time.sleep(120)
     while True:
         rotation_check()
+        try:
+            qcheck_update()
+        except Exception as exc:
+            print("Quarantine check error:", exc)
         time.sleep(ROTATION_EVERY)
 
 
@@ -1201,6 +1261,8 @@ def api_onboarding_page(mac: str = None, mode: str = None, like: str = None, to:
     clients in no group at all), the plan for one, and onboarding changes."""
     sides, groups = access_sides()
     check = ob_quarantine_check()
+    known = {n["text"]: n for n in (state.get("quarantine_check") or {}).get("notes") or []}
+    check["items"] = [{"text": n, "at": (known.get(n) or {}).get("at"), "acked": bool((known.get(n) or {}).get("acked"))} for n in check["notes"]]
     devices = {str(d.get("mac") or "").upper(): d for d in state.get("devices") or []}
     wifi = state.get("wifi_stations") or {}
     # A twin: another entry with the same name, as a phone with a private Wi-Fi

@@ -3713,6 +3713,7 @@
             // The private-address gate (D-936): your tick that the phone is set to Fixed.
             if (action === "ob-pmac") { onbGo({ ...f, pmac: f.pmac ? undefined : "1", mode: f.pmac ? undefined : f.mode }); return null; }
             if (action === "ob-rot-ack") { const [what, id] = String(value).split("|"); return post("/api/onboarding/rotation-ack", { id, undo: what === "undo" }); }
+            if (action === "ob-q-ack") { const v = String(value), what = v.slice(0, v.indexOf("|")); return post("/api/onboarding/quarantine-ack", { text: v.slice(v.indexOf("|") + 1), all: what === "all", undo: what === "undo" }); }
             // Step 1 (D-935): "ok" = you confirmed where it connects; "else" = it will connect somewhere else.
             if (action === "ob-conn") { onbGo({ mac: f.mac, name: f.name, want: f.want, wport: f.wport, like: f.like, conn: value || undefined }); return null; }
             if (action === "ob-toggle") {
@@ -3779,7 +3780,15 @@
             const banner = `<section class="st-verdict ${c.ok ? (q.length ? "warn" : "good") : "bad"}"><div class="st-verdict-main">
                 <div class="st-headline">${q.length ? `${F.count(q.length)} client${q.length !== 1 ? "s" : ""} in Quarantine` : "Nobody in Quarantine"}</div>
                 <div class="st-summary">${c.ok ? "New Device Quarantine is on for every network, and the Quarantine group keeps new clients from the internet and your other clients until you onboard them here." : "Quarantine isn't the safe starting point it should be: see below."}</div></div></section>`;
-            const checkBox = c.ok ? "" : `<section class="st-box"><div class="st-head"><h2>Quarantine Check</h2></div>${c.notes.map(n => `<div class="small bad">⚠ ${F.esc(n)}</div>`).join("")}</section>`;
+            // The Quarantine check (D-1145): each problem counts in Needs You and the menu's * until it is
+            // fixed (checked every minute) or acknowledged here; one acknowledged counts again if it comes back.
+            const qItems = c.items || c.notes.map(n => ({ text: n }));
+            const qOpen = qItems.filter(n => !n.acked).length;
+            const checkBox = c.ok ? "" : `<section class="st-box"><div class="st-head"><h2>Quarantine Check</h2><span class="small muted">checked every minute · clears itself once fixed</span>
+                    ${qOpen > 1 ? `<span data-busy-scope>${btn("plain", "ob-q-ack", "all|", "Acknowledge All", "You know about every one: they leave Needs You and the menu's *")}</span>` : ""}</div>
+                ${qItems.map(n => `<div class="hw-cond" data-busy-scope><div class="small ${n.acked ? "muted" : "bad"}">⚠ ${F.esc(n.text)}${n.at ? ` <span class="muted">· since ${F.dateTime(n.at)}</span>` : ""}</div>
+                    <div>${n.acked ? btn("plain", "ob-q-ack", "undo|" + n.text, "Undo Acknowledge", "Count it again in Needs You and the menu's *")
+                        : btn("plain", "ob-q-ack", "ack|" + n.text, "Acknowledge", "You know about it: it leaves Needs You and the menu's * until it is fixed and comes back")}</div></div>`).join("")}</section>`;
             const row = r => `<tr class="${f.mac === r.mac ? "on" : ""}"><td>${F.esc(r.name)}${r.private ? ` <span class="pl-tag warn" title="A made-up Wi-Fi address: it can change, and the client then looks new">PRIVATE ADDRESS</span>` : ""}
                 ${r.twin ? `<div class="small warn">Same name as ${F.esc(r.twin.mac)} (${r.twin.online ? "online" : "offline"}): probably the same client with a new private address. Onboard this one; take the other away with ${F.go("Client Offboarding", F.target("offboarding", { mac: r.twin.mac }))}.</div>` : ""}</td>
                 <td>${F.esc(r.ip || "--")}</td><td class="muted">${F.esc(r.mac)}</td><td>${F.esc(r.ssid ? `${r.network} · ${r.ssid}` : r.network || "--")}</td>
