@@ -10,6 +10,7 @@
 #   blockpatterns.py Blocked Internal Traffic Patterns (fed by policy.py)
 #   connections.py Allowed Connections and Planned Changes pages
 #   traffic.py    Outbound, Internet, Alarms, Destinations, Traffic pages
+#   portforwards.py Port Forwards page and its change watch
 #   assistant.py  Claude, Questions, daily digest, email alerts
 #   setup.py      the guided first-run setup (setup code, router access, checks)
 # A file imports only from files above it in this list. The few places
@@ -72,6 +73,9 @@ from assessment import (   # Network Assessment, part 1: Learn (D-1072)
 from traffic import (
     DEST_LIST_DIR, DEST_SOURCES, dest_fetch, dest_lists_status, dest_lists_worker, dest_load,
     internet_page_worker, msp_worker, outbound_worker, traffic_worker,
+)
+from portforwards import (   # Port Forwards (D-1108; its addresses register when it loads)
+    pf_worker,
 )
 from assistant import (
     CLAUDE_MODEL, alert_worker, alerts_public, button_wait, digest_settings, claude_batch_worker,
@@ -248,6 +252,7 @@ def startup():
         rotation_worker,
         ob_learning_worker,
         assessment_worker,
+        pf_worker,
     ):
         start_worker(work)
 

@@ -3219,6 +3219,84 @@
         }
     };
 
+    // Port Forwards (owner, 27 Nov 2026, D-1108; to-do #17): the ways in from
+    // the internet you open yourself. Changes (a forward added, removed or
+    // changed; UPnP / NAT-PMP on or off) wait for Acknowledge, with an email;
+    // then your forwards with their inbound traffic (click one for its
+    // connections), UPnP / NAT-PMP per network, and connections let in with
+    // no forward and no allow rule.
+    const PF_KIND = { added: ["Added", "warn"], removed: ["Removed", "muted"], changed: ["Changed", "warn"], upnp_on: ["UPnP On", "bad"], upnp_off: ["UPnP Off", "muted"] };
+    views.portforwards = {
+        noFilterBar: true,
+        source: () => "/api/port-forwards-page",
+        get every() { return aiThreads.busy ? 3 : 60; },
+        async onAction(action, value) {
+            if (action === "pf-ask") { askAbout("portforward", value, value.startsWith("c|") ? "this change" : "this port forward"); return null; }
+            if (action === "pf-ack") return post("/api/port-forwards/ack", { id: value });
+            if (action === "pf-ack-all") return post("/api/port-forwards/ack", { all: true });
+            return null;
+        },
+        render(data, ctx) {
+            const page = ctx.source?.forwards ? ctx.source : null;
+            if (!page) return `<div class="status-view"><section class="st-box">${F.empty("Loading…")}</section></div>`;
+            const f = ctx.filter || {};
+            const open = page.changes.filter(c => !c.acked), earlier = page.changes.filter(c => c.acked);
+            const picked = page.forwards.find(x => x.key === f.pick) || null;
+            const on = page.upnp.filter(u => u.on);
+            const tag = c => `<span class="pl-tag ${PF_KIND[c.kind]?.[1] || ""}">${(PF_KIND[c.kind]?.[0] || c.kind).toUpperCase()}</span>`;
+            const change = c => `<article class="lc-item ${c.kind === "upnp_on" ? "bad" : ""}">
+                <div class="lc-head">${tag(c)} <b>${F.esc(c.text)}</b><span class="small muted lc-since">seen ${F.dateTime(c.at)}</span></div>
+                <div class="small muted">If you made this change, Acknowledge it. If you didn't, find out who or what did: a forward is a way in from the internet.</div>
+                <div class="lc-acts">${btn("plain", "pf-ack", c.id, "Acknowledge", "You know about it: it leaves Needs You and the menu's *")}${btn("plain ai", "pf-ask", "c|" + c.id, "Ask Claude")}</div>
+                ${aiItem(null, "portforward", "c|" + c.id, "")}</article>`;
+            const exp = (name, header, rows) => { (window.FirewallaExports ||= {})[name] = { header, rows }; return name; };
+            const table = (name, head, rows, empty) => rows.length
+                ? `<div class="al-hist-wrap"><table class="cl-table" data-export="${name}"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`
+                : `<div class="small muted">${empty}</div>`;
+            const traffic = list => table("pfTraffic", ["From", "Country", "Port", "Outcome", "Connections", "Data", "Last"],
+                list.map(x => `<tr><td>${F.esc(x.from)}</td><td>${F.esc(x.country || "--")}</td><td>${F.esc(x.port)}${x.service ? ` <span class="muted">${F.esc(x.service)}</span>` : ""}</td>
+                    <td>${x.outcome === "allowed" ? `<span class="good">Allowed</span>` : `<span class="muted">Blocked</span>`}</td><td data-sort="${x.connections}">${F.count(x.connections)}</td>
+                    <td data-sort="${x.bytes}">${F.bytes ? F.bytes(x.bytes) : F.count(x.bytes)}</td><td data-sort="${x.last || 0}">${F.dateTime(x.last)}</td></tr>`), "No traffic to it in this time.");
+            exp("pfForwards", ["Name", "Internet Port", "To", "State", "Last Used", "Connections", "Blocked", "Countries"],
+                page.forwards.map(x => [x.name, `${x.proto} ${x.port}`, `${x.to} port ${x.to_port}`, x.enabled ? "On" : "Off", F.dateTime(x.last_used), x.connections, x.blocked, x.countries.join(", ")]));
+            const fwdRows = page.forwards.map(x => `<tr class="${picked?.key === x.key ? "on" : ""}">
+                <td><a href="${F.href(F.target("portforwards", { pick: picked?.key === x.key ? undefined : x.key }))}" data-tip="${picked?.key === x.key ? "Hide its connections" : "Show its connections below"}"><b>${F.esc(x.name || "(no name)")}</b></a></td>
+                <td>${F.esc(x.proto)} ${F.esc(x.port)}</td><td>${F.esc(x.to)}${x.to_ip ? ` <span class="muted">${F.esc(x.to_ip)}</span>` : ""} port ${F.esc(x.to_port)}</td>
+                <td>${x.enabled ? `<span class="warn">On</span>` : `<span class="muted">Off</span>`}</td><td data-sort="${x.last_used || 0}">${x.last_used ? F.dateTime(x.last_used) : `<span class="muted">not in 30 days</span>`}</td>
+                <td data-sort="${x.connections}">${F.count(x.connections)}</td><td data-sort="${x.blocked}">${F.count(x.blocked)}</td><td>${F.esc(x.countries.join(", ") || "--")}</td>
+                <td>${btn("plain ai", "pf-ask", "f|" + x.key, "Ask Claude")}</td></tr>`);
+            exp("pfUpnp", ["Network", "UPnP / NAT-PMP"], page.upnp.map(u => [u.network, u.on ? "On" : "Off"]));
+            const upnpRows = page.upnp.map(u => `<tr><td>${F.esc(u.network)}</td><td>${u.on ? `<span class="bad">On</span>` : `<span class="good">Off</span>`}</td></tr>`);
+            exp("pfLetIn", ["Client", "From", "Country", "Port", "Connections", "Last"], page.let_in.map(x => [x.client, x.from, x.country, x.port, x.connections, F.dateTime(x.last)]));
+            const letRows = page.let_in.map(x => `<tr><td><a href="#" data-client="${F.esc(x.mac)}">${F.esc(x.client)}</a></td><td>${F.esc(x.from)}</td><td>${F.esc(x.country || "--")}</td>
+                <td>${F.esc(x.port)}${x.service ? ` <span class="muted">${F.esc(x.service)}</span>` : ""}</td><td data-sort="${x.connections}">${F.count(x.connections)}</td><td data-sort="${x.last || 0}">${F.dateTime(x.last)}</td></tr>`);
+            const head = (title, n, note) => `<div class="st-head"><h2>${title}</h2><span class="small muted">${n === null ? "" : F.count(n)}${note ? (n === null ? "" : " · ") + note : ""}</span></div>`;
+            return `<div class="status-view rules-view">
+                <div class="ring-row">
+                    ${F.ring("Changes", open.length, open.length ? 1 : 0, open.length ? "warn" : "good", "", "to acknowledge")}
+                    ${F.ring("Port Forwards", page.forwards.length, page.forwards.length ? 1 : 0, page.forwards.length ? "warn" : "good", "", "ways in you opened")}
+                    ${F.ring("UPnP On", on.length, on.length / Math.max(1, page.upnp.length), on.length ? "bad" : "good", "", "networks where apps can open ports")}
+                    ${F.ring("Let In", page.let_in.length, page.let_in.length ? 1 : 0, page.let_in.length ? "bad" : "good", "", `with no forward or rule · ${page.days} days`)}
+                </div>
+                ${!page.ready ? `<section class="st-box"><div class="small muted">Waiting for the router's settings (a minute or two after a start).</div></section>` : ""}
+                <section class="st-box">${head("Changes", open.length, "Needs You · checked every minute" + (page.checked_at ? `, last ${F.dateTime(page.checked_at)}` : ""))}
+                    ${open.length ? open.map(change).join("") + (open.length > 1 ? `<div class="lc-acts">${btn("plain", "pf-ack-all", "", "Acknowledge All")}</div>` : "")
+                        : `<div class="small good">No changes to your port forwards or UPnP since you last acknowledged.</div>`}
+                    ${earlier.length ? `<details><summary>Earlier Changes <span class="small muted">· ${F.count(earlier.length)} · kept 90 days</span></summary>
+                        ${earlier.map(c => `<div class="small">${tag(c)} ${F.esc(c.text)} <span class="muted">· seen ${F.dateTime(c.at)} · acknowledged ${F.dateTime(c.acked)}</span></div>`).join("")}</details>` : ""}</section>
+                <section class="st-box">${head("Your Port Forwards", page.forwards.length, `inbound traffic in ${page.days} days · click one to see its connections`)}
+                    ${table("pfForwards", ["Name", "Internet Port", "To", "State", "Last Used", "Connections", "Blocked", "Countries", ""], fwdRows,
+                        "You have no port forwards: Firewalla's list is empty, so no forward lets anything in from the internet.")}
+                    ${picked ? `<h3>${F.esc(picked.name || "(no name)")} <span class="small muted">· its inbound traffic, ${page.days} days</span></h3>${traffic(picked.traffic)}${aiItem(null, "portforward", "f|" + picked.key, "")}` : ""}</section>
+                <section class="st-box">${head("UPnP / NAT-PMP", null, "per network")}
+                    <div class="small muted">While it is on, apps and game consoles on that network can open ports on the router by themselves. The router doesn't say which, so they can't be listed here. Off is safer unless something needs it.</div>
+                    ${table("pfUpnp", ["Network", "UPnP / NAT-PMP"], upnpRows, "No networks read yet.")}</section>
+                <section class="st-box">${head("Let In Without a Forward", page.let_in.length, `${page.days} days · allowed in from the internet with no forward and no allow rule · ${F.go("Inbound Allowed", F.target("inallowed", {}))}`)}
+                    ${table("pfLetIn", ["Client", "From", "Country", "Port", "Connections", "Last"], letRows, "Nothing was let in without a forward or an allow rule.")}</section>
+            </div>`;
+        }
+    };
+
     // Network Assessment (owner, 25 Nov 2026, D-1072), part 1: Learn. Where
     // every client connects and its Enforcement Level (Full, Partial,
     // Hidden), the questions about what the dashboard can't see (one box

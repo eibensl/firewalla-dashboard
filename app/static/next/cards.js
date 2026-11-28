@@ -471,6 +471,8 @@
                 // List Check (23 Nov 2026): target lists out of step with your clients, on the Target Lists page (24 Nov 2026, D-1062).
                 targetlists: w(d.list_check?.open, "target list item", "to check (List Check)", d.list_check?.newest_at || 0),
                 // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): new patterns and failed fixes.
+                // Port Forwards (owner, 27 Nov 2026, D-1108): forward and UPnP changes to acknowledge.
+                portforwards: w(d.port_forwards?.open, "port forward change", "to acknowledge (a forward or UPnP changed)", d.port_forwards?.newest_at || 0),
                 blockedpatterns: w(d.blocked_patterns?.open, "blocked pattern",
                     d.blocked_patterns?.failed ? `new or with a failed fix (${d.blocked_patterns.failed} failed)` : "new, to look at", d.blocked_patterns?.newest_at || 0),
                 // Network Assessment (D-1072, 25 Nov 2026): questions to answer and findings to look at (List Check's stay under Target Lists).
@@ -2774,6 +2776,8 @@
         // Violations (owner, 22 Nov 2026): its own page, out of the Policy page (now New Connections Review); same data.
         // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): searches, port scans and stale addresses, out of New Connections.
         { id: "blockedpatterns", label: "Blocked Internal Traffic Patterns", icon: "pattern-block", view: "blockedpatterns", subtitle: "Blocked tries between your clients that say nothing about your rules: software searching the network, port scans, and clients stuck on an old address · watch, fix and monitor each · last 7 days of tries, kept until resolved" },
+        // Port Forwards (owner, 27 Nov 2026, D-1108): the ways in from the internet you open yourself.
+        { id: "portforwards", label: "Port Forwards", icon: "port-forward", view: "portforwards", subtitle: "The ways in from the internet you open yourself: your port forwards and the traffic to them, UPnP / NAT-PMP per network, and anything let in without a forward · a change is flagged and emailed" },
         { id: "trafficpath", label: "Traffic Path", icon: "route", view: "trafficpath", subtitle: "Pick a source and a target client: follow a new connection gate by gate through every setting and rule, in the order the router applies them" },
         { id: "rulepriority", label: "Rule Priority Reference", icon: "flowchart", view: "rulepriority", subtitle: "How a connection is decided, in the order the checks are applied · between your clients, out to the internet, in from the internet" },
         { id: "violations", label: "Violations", icon: "warning", view: "violations", subtitle: "Traffic that broke a rule you already have · what the router did and which rule won · last 7 days" },
@@ -2872,8 +2876,8 @@
         { id: "s-local", label: "Rules & Access", icon: "two-way", pages: ["assessment", "policy", "blockedpatterns", "violations", "rulepriority", "trafficpath", "decided", "allowed", "planned", "openunused", "rules", "targetlists", "howto"] },
         { id: "s-traffic", label: "Traffic", icon: "globe",
             groups: [{ label: "Internal", pages: ["internal", "localblocked"] },
-                { label: "External", pages: ["flows", "outbound", "patterns", "inbound", "inallowed", "alarms", "activity", "sitetest"] }],
-            pages: ["internal", "localblocked", "flows", "outbound", "patterns", "inbound", "inallowed", "alarms", "activity", "sitetest"] },
+                { label: "External", pages: ["flows", "outbound", "patterns", "inbound", "inallowed", "portforwards", "alarms", "activity", "sitetest"] }],
+            pages: ["internal", "localblocked", "flows", "outbound", "patterns", "inbound", "inallowed", "portforwards", "alarms", "activity", "sitetest"] },
         { id: "s-claude", label: "Claude", icon: "sparkles", pages: ["questions", "knowledge"] }
     ];
 
@@ -2925,6 +2929,7 @@
         rules: "Every rule on your router, by number and name. Hover a rule number anywhere to see its name.",
         groups: "Your groups, what each one fences (VqLAN, Isolation) and what it may reach.",
         targetlists: "Your target lists and what uses them. List Check at the top shows anything out of step.",
+        portforwards: "Start with Changes: acknowledge any you made. Then check that each port forward and UPnP setting is one you want.",
         blockedpatterns: "Each box is one pattern of blocked tries. Start with Needs You at the top: Acknowledge it, or fix it and press Resolved - Monitor.",
         assessment: "Start with Questions, then Findings: each box is one job with its steps.",
         howto: "Say what should be allowed or blocked between which clients; it gives the steps for the Firewalla app.",
