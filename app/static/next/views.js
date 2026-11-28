@@ -8716,9 +8716,10 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const clients = new Set(cut.flatMap(x => x.devices.map(d => d.mac)));
         const conns = cut.reduce((t, x) => t + (x.flows || 0), 0);
         const top = cut.slice().sort((a, b) => (b.last || 0) - (a.last || 0)).slice(0, 15);
-        const dry = !kept.length ? `<li>Tick what it keeps in the <b>Retain</b> column below, or Select All and untick what it doesn't need.</li>`
-            : !cut.length ? `<li><b>Dry run:</b> every destination of this period is kept: nothing would have been blocked.</li>`
-            : `<li><b>Dry run:</b> with only these, ${F.count(cut.length)} destination${cut.length === 1 ? "" : "s"} of this period would have been blocked (${F.count(conns)} connection${conns === 1 ? "" : "s"}, ${F.count(clients.size)} client${clients.size === 1 ? "" : "s"}). Is any of them needed?</li>`;
+        // The dry run in the right half, larger (owner, 28 Nov 2026): "Dry Run: Based on your selections, …".
+        const dry = `<div class="pt-dry"><b>Dry Run:</b> ${!kept.length ? "Tick what it keeps in the <b>Retain</b> column below, or Select All and untick what it doesn't need, to see what would have been blocked."
+            : !cut.length ? "Based on your selections, nothing would have been blocked."
+            : `Based on your selections, ${F.count(cut.length)} destination${cut.length === 1 ? "" : "s"} would have been blocked (${F.count(conns)} connection${conns === 1 ? "" : "s"}, ${F.count(clients.size)} client${clients.size === 1 ? "" : "s"}). Is any of them needed?`}</div>`;
         const table = kept.length && cut.length ? `<div class="pt-table"><table class="cl-table"><thead><tr><th>Would Be Blocked</th><th>Clients</th><th class="num">Connections</th><th class="num">Days</th><th>Last</th></tr></thead><tbody>
             ${top.map(x => `<tr><td>${F.esc(x.dest)}${x.owner ? ` <span class="small muted">· ${F.esc(x.owner)}</span>` : ""}</td><td data-sort="${x.devices.length}">${F.count(x.devices.length)}</td>
                 <td class="num" data-sort="${x.flows}">${F.count(x.flows)}</td><td class="num" data-sort="${x.days}">${F.count(x.days)} of ${F.count(s.days)}</td><td class="nowrap" data-sort="${x.last || 0}">${F.dateTime(x.last)}</td></tr>`).join("")}
@@ -8732,12 +8733,11 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             · ${btn("plain", "pt-claude", g.id, cl.status === "answered" ? "Ask Again" : "Ask Claude", "Claude looks at this group's destinations and says what each is for: needed, updates, optional or not needed. One Ask Now question; it decides nothing")}
             ${sugg.length && !locked ? btn("plain", "pt-retain", JSON.stringify([g.id, sugg, true]), `Use Claude's Suggestions (${F.count(sugg)})`, "Tick every destination Claude calls Needed or Updates; untick any you disagree with") : ""}</li>`;
         return `<div class="pt-allow"><h3>Allow List</h3>
-            <ul class="small pt-notes">
+            <div class="pt-allow-top"><ul class="small pt-notes">
                 <li><b>Retained:</b> ${F.count(kept.length)} of ${F.count(rows.length)} destinations of this period${locked ? " (in progress: Not Doing This first, to change it)" : ` · ${pick(true, "Select All", "Keep every destination of this period")} ${pick(false, "Clear All", "Keep none: start again")}`}</li>
                 ${claude}
-                ${dry}
                 ${r.retain?.unseen?.length ? `<li><b>Kept, not seen this period:</b> ${r.retain.unseen.map(F.esc).join(", ")}</li>` : ""}
-            </ul>${table}${changeHtml}${ptTried(r, g)}</div>`;
+            </ul>${dry}</div>${table}${changeHtml}${ptTried(r, g)}</div>`;
     }
     // Tried But Not Allowed and the emergency undo (D-1161 part 3), once its list and block are in.
     function ptTried(r, g) {

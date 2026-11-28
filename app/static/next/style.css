@@ -1203,6 +1203,8 @@ a.rr-grow:hover .rr-cell { background: rgba(34, 230, 255, .06); }
 .pt-facts li, .pt-notes li { margin: 2px 0; }
 .pt-allow { margin-top: 12px; }
 .pt-allow h3 { margin: 0 0 4px; }
+.pt-allow-top { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.pt-dry { font-size: 16px; line-height: 1.45; padding: 8px 12px; border-left: 3px solid var(--accent); }
 .st-last { color: var(--muted); text-align: right; }
 .st-last span { color: var(--text); font-size: var(--fs-body); }
 
