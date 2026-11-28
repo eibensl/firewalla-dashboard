@@ -7,8 +7,8 @@
     <link rel="icon" type="image/svg+xml" href="/static/next/favicon.svg?v=2">
     <!-- The guided setup (setup.py). Shown at /next until this copy reaches
          its router, and at /setup any time. Every change needs this start's
-         setup code. Pictures of each screen go in the marked spots (class
-         "shot") once they are taken from a demo account. -->
+         setup code. No pictures: the steps say where
+         each setting is (owner, 27 Nov 2026). -->
     <style>
         :root { color-scheme: dark; --bg: #0b1020; --card: #141b31; --line: #26304d; --text: #e6e9f2; --muted: #9aa3bd;
                 --good: #34d399; --bad: #f87171; --warn: #fbbf24; --accent: #f97316; }
@@ -38,7 +38,6 @@
         .result { margin-top: 14px; }
         .result div { padding: 4px 0; }
         .ok { color: var(--good); } .no { color: var(--bad); } .maybe { color: var(--warn); }
-        .shot { margin: 10px 0 14px; border: 1px dashed var(--line); border-radius: 10px; padding: 18px; color: var(--muted); font-size: 14px; text-align: center; max-width: 460px; }
         .warnbox { border-left: 4px solid var(--warn); padding: 8px 14px; background: #1d1a10; border-radius: 6px; margin: 12px 0; }
         code { background: #0f1528; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 14px; }
         details summary { cursor: pointer; color: var(--muted); margin-top: 12px; }
@@ -63,7 +62,6 @@
                 <li>Find the line <code>SETUP CODE for this start: XXXX-XXXX-XXXX</code>. (It is also in the file <code>config/setup_code.txt</code> in the dashboard's folder, in File Station.)</li>
                 <li>Type it below and click <strong>Continue</strong>.</li>
             </ol>
-            <div class="shot">Picture to come: Container Manager › Container › Log, with the setup code line</div>
             <label for="code">Setup Code</label>
             <input id="code" autocomplete="off" placeholder="XXXX-XXXX-XXXX">
             <div class="row"><button class="primary" data-do="sign">Continue</button></div>
@@ -83,7 +81,6 @@
             <label for="router">Router Address</label>
             <input id="router" placeholder="192.168.1.1">
             <div class="hint">Your Firewalla's own address on the network this NAS is on, usually the same as the NAS's address with .1 at the end (filled in as a guess). The Firewalla app shows it for each network under <strong>Network Manager</strong>.</div>
-            <div class="shot">Picture to come: Firewalla app › Network Manager › a network, with its gateway address</div>
             <label for="model">Router Model</label>
             <select id="model">
                 <option value="Firewalla Gold Pro">Firewalla Gold Pro</option>
@@ -117,8 +114,6 @@
                 <li>Copy the <strong>password</strong> shown there. It changes whenever the router restarts; that is fine, the dashboard needs it only this once.</li>
                 <li>Paste it below and click <strong>Connect</strong>.</li>
             </ol>
-            <div class="shot">Picture to come: Firewalla app › Settings › Advanced › Configurations</div>
-            <div class="shot">Picture to come: the SSH Console screen, with the switch per network and the password</div>
             <label for="pw">SSH Password</label>
             <input id="pw" type="password" autocomplete="off">
             <details>
@@ -151,7 +146,6 @@
                 <li>Name it "Dashboard" and give it <strong>read-only</strong> access.</li>
                 <li>Copy the token, paste it below and click <strong>Check and Save</strong>.</li>
             </ol>
-            <div class="shot">Picture to come: MSP › Settings › API Tokens › Create, with read-only chosen</div>
             <label for="mspUrl">MSP Address</label>
             <input id="mspUrl" placeholder="https://xxxxxx.firewalla.net">
             <label for="mspToken">Read-Only Token</label>
@@ -201,7 +195,6 @@
                 <li>Fill in the boxes below and click <strong>Send Test Email</strong>.</li>
             </ol>
             <p class="muted">The menu names above come from each provider's help pages and may differ slightly on your screen.</p>
-            <div class="shot">Picture to come: your provider's app password page, with the new password</div>
             <div id="mailServer" hidden>
                 <label for="mailHost">Outgoing Mail (SMTP) Server</label>
                 <input id="mailHost" placeholder="smtp.example.com">
@@ -256,8 +249,6 @@
                 <li>Open <strong>API Keys</strong>, click <strong>Create Key</strong>, name it "Dashboard" and copy it. It is shown only once: if you lose it, delete it and make a new one.</li>
                 <li>Paste it below and click <strong>Save</strong>. The dashboard checks it with Anthropic (free) and tells you if it works.</li>
             </ol>
-            <div class="shot">Picture to come: Claude Console › Limits, with a monthly spend limit</div>
-            <div class="shot">Picture to come: Claude Console › API Keys › Create Key</div>
             <p class="muted">Keep the key private, like a password: it is saved only on this NAS. To stop Claude at any time, delete the key in the Console.</p>
             <label for="apiKey">Anthropic API Key</label>
             <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-…">
