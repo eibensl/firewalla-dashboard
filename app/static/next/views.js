@@ -9010,8 +9010,11 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const devices = r => r.level === "device" ? device(r.devices[0])
                 : `<span title="${F.esc(r.devices.map(d => d.name).join(", "))}">${F.count(r.devices.length)}${r.of ? ` of ${F.count(r.of)}` : " devices"}</span>${r.maker ? ` <span class="small muted">· ${F.esc(r.maker)}</span>` : ""}
                     <div class="small muted">${r.missing?.length ? `not ${F.esc(r.missing.slice(0, 4).join(", "))}${r.missing.length > 4 ? ` and ${r.missing.length - 4} more` : ""}` : r.level === "set" ? r.devices.slice(0, 4).map(device).join(", ") + (r.devices.length > 4 ? ` and ${r.devices.length - 4} more` : "") : ""}</div>`;
-            const byCell = r => `${(r.by_parts || []).length > 1 ? r.by_parts.map(x => `<span class="pl-pill ${PT_BY[x.by][1]}" title="${F.esc(PT_BY[x.by][2])}">${PT_BY[x.by][0]}</span> <span class="small muted">${F.count(x.clients)} client${x.clients === 1 ? "" : "s"}</span>`).join("<br>")
-                    : `<span class="pl-pill ${PT_BY[r.by][1]}" title="${F.esc(PT_BY[r.by][2])}">${PT_BY[r.by][0]}</span>`}
+            // A part whose rule is off or gone now is history: greyed, "until" its last connection (28 Nov 2026).
+            const byPill = x => x.past ? `<span class="pl-pill muted" data-tip="${F.esc(`No longer lets anything through: its rule is off or gone${x.by === "dap" ? " (DAP turned off on these clients)" : ""}. Shown for the history of this period`)}">${PT_BY[x.by][0]} · until ${F.dateTime(x.last)}</span>`
+                : `<span class="pl-pill ${PT_BY[x.by][1]}" data-tip="${F.esc(PT_BY[x.by][2])}">${PT_BY[x.by][0]}</span>`;
+            const byCell = r => `${(r.by_parts || []).length > 1 ? r.by_parts.map(x => `${byPill(x)} <span class="small muted">${F.count(x.clients)} client${x.clients === 1 ? "" : "s"}</span>`).join("<br>")
+                    : byPill((r.by_parts || [])[0] || { by: r.by })}
                 ${!r.rules.length ? "" : r.rules.length > 3 ? `<div class="small muted" title="${F.esc(r.rules.map(x => x.pid ? "#" + x.pid : x.text).join(", "))}">${F.count(r.rules.length)} rules, one per client</div>`
                     : `<div class="small">${r.rules.map(x => x.pid ? `<a class="rule-link" href="#" data-rule="${F.esc(x.pid)}" title="Show this rule">#${F.esc(x.pid)} ${F.esc(x.text)}</a>` : F.esc(x.text)).join("<br>")}</div>`}`;
             const sharedBy = r => ({ group: "Whole Group", maker: `Maker · ${F.esc(r.maker)}`, set: "Collection", device: "Single Client" })[r.level];

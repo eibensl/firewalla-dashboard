@@ -4380,9 +4380,14 @@ def patterns_page(gid, view, st):
         # it through or blocked it; each kind of rule is a part of the row.
         e = found.setdefault(dest_key, {"dest": dest_key, "ip": ip, "remembered": False, "ports": set(), "macs": {},
                                         "flows": 0, "days": set(), "first": first_ts, "last": last_ts, "rules": {}, "parts": {}})
-        part = e["parts"].setdefault(by, {"macs": set(), "flows": 0})
+        part = e["parts"].setdefault(by, {"macs": set(), "flows": 0, "last": 0, "live": False})
         part["macs"].add(mac)
         part["flows"] += flows or 0
+        part["last"] = max(part["last"], last_ts or 0)
+        # Past: the rule it was credited to is off or gone now (owner, 28 Nov
+        # 2026: G14's DAP rules, turned off, still led Allowed By).
+        kind, _, value = str(rule or "").partition(":")
+        part["live"] = part["live"] or not (kind == "rule" and (value not in rules or rules[value].get("disabled") is True))
         e["remembered"] = e["remembered"] or bool(named)
         e["ports"].add(f"{str(protocol).upper()} {port}".strip())
         e["macs"][mac] = max(e["macs"].get(mac, 0), last_ts or 0)
@@ -4398,7 +4403,7 @@ def patterns_page(gid, view, st):
             by_maker.setdefault(maker_of[mac], []).append(mac)
     result = []
     for e in found.values():
-        parts = sorted(e["parts"].items(), key=lambda kv: -kv[1]["flows"])
+        parts = sorted(e["parts"].items(), key=lambda kv: (not kv[1]["live"], -kv[1]["flows"]))   # what lets it through now first
         e["by"] = parts[0][0]
         on = sorted(e["macs"], key=lambda m: name_of[m].lower())
         makers = {maker_of[m] for m in on}
@@ -4426,7 +4431,7 @@ def patterns_page(gid, view, st):
             "devices": [{"mac": m, "name": name_of[m]} for m in on],
             "missing": [name_of[m] for m in (macs if level == "group" else by_maker.get(maker, []) if level == "maker" else []) if m not in e["macs"]],
             "flows": e["flows"], "days": len(e["days"]), "first": e["first"], "last": e["last"], "by": e["by"],
-            "by_parts": [{"by": b, "clients": len(x["macs"]), "flows": x["flows"]} for b, x in parts],
+            "by_parts": [{"by": b, "clients": len(x["macs"]), "flows": x["flows"], "last": x["last"], "past": not x["live"]} for b, x in parts],
             "rules": [{"pid": pid if str(pid).isdigit() else None, "text": text} for pid, text in sorted(e["rules"].items(), key=lambda kv: str(kv[0]))],
             "now_allowed": now_allowed,
             "mark": next(((marked.get(f"{view}|{e['dest']}|{b}") or {}).get("mark") for b, _ in parts if marked.get(f"{view}|{e['dest']}|{b}")), None),

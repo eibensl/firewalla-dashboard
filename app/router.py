@@ -1539,7 +1539,9 @@ def publish_groups(system_data, now):
     # the app and on the MSP; every page still said DAP was on): such a client
     # is "disabled" here, for every page.
     for mac in dap_turned_off((state.get("policy_rules") or {}).get("rules") or []):
-        protect[mac] = {**(protect.get(mac) or {}), "state": "disabled", "reason": "Turned off on this device (its DAP rule is off)", "by_you": True}
+        # Its local part too (the Access Check read "local active" as DAP maybe holding the client to its learned devices).
+        protect[mac] = {**(protect.get(mac) or {}), "state": "disabled", "local": "disabled",
+                        "reason": "Turned off on this device (its DAP rule is off)", "by_you": True}
     replace_contents(access_device_protect, protect)
     rules = (state.get("policy_rules") or {}).get("rules") or []
     groups = []
