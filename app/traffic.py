@@ -4442,8 +4442,6 @@ def patterns_page(gid, view, st):
         rp = out["replace"]
         rp["retain"] = {"count": len(retained), "unseen": sorted(d for d in retained if d not in shown)}
         rp["in_progress"] = "lockdown" in (st["doing"].get(str(group["id"])) or {})   # I'm Doing This on its allow list: its picks are held
-        if rp["on"]:
-            rp["dap_knew"] = patterns_dap_knew(str(group["id"]), group.get("name") or "", macs, name_of, retained)
         gid = str(group["id"])
         if rp["stage"] in ("list_in", "watching"):
             rp["blocks"] = [{"pid": p, "name": n} for p, n in patterns_block_rules(gid)]
@@ -4457,11 +4455,12 @@ def patterns_page(gid, view, st):
             rp["tried"] = patterns_tried(gid, rows, remembered, retained, st, name_of)
             rp["list_in_at"] = st["list_in"].get(gid)
         if rp["on"]:
+            rp["dap_knew"] = patterns_dap_knew(gid, group.get("name") or "", macs, name_of, retained)
             c = st["claude"].get(gid) or {}
             rp["claude"] = {k: c.get(k) for k in ("asked_at", "status", "error", "at")}
             for r in result:
                 r["claude"] = (c.get("answers") or {}).get(r["dest"])
-            for r in rp.get("tried") or []:
+            for r in (rp.get("tried") or []) + (rp.get("dap_knew") or []):
                 r["claude"] = (c.get("answers") or {}).get(r["dest"])
     out["needs"] = state.get("replace_dap") or {}
     return out
@@ -4864,19 +4863,23 @@ def api_internet_patterns_claude(payload: dict = Body(default={})):
     page = patterns_build(gid, "allowed")
     rows = sorted(page.get("rows") or [], key=lambda r: -(r.get("flows") or 0))[:PATTERNS_CLAUDE_MAX]
     tried = [r for r in (page.get("replace") or {}).get("tried") or [] if r["dest"] not in {x["dest"] for x in rows}][:30]
-    if not rows and not tried:
+    if not rows and not tried and not (page.get("replace") or {}).get("dap_knew"):
         return {"ok": False, "error": "Nothing recorded for this group in this period"}
     size = len(group.get("members") or [])
     item = lambda r, blocked: {"dest": r["dest"], "owner": r.get("owner") or None, "what": dest_classify(r["dest"], r.get("ip")).get("what") or None,
                                "bare_address": bool(r.get("address")), "ports": r.get("ports"), "devices": f"{len(r.get('devices') or [])} of {size}",
                                **({"tried_blocked": r.get("tries")} if blocked else {"days": r.get("days"), "connections": r.get("flows")})}
+    seen = {x["dest"] for x in rows + tried}
+    knew = [x for x in (page.get("replace") or {}).get("dap_knew") or [] if x["dest"] not in seen][:80]
     facts = {"group": group.get("name"), "makers": page.get("makers"), "days_recorded": page.get("days"),
-             "destinations": [item(r, False) for r in rows], "blocked_by_its_list": [item(r, True) for r in tried]}
+             "destinations": [item(r, False) for r in rows], "blocked_by_its_list": [item(r, True) for r in tried],
+             "allowed_by_dap": [{"dest": x["dest"], "devices": f"{len(x['devices'])} of {size}",
+                                 "on_its_list": {"on": "yes", "some": "only some names under it", "none": "no"}[x["list"]]} for x in knew]}
     prompt = (f"The group and its internet destinations (JSON), as of {time.strftime('%Y-%m-%d %H:%M')}:\n"
               + json.dumps(facts, ensure_ascii=False, default=str))
     from assistant import claude_allowlist_queue   # (further down the import order)
     now = time.time()
-    ok, error = claude_allowlist_queue(gid, prompt, [x["dest"] for x in facts["destinations"] + facts["blocked_by_its_list"]], now)
+    ok, error = claude_allowlist_queue(gid, prompt, [x["dest"] for x in facts["destinations"] + facts["blocked_by_its_list"] + facts["allowed_by_dap"]], now)
     if not ok:
         return {"ok": False, "error": error}
     with patterns_lock:

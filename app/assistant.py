@@ -781,6 +781,8 @@ For each destination say what it is for and whether the group needs it:
 - not_needed: data collection, analytics, ads, tracking, or something the devices work without.
 - not_sure: you can't tell. Always not_sure for a bare address with no name or owner: never guess from an address.
 Judge from the name, its owner, the ports and how the devices use it. Destinations of the devices' own maker on many days are usually needed. A name server (DNS, port 53) or time server (NTP, port 123) the devices ask directly is needed.
+
+"allowed_by_dap" (when present) lists domains Firewalla's Device Active Protect allowed these devices, with how many of them and whether the group's list already holds each. Treat that list with care: it mixes what the devices really use with Firewalla's guess for every device whose network chip comes from the same maker (a TP-Link smart plug may get Netflix, YouTube and Spotify; an Ambient Weather station other makers' clouds such as Tuya). Judge each for THIS group's devices: their own maker's domains, firmware and update servers, and time servers are needed or updates; streaming, music, other makers' clouds and whole shared clouds (amazonaws.com, cloudfront.net, azure-devices.net, google.com) are not_needed unless the group's own maker plainly runs on them, in which case say which narrower name to list in "line".
 "reason": what it is, at most 15 words. "breaks": what stops working if it is blocked, at most 15 words ("nothing noticeable" when nothing). "line": the line you would put on the list, a parent domain when the maker uses many servers under one name (for example tplinkcloud.com), else the destination as given.
 
 Reply with ONLY one JSON object, no other text, no code fence:

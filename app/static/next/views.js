@@ -8738,7 +8738,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const tried = box("Tried But Not Allowed", "Monitor this section. If any new sites are listed, determine if they should be added to the target list so that the group can access them",
             ptTried(r, g, changeLines("lockdown")));
         const dapOff = r.stage === "list_in" ? box("Turn DAP Off", `DAP still protects ${F.count(r.dap.covered)} of its ${F.count(r.dap.of)} clients`,
-            changeLines("dapoff") || `<div class="small muted">Working out the steps…</div>`) : "";
+            `<div class="small"><b>Before you turn DAP off:</b> ${ptDapNeedLine(r) || `<span class="muted">DAP has no allowed domains on record for these clients.</span>`}</div>`
+            + (changeLines("dapoff") || `<div class="small muted">Working out the steps…</div>`)) : "";
         const allowList = box("Allow List", "what its list keeps · a site you tick here or above is added with the Show Me How under Tried But Not Allowed", ptAllowList(s, g, s.rows || [], "", blocked, f, false));
         const knew = box("What DAP Allowed", "the domains Device Active Protect allowed these clients · tick one to put it on the list (its Show Me How is under Tried But Not Allowed)", ptDapKnew(r, g));
         return inPlace + tried + dapOff + knew + allowList;
@@ -8789,6 +8790,18 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     }
     // What DAP Allowed (owner, 28 Nov 2026): the domains Device Active Protect allowed the group's clients,
     // against its list; a ticked one is added through the list's Show Me How.
+    // DAP's domains Claude calls Needed or Updates that the list doesn't fully hold (being added or not).
+    const ptDapNeed = r => (r.dap_knew || []).filter(x => x.list !== "on" && ["needed", "updates"].includes(x.claude?.verdict));
+    function ptDapNeedLine(r) {
+        const rows = r.dap_knew || [];
+        if (!rows.length) return "";
+        const cl = r.claude || {};
+        const judged = rows.some(x => x.claude);
+        const left = ptDapNeed(r).filter(x => !x.adding);
+        return !judged ? `<span class="warn">! Claude hasn't judged DAP's ${F.count(rows.length)} domains yet: Ask Claude (in Allow List)${cl.status === "queued" ? ", asked, waiting" : ""}.</span>`
+            : left.length ? `<span class="warn">! ${F.count(left.length)} domain${left.length === 1 ? "" : "s"} DAP allowed that Claude calls needed ${left.length === 1 ? "isn't" : "aren't"} on its list: ${left.slice(0, 4).map(x => F.esc(x.dest)).join(", ")}${left.length > 4 ? " …" : ""}.</span>`
+            : `<span class="good">✓ Everything DAP allowed that Claude calls needed is on its list${ptDapNeed(r).length ? " or being added" : ""}.</span>`;
+    }
     function ptDapKnew(r, g) {
         const rows = r.dap_knew || [];
         if (!rows.length) return `<div class="small muted">DAP has no allowed domains on record for this group's clients.</div>`;
@@ -8796,11 +8809,13 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const tip = { on: "The list holds it, or a parent domain of it", some: "The list holds some names under this domain, not the domain itself: a site under it that isn't listed is blocked", none: "Not on the group's list: if a client needs it, it is blocked" };
         const tick = x => x.list === "on" ? `<span class="muted">--</span>` : r.in_progress ? (x.adding ? "☑" : "☐")
             : `<button type="button" class="pt-tick${x.adding ? " on" : ""}" data-view-action="pt-retain" data-value="${F.esc(JSON.stringify([g.id, [x.dest], !x.adding]))}" aria-label="Retain ${F.esc(x.dest)}" data-tip="${x.adding ? "Retained: its list's Show Me How adds it. Untick to leave it off" : "Tick to put it on the group's list"}">${x.adding ? "☑" : "☐"}</button>`;
-        const missing = rows.filter(x => x.list !== "on").length;
-        return `<div class="small">${missing ? `<b>${F.count(missing)}</b> of ${F.count(rows.length)} not fully on its list` : `All ${F.count(rows.length)} are on its list.`}</div>
-            <div class="pt-table"><table class="cl-table"><thead><tr><th>Domain</th><th>Clients</th><th>Its List</th><th data-tip="Tick to put it on the group's list">Retain</th></tr></thead><tbody>
+        const need = ptDapNeed(r);
+        const sugg = need.filter(x => !x.adding).map(x => x.dest);
+        return `<div class="small">${ptDapNeedLine(r)}${sugg.length && !r.in_progress ? ` ${btn("plain", "pt-retain", JSON.stringify([g.id, sugg, true]), `Use Claude's Suggestions (${F.count(sugg)})`, "Tick every domain here Claude calls Needed or Updates that isn't on the list yet")}` : ""}</div>
+            <div class="pt-table"><table class="cl-table"><thead><tr><th>Domain</th><th>Clients</th><th>Its List</th><th data-tip="Claude's view (Ask Claude, in Allow List): DAP's list mixes what these devices use with Firewalla's guess for the same chip maker">Claude</th><th data-tip="Tick to put it on the group's list">Retain</th></tr></thead><tbody>
             ${rows.map(x => `<tr><td>${F.esc(x.dest)}</td><td data-sort="${x.devices.length}"><span data-tip="${F.esc(x.devices.join(", "))}">${F.count(x.devices.length)}</span></td>
-                <td data-sort="${x.list}"><span class="pl-pill ${word[x.list][1]}" data-tip="${F.esc(tip[x.list])}">${word[x.list][0]}</span></td><td data-sort="${x.adding ? 1 : 0}">${tick(x)}</td></tr>`).join("")}
+                <td data-sort="${x.list}"><span class="pl-pill ${word[x.list][1]}" data-tip="${F.esc(tip[x.list])}">${word[x.list][0]}</span></td>
+                <td data-sort="${x.claude?.verdict || ""}">${ptVerdict(x.claude)}</td><td data-sort="${x.adding ? 1 : 0}">${tick(x)}</td></tr>`).join("")}
             </tbody></table></div>`;
     }
     // Tried But Not Allowed and the emergency undo (D-1161 part 3), once its list and block are in.
