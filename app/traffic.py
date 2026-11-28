@@ -3958,7 +3958,13 @@ def patterns_own_list_ids(gname):
 # ------------------------------------------------
 PATTERNS_SHARED_CLOUDS = {"amazonaws.com", "cloudfront.net", "azure-devices.net", "azure.com", "azurewebsites.net", "windows.net",
                           "googleapis.com", "google.com", "gstatic.com", "akamai.net", "akamaiedge.net", "akamaihd.net",
-                          "edgekey.net", "fastly.net", "cloudflare.com", "cloudflare.net"}
+                          "edgekey.net", "fastly.net", "cloudflare.com", "cloudflare.net",
+                          # Tencent and Alibaba clouds (D-1176: Roborock's buckets are on myqcloud.com)
+                          "myqcloud.com", "aliyuncs.com"}
+# Storage where anyone names their own bucket: a bucket is only ever its exact
+# name, never "*." of what is after it (D-1176: *.s3.amazonaws.com and
+# *.cos.na-ashburn.myqcloud.com are everyone's buckets).
+PATTERNS_BUCKET_HOST = re.compile(r"^(s3|s3-[a-z0-9-]+|s3\.[a-z0-9-]+|cos|oss-[a-z0-9-]+|blob)\.")
 # (a2z.com is Amazon's own device domain, not a shared cloud: *.a2z.com is fine. Owner, 28 Nov 2026, D-1174.)
 
 
@@ -4047,7 +4053,8 @@ def patterns_narrower(names, cloud):
     out = set()
     for n in names:
         rest = n.partition(".")[2]
-        out.add(f"*.{rest}" if rest.endswith("." + cloud) else n)
+        bucket = bool(PATTERNS_BUCKET_HOST.match(rest + ".")) or rest.startswith(("s3.", "s3-", "cos."))
+        out.add(f"*.{rest}" if rest.endswith("." + cloud) and not bucket else n)
     # A line another one covers is dropped.
     return sorted(l for l in out if not any(o != l and o.startswith("*.") and l.lstrip("*.").endswith(o[1:]) for o in out))
 
@@ -4092,13 +4099,24 @@ def patterns_rule_warnings(gid, gname):
         # A "*." on a shared cloud lets them reach all of it (owner, 28 Nov
         # 2026, D-1174: T13 had *.amazonaws.com where its clients used only
         # servers under iot.us-east-1.amazonaws.com).
-        for cloud in sorted(c for c in PATTERNS_SHARED_CLOUDS if f"*.{c}" in have):
-            g = next((g for g in (state.get("groups") or {}).get("groups") or [] if str(g.get("id")) == str(gid)), {})
-            used = patterns_narrower(patterns_reached_under(g.get("members") or [], cloud), cloud)
-            out.append({"pid": "", "list": tl.get("name"), "wide": f"*.{cloud}", "lines": used,
+        # Also a "*." part-way down one (D-1176: T22's *.na-ashburn.myqcloud.com
+        # is everyone's buckets in that region): warned when what they used is narrower.
+        g = next((g for g in (state.get("groups") or {}).get("groups") or [] if str(g.get("id")) == str(gid)), {})
+        for w in sorted(h for h in have if h.startswith("*.")):
+            under = w[2:]
+            cloud = next((c for c in PATTERNS_SHARED_CLOUDS if under == c or under.endswith("." + c)), None)
+            if not cloud:
+                continue
+            used = patterns_narrower(patterns_reached_under(g.get("members") or [], under), cloud)
+            if used == [w]:
+                continue   # already as narrow as what they use (*.iot.us-east-1.amazonaws.com)
+            add = [l for l in used if l not in have]
+            whole = f"all of {cloud}, anyone's servers and storage there" if under == cloud else f"anyone's servers and storage under {under}"
+            out.append({"pid": "", "list": tl.get("name"), "wide": w, "lines": add,
                         "after": "Its clients can reach far more than they need until it is narrowed.",
-                        "text": f"{tl.get('name') or lid}: *.{cloud} lets its clients reach all of {cloud}, anyone's servers and storage there"
-                                + (f". They used only {', '.join(used)}: put {'that' if len(used) == 1 else 'those'} in its place on the MSP" if used
+                        "text": f"{tl.get('name') or lid}: {w} lets its clients reach {whole}"
+                                + (f". They used only {', '.join(used)}: put {'that' if len(add) == 1 else 'those'} in its place on the MSP" if add
+                                   else f". They used only {', '.join(used)}, already on it: take {w} out on the MSP" if used
                                    else f". They used nothing under it: take it out on the MSP")})
         if bare:
             out.append({"pid": "", "list": tl.get("name"), "lines": [f"*.{l}" for l in bare],
