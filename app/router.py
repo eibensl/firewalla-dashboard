@@ -3,6 +3,7 @@
 
 import ipaddress
 import json
+import os
 import time
 import traceback
 import requests
@@ -12,6 +13,7 @@ from core import (
     DEVICE_FLOW_RATE_STALE_SECONDS, HOSTS_URL, INTERFACE_METADATA, ROUTER_POLL_SECONDS, router_read_hook, router_system,
     VPN_DISCOVERY_POLL_SECONDS, awg_peer_rate_state, device_flow_counter_state, router_ips,
     replace_contents, router_macs, safe_number, state, update_interface_metadata,
+    StateFileError, policy_read_json,
 )
 
 
@@ -1356,6 +1358,70 @@ def normalize_policy_rule(
     return normalized
 
 
+# ============================================================
+# DEVICE ACTIVE PROTECT BLOCKS (owner, 28 Nov 2026, D-1161)
+#
+# A try Device Active Protect blocks leaves no flow record, only a hit on
+# the client's DAP Block rule (28 Nov 2026: 38 of its rules hit in 11 days,
+# none in the flow history). Each rules read compares those counters with
+# the last: an increase is logged as blocks at the rule's last hit (when
+# several came between two reads, all are put at the last one). Kept in
+# /data/dap_blocks.json: {"since", "counts": {pid: hits}, "events": [{at,
+# mac, ip, protocol, port, n}]}, a year at most.
+# ============================================================
+
+DAP_BLOCKS_FILE = os.environ.get("FIREWALLA_DAP_BLOCKS_FILE", "/data/dap_blocks.json")
+DAP_BLOCKS_KEEP_SECONDS = 366 * 86400
+DAP_BLOCKS_MAX = 20000
+dap_blocks = {}
+
+
+def dap_blocks_load():
+    """The log, read once (a first start: counting starts now)."""
+    if not dap_blocks:
+        try:
+            saved = policy_read_json(DAP_BLOCKS_FILE)
+        except StateFileError:
+            return None
+        replace_contents(dap_blocks, saved or {"since": None, "counts": {}, "events": []})
+    return dap_blocks
+
+
+def dap_blocks_note(rules, now):
+    log = dap_blocks_load()
+    if log is None:
+        return
+    first = log["since"] is None
+    counts, changed = log["counts"], first
+    for r in rules:
+        if r.get("purpose") != "dap" or r.get("action") != "block":
+            continue
+        pid, n = str(r.get("pid")), int(r.get("hit_count") or 0)
+        before = counts.get(pid)
+        if before is None:
+            # A rule made after counting began: every hit it has is new.
+            before = n if first or (r.get("created_at") or 0) < (log["since"] or now) else 0
+        new = n - before if n >= before else n   # a counter that went back started again
+        if new > 0:
+            hit = r.get("last_hit") or {}
+            log["events"].append({"at": hit.get("ts") or now, "mac": str(r.get("target") or "").upper(),
+                                  "ip": hit.get("ip"), "protocol": hit.get("protocol"), "port": hit.get("port"), "n": new})
+        if counts.get(pid) != n:
+            counts[pid], changed = n, True
+    if not changed:
+        return
+    if first:
+        log["since"] = now
+    log["events"] = [e for e in log["events"] if now - e["at"] < DAP_BLOCKS_KEEP_SECONDS][-DAP_BLOCKS_MAX:]
+    try:
+        temporary = DAP_BLOCKS_FILE + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(log, handle)
+        os.replace(temporary, DAP_BLOCKS_FILE)
+    except OSError as exc:
+        print("DAP blocks log not saved:", exc)
+
+
 def publish_normalized_policy_rules(
     raw_rules,
     system_data=None,
@@ -1426,6 +1492,7 @@ def publish_normalized_policy_rules(
         "disabled_rules": disabled_count,
         "updated_at": now,
     }
+    dap_blocks_note(normalized_rules, now)
 
 
 # ============================================================

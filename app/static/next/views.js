@@ -8658,6 +8658,33 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     const ptChangeWords = c => `${PT_CHANGE[c.kind]} ${F.count(c.sites.length)} site${c.sites.length === 1 ? "" : "s"}`;
     const ptProgress = c => c.doing ? `<span class="pl-tag new" title="You said you're doing it: the dashboard watches your rules and target lists for each step">Waiting for Setup</span> <span class="small muted">${F.count(c.doing.seen)} of ${F.count(c.doing.of)} step${c.doing.of === 1 ? "" : "s"} seen</span>` : "";
     // The buttons and actions both pages share.
+    // Replace DAP (owner, 28 Nov 2026, D-1161). DAP is switched on per
+    // network and Firewalla picks the clients it protects, so a group gets
+    // a count, not a yes or no.
+    const ptDapWords = d => d.covered ? `DAP protects ${F.count(d.covered)} of ${F.count(d.of)}` : "Not protected by DAP";
+    const ptReplaceButton = (gid, on) => btn(on ? "pl-act" : "pl-act blue", "pt-replace", JSON.stringify([gid, !on]), on ? "Turn Off" : "Turn On",
+        on ? "Back to this group's internet patterns only; nothing in Firewalla changes" : "Open the steps that give this group its own allow list in place of Device Active Protect");
+    const PT_CHECK = { true: ["✓", "good"], false: ["!", "warn"], null: ["·", "muted"] };
+    function ptReplaceBox(r, g) {
+        const head = `<div class="st-head"><h2>Replace DAP <span class="small muted">· ${r.on ? `On${r.default ? " by default (DAP protects none of its clients)" : r.since ? ` since ${F.dateTime(r.since)}` : ""}` : "Off"}</span></h2>${ptReplaceButton(g.id, r.on)}</div>`;
+        if (!r.on) return `<section class="st-box">${head}<div class="small muted">Turn it on to give ${F.esc(g.name)} its own allow list and a block on the rest of the internet, in place of Device Active Protect. Nothing changes in Firewalla until you do the steps.</div></section>`;
+        const left = (r.checks || []).filter(c => c.ok === false).length;
+        return `<section class="st-box">${head}
+            <div class="small"><b>Stage: Learning.</b> ${r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
+            <table class="cl-table pt-ready"><thead><tr><th></th><th>Check</th><th>What It Found</th></tr></thead><tbody>
+            ${(r.checks || []).map(c => `<tr><td class="${PT_CHECK[c.ok][1]}">${PT_CHECK[c.ok][0]}</td><td class="nowrap"><b>${F.esc(c.title)}</b></td><td class="pt-ready-text">${F.esc(c.text)}</td></tr>`).join("")}
+            </tbody></table></section>`;
+    }
+    function ptReplaceList(list, f) {
+        if (!list.length) return "";
+        const row = x => `<tr><td><a href="${F.href(F.target("patterns", { ...f, g: x.id }))}">${F.esc(x.name)}</a></td><td class="num" data-sort="${x.devices}">${F.count(x.devices)}</td>
+            <td data-sort="${x.covered}">${x.covered ? `${F.count(x.covered)} of ${F.count(x.devices)}` : `<span class="muted">None</span>`}</td>
+            <td data-sort="${x.on ? 1 : 0}">${x.on ? `On${x.default ? ` <span class="small muted">by default</span>` : ""}` : `<span class="muted">Off</span>`}</td>
+            <td data-sort="${x.since || 0}">${x.on ? `Learning${x.since ? ` <span class="small muted">since ${F.dateTime(x.since)}</span>` : ""}` : `<span class="muted">--</span>`}</td></tr>`;
+        return `<section class="st-box"><div class="st-head"><h2>Replace DAP <span class="small muted">· each group's own allow list in place of Device Active Protect · pick a group to turn it on or off</span></h2></div>
+            <div class="pt-table"><table class="cl-table"><thead><tr><th>Group</th><th class="num">Clients</th><th>DAP Protects</th><th>Replace DAP</th><th>Stage</th></tr></thead>
+            <tbody>${list.map(row).join("")}</tbody></table></div></section>`;
+    }
     async function ptAction(action, value) {
         if (action === "pt-mark") {
             const [group, view, dest, by, mark] = JSON.parse(value);
@@ -8673,6 +8700,13 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const kept = rgFetched.get(PT_CHANGES);
             if (kept) kept.at = 0;   // read again; the rows stay on screen meanwhile
             ptPanel.open = `${group}|${kind}|${way ? "doing" : "marked"}`;
+            return r;
+        }
+        if (action === "pt-replace") {
+            // Replace DAP for one group (D-1161): on opens the sections that move it to its own allow list.
+            const [group, on] = JSON.parse(value);
+            const r = await post("/api/internet-patterns/replace", { group, on });
+            if (r && r.ok === false) say(r.error || "That couldn't be saved.");
             return r;
         }
         if (action === "pt-smh") { ptPanel.open = ptPanel.open === value ? "" : value; return null; }
@@ -8791,7 +8825,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const controls = `<div class="pt-controls">${tabs}${picker}${byPick}${layout}${when}</div>`;
             const g = s.group;
             if (!g) return `<div class="status-view patterns-view"><section class="st-box">${controls}
-                <div class="muted lt-empty">Pick a group to see what its clients ${blocked ? "are blocked from" : "reach"} on the internet.</div></section></div>`;
+                <div class="muted lt-empty">Pick a group to see what its clients ${blocked ? "are blocked from" : "reach"} on the internet.</div></section>
+                ${ptReplaceList(s.replace_groups || [], f)}</div>`;
             // A row can have parts allowed (or blocked) by different kinds of rule (D-962): it shows when any part matches.
             const parts = r => r.by_parts || [{ by: r.by }];
             const shown = (s.rows || []).filter(r => by === "all" || (by ? parts(r).some(x => x.by === by) : !blocked || parts(r).some(x => x.by !== "firewalla")));
@@ -8844,10 +8879,12 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             return `<div class="status-view patterns-view">
                 <section class="st-verdict info"><div class="st-verdict-main">
                     <div class="st-headline">${F.esc(g.name)}: ${F.count(live.length)} Destination${live.length === 1 ? "" : "s"} ${blocked ? "Blocked" : "Allowed"}</div>
-                    <div class="st-summary">${F.count(g.devices)} client${g.devices === 1 ? "" : "s"}${makers ? ` (${makers})` : ""} · ${F.count(s.days)} day${s.days === 1 ? "" : "s"} with traffic, ${F.dateTime(period.start)} to ${period.kind === "custom" ? F.dateTime(period.end) : "now"}${s.recorded_since && s.recorded_since > period.start ? ` · recorded since ${F.dateTime(s.recorded_since)}` : ""}</div>
+                    <div class="st-summary">${F.count(g.devices)} client${g.devices === 1 ? "" : "s"}${makers ? ` (${makers})` : ""} · ${F.count(s.days)} day${s.days === 1 ? "" : "s"} with traffic, ${F.dateTime(period.start)} to ${period.kind === "custom" ? F.dateTime(period.end) : "now"}${s.recorded_since && s.recorded_since > period.start ? ` · recorded since ${F.dateTime(s.recorded_since)}` : ""}${s.replace ? ` · ${ptDapWords(s.replace.dap)}` : ""}</div>
                 </div></section>
+                ${s.replace ? ptReplaceBox(s.replace, g) : ""}
                 <section class="st-box">${controls}
-                    <div class="small muted lt-note">Each destination is listed once, with the clients that share it. ${blocked ? "Blocked By" : "Allowed By"} is the rule the router credited: <strong>DAP</strong> = Device Active Protect, <strong>Admin</strong> = a rule of yours${blocked ? ", <strong>Firewalla</strong> = block lists and Firewalla's features" : ", <strong>No Rule</strong> = nothing stopped it"}. Days = the days it was seen on, of the days recorded. <strong>Mark</strong> a row ${blocked ? "To Be Allowed" : "To Be Blocked"}, or keep it as it is: either way it moves to the foot of the page. This group's ${blocked ? "To Be Allowed" : "To Be Blocked"} rows are one change, with its Show Me How under them.</div></section>
+                    <div class="small muted lt-note">Each destination is listed once, with the clients that share it. ${blocked ? "Blocked By" : "Allowed By"} is the rule the router credited: <strong>DAP</strong> = Device Active Protect, <strong>Admin</strong> = a rule of yours${blocked ? ", <strong>Firewalla</strong> = block lists and Firewalla's features" : ", <strong>No Rule</strong> = nothing stopped it"}. Days = the days it was seen on, of the days recorded. <strong>Mark</strong> a row ${blocked ? "To Be Allowed" : "To Be Blocked"}, or keep it as it is: either way it moves to the foot of the page. This group's ${blocked ? "To Be Allowed" : "To Be Blocked"} rows are one change, with its Show Me How under them.</div>
+                    ${s.dap?.since ? `<div class="small muted lt-note"><strong>DAP</strong> blocks leave no flow record: they are read from each client's Device Active Protect rule, whose hit counter the dashboard reads (counted since ${F.dateTime(s.dap.since)}; several blocks between two reads are all put at the last one). This period: ${F.count(s.dap.blocks)} block${s.dap.blocks === 1 ? "" : "s"} on ${F.count(s.dap.clients)} client${s.dap.clients === 1 ? "" : "s"}.</div>` : ""}</section>
                 ${levels || `<section class="st-box"><div class="muted lt-empty">${blocked ? "Nothing blocked for this group with this choice." : "Nothing recorded for this group with this choice."}</div></section>`}
                 ${blocked ? box("Now Allowed", "every client has reached it since its last block · leaves 7 days after that block", now) : ""}
                 ${changes}

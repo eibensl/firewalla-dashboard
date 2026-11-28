@@ -20,7 +20,7 @@ from core import (
     policy_read_json, public_error, router_ready, state, wan_networks,
 )
 from router import (
-    access_device_protect, compact_policy_rule_for_flow, feature_settings, internet_interface_name,
+    access_device_protect, compact_policy_rule_for_flow, dap_blocks_load, feature_settings, internet_interface_name,
     policy_rule_for_pid,
 )
 import router
@@ -3810,6 +3810,10 @@ PATTERNS_NOW_ALLOWED_SECONDS = 7 * 86400
 PATTERNS_FIREWALLA_PURPOSES = ("family", "region_blocking", "advanced_threat_filtering", "firewall")
 PATTERNS_PERIODS = {"24h": 86400, "2d": 2 * 86400, "1w": 7 * 86400, "2w": 14 * 86400, "1m": 30 * 86400, "6m": 182 * 86400, "1y": 366 * 86400}
 PATTERNS_PSEUDO = {"all": "All Devices", "none": "Clients In No Group"}
+# Replace DAP (owner, 28 Nov 2026, D-1161): a group's own allow list and a
+# block on the rest of the internet, in place of Device Active Protect.
+PATTERNS_DAP_COVERED = ("active", "learning", "optimizing", "ready")   # DAP's states that protect a client
+PATTERNS_READY_DAYS = 14   # history wanted before a group's list is made: rare sites (updates) are seen
 PATTERNS_DONE_KEEP_SECONDS = 30 * 86400
 patterns_lock = threading.RLock()   # (a mark is saved while the page's own build checks the changes in progress)
 
@@ -3818,6 +3822,8 @@ def patterns_by(rule, rules):
     """(by, pid, text) for a totals row's rule value ("rule:<pid>",
     "type:<how it was blocked>" or "")."""
     kind, _, value = str(rule or "").partition(":")
+    if kind == "dap":
+        return "dap", None, "Device Active Protect: each client's learned list"
     if kind == "type":
         return "firewalla", None, f"Firewalla, no rule number ({value})"
     if kind != "rule" or not value:
@@ -3845,6 +3851,7 @@ def patterns_state():
     st.setdefault("marks", {})
     st.setdefault("doing", {})
     st.setdefault("done", [])
+    st.setdefault("replace", {})   # group id -> {"on", "since"}: Replace DAP (D-1161)
     st.setdefault("changed", 0)
     return st
 
@@ -4107,7 +4114,7 @@ def patterns_page(gid, view, st):
          for g in groups if g.get("members")), key=lambda g: g["name"].lower())
     group = patterns_group(gid)
     out = {"ok": True, "updated_at": now, "period": {"kind": st["period"].get("kind") or "1y", "start": start, "end": end}, "groups": listed, "view": view,
-           "group": None, "rows": [], "days": 0, "recorded_since": None}
+           "group": None, "rows": [], "days": 0, "recorded_since": None, "replace_groups": patterns_replace_list(st, groups)}
     if not group or not group.get("members"):
         return out
     macs = [str(m).upper() for m in group.get("members") or []]
@@ -4141,6 +4148,14 @@ def patterns_page(gid, view, st):
                   UNION ALL {part.format(table="internet_traffic_hourly", period="hour")})
             GROUP BY device_mac, destination, protocol, port, outcome, rule""",
             (offset, *macs, internet_day(start), min(split, end) if start < hourly_from else 0, offset, *macs, split, end)).fetchall()
+        # Device Active Protect's blocks: from its rules' hit counters, as
+        # rows of the same shape (D-1161; they have no flow record).
+        log = dap_blocks_load() or {}
+        member = set(macs)
+        dap = [e for e in log.get("events") or [] if e["mac"] in member and start <= e["at"] < end and e.get("ip")]
+        if view == "blocked":
+            rows += [(e["mac"], e["ip"], e["ip"], e.get("protocol") or "", e.get("port") or "", "blocked", "dap:", e["n"], 1,
+                      e["at"], e["at"], str(int((internet_day(e["at"]) - offset) // 86400))) for e in dap]
         bare = sorted({r[1] for r in rows if dest_is_address(r[1])})
         remembered = {}
         # Asked for 10,000 addresses at a time: SQLite takes at most 32,766 values in one question.
@@ -4153,6 +4168,7 @@ def patterns_page(gid, view, st):
                 remembered[ip] = name   # the name it carried most often comes last
         first = connection.execute(f"SELECT MIN(day) FROM internet_traffic_daily WHERE device_mac IN ({marks})", macs).fetchone()[0]
     out["recorded_since"] = first
+    out["dap"] = {"since": log.get("since"), "blocks": sum(e["n"] for e in dap), "clients": len({e["mac"] for e in dap})}
     rules = {str(r.get("pid")): r for r in (state.get("policy_rules") or {}).get("rules") or []}
     wanted = "allowed" if view == "allowed" else "blocked"
     found, allowed_last, days_seen = {}, {}, set()
@@ -4224,7 +4240,87 @@ def patterns_page(gid, view, st):
     order = {"group": 0, "maker": 1, "set": 2, "device": 3}
     result.sort(key=lambda r: (order[r["level"]], r["maker"].lower(), -len(r["devices"]), -r["flows"]))
     out.update(rows=result, days=len(days_seen), makers={k: len(v) for k, v in sorted(by_maker.items())})
+    if not group.get("pseudo"):
+        out["replace"] = patterns_replace_info(group, macs, name_of, maker_of, rows, first, st, now)
     return out
+
+
+def patterns_dap_cover(macs):
+    """The clients Device Active Protect protects now, and every client's
+    DAP state counted. DAP is switched on per network; per client it can
+    only be turned off, and Firewalla decides which clients it takes."""
+    state_of = {m: str((access_device_protect.get(m) or {}).get("state") or "").lower() or "unknown" for m in macs}
+    return [m for m in macs if state_of[m] in PATTERNS_DAP_COVERED], Counter(state_of.values())
+
+
+def patterns_replace_switch(st, gid, covered):
+    """A group's Replace DAP switch: as you set it, else on for a group DAP
+    covers none of (owner: its Mark column is then on by default)."""
+    saved = st["replace"].get(str(gid))
+    return {**saved, "default": False} if saved else {"on": not covered, "since": None, "default": True}
+
+
+def patterns_replace_list(st, groups):
+    """Every group with its DAP cover and its Replace DAP switch, for the
+    page before a group is picked."""
+    out = []
+    for g in sorted((g for g in groups if g.get("members")), key=lambda g: str(g.get("name") or "").lower()):
+        macs = [str(m).upper() for m in g["members"]]
+        covered, _ = patterns_dap_cover(macs)
+        sw = patterns_replace_switch(st, g["id"], covered)
+        out.append({"id": str(g["id"]), "name": g.get("name") or str(g["id"]), "devices": len(macs), "covered": len(covered),
+                    "on": sw["on"], "default": sw["default"], "since": sw.get("since"), "stage": "learning" if sw["on"] else None})
+    return out
+
+
+def patterns_replace_info(group, macs, name_of, maker_of, rows, first, st, now):
+    """Replace DAP for one group: its switch, DAP's cover and, when on, the
+    checks before its allow list is made (rows: the page's traffic rows,
+    every outcome)."""
+    covered, states = patterns_dap_cover(macs)
+    sw = patterns_replace_switch(st, group["id"], covered)
+    names = lambda ms: sorted({name_of[m] for m in ms}, key=str.lower)
+    info = {"on": sw["on"], "default": sw["default"], "since": sw.get("since"), "stage": "learning" if sw["on"] else None,
+            "dap": {"covered": len(covered), "of": len(macs), "names": names(covered), "states": dict(states)}}
+    if not sw["on"]:
+        return info
+    checks = []
+    days = int((now - first) // 86400) if first else 0
+    checks.append({"id": "days", "title": "History", "ok": days >= PATTERNS_READY_DAYS,
+                   "text": f"{days} day{'' if days == 1 else 's'} recorded for its clients. {PATTERNS_READY_DAYS} or more is better: "
+                           "sites used only now and then (updates) are then seen."})
+    makers = Counter(maker_of[m] or "" for m in macs)
+    unknown = makers.pop("", 0)
+    if len(makers) == 1 and not unknown:
+        maker, n = next(iter(makers.items()))
+        checks.append({"id": "maker", "title": "One Maker", "ok": True, "text": f"All {n} clients are {maker}."})
+    else:
+        mix = ", ".join(f"{m} {n}" for m, n in makers.most_common()) + (f", {unknown} maker unknown" if unknown else "")
+        checks.append({"id": "maker", "title": "One Maker", "ok": False,
+                       "text": f"Mixed: {mix or 'no maker known'}. Every site on the group's list is allowed to every client in it: "
+                               "a group of one maker's clients is better."})
+    checks.append({"id": "dap", "title": "DAP", "ok": None,
+                   "text": (f"DAP protects {len(covered)} of {len(macs)} clients: {', '.join(names(covered)[:6])}"
+                            f"{f' and {len(covered) - 6} more' if len(covered) > 6 else ''}. They are the ones to turn it off on, last."
+                            if covered else "DAP protects none of its clients: nothing to turn off once the list is in.")})
+    def reaching(ports):
+        found = {}
+        for mac, dest, ip, protocol, port, *_ in rows:
+            if str(port) in ports:
+                found.setdefault(dest, set()).add(mac)
+        return found
+    dns = reaching(("53", "853"))
+    checks.append({"id": "dns", "title": "Name Lookups (DNS)", "ok": not dns,
+                   "text": "; ".join(f"{', '.join(names(ms)[:3])}{' and more' if len(ms) > 3 else ''} ask {d} directly"
+                                     for d, ms in sorted(dns.items())) + ": put it on the list, or they can't look names up."
+                           if dns else "No client asks an outside name server directly: the router answers them."})
+    ntp = reaching(("123",))
+    checks.append({"id": "ntp", "title": "Time (NTP)", "ok": False if ntp else None,
+                   "text": f"Time servers reached: {', '.join(sorted(ntp)[:6])}{' and more' if len(ntp) > 6 else ''}: put them on the list."
+                           if ntp else "No time-server traffic seen: the network may answer it, or it is rare. Watch for it once the list is in."})
+    info["checks"] = checks
+    info["ready"] = all(c["ok"] is not False for c in checks)
+    return info
 
 
 def dest_is_address(name):
@@ -4317,6 +4413,22 @@ def api_internet_patterns_period(payload: dict = Body(default={})):
         st["period"] = period
         patterns_save(st)
     return {"ok": True, "period": period}
+
+
+@app.post("/api/internet-patterns/replace")
+def api_internet_patterns_replace(payload: dict = Body(default={})):
+    """A group's Replace DAP switch (D-1161): group, on (true | false)."""
+    fields = Fields(payload)
+    gid = fields.text("group", 40)
+    on = payload.get("on")
+    if not gid or gid in PATTERNS_PSEUDO or not patterns_group(gid) or not isinstance(on, bool):
+        return {"ok": False, "error": "One of your groups and on or off are needed"}
+    with patterns_lock:
+        st = patterns_state()
+        was = st["replace"].get(gid) or {}
+        st["replace"][gid] = {"on": on, "since": (was.get("since") if was.get("on") else None) or time.time()} if on else {"on": False, "since": None}
+        patterns_save(st)
+    return {"ok": True, "on": on}
 
 
 @app.post("/api/internet-patterns/mark")
