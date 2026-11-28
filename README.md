@@ -306,4 +306,4 @@ To update: copy the new files over (keeping `config`, `data`, `logs` and `.env`)
 
 ## Credits
 
-The dashboard downloads three free lists itself, on your NAS, every 30 days: **DuckDuckGo Tracker Radar** (which company a site belongs to; CC BY-NC-SA 4.0), the **Disconnect** tracking protection list, and **iptoasn.com** (which network owns an address). It checks your internet connection against Google and Cloudflare. It is built with Python, FastAPI, Uvicorn and Requests, and Ask Claude uses Anthropic's Python library. Licence: MIT (see `LICENSE`).
+The dashboard downloads three free lists itself, on your NAS, every 30 days: **DuckDuckGo Tracker Radar** (which company a site belongs to; CC BY-NC-SA 4.0), the **Disconnect** tracking protection list, and **iptoasn.com** (which network owns an address). It checks your internet connection against Google and Cloudflare. It is built with Python, FastAPI, Uvicorn and Requests, and Ask Claude uses Anthropic's Python library. Licence: MIT (see `LICENSE`). Every package, list and service it uses, with its licence, is in `NOTICES.md` and on the dashboard's **Credits and Licences** page (Settings).

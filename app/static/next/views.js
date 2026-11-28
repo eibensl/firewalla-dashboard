@@ -6198,6 +6198,29 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // Settings: the dashboard's own health and settings. Read only, except
     // Send Test Email, Refresh Now and the menu's order and icons; other
     // settings are changed in the files with Claude Code on the PC.
+    // Credits and Licences (to-do item 9, 27 Nov 2026, D-1136): every package,
+    // list and service the dashboard uses, with its licence, from credits.json
+    // (NOTICES.md at the top of the folder is written from the same file).
+    // Opened from Settings; not in the menu.
+    views.credits = {
+        source: () => "/static/next/credits.json",
+        every: 3600,
+        noFilterBar: true,
+        render(data, ctx) {
+            const c = ctx.source;
+            if (!c?.sections) return `<div class="status-view"><section class="st-box">${F.empty("Loading…")}</section></div>`;
+            const link = it => it.url ? `<a href="${F.esc(it.url)}" target="_blank" rel="noopener noreferrer">${F.esc(it.name)}</a>` : F.esc(it.name);
+            const box = sec => `<section class="st-box"><div class="st-head"><h2>${F.esc(sec.title)}</h2></div>
+                ${sec.note ? `<div class="small muted">${F.esc(sec.note)}</div>` : ""}
+                <div class="cl-scroll"><table class="cl-table"><thead><tr><th>Name</th><th>Version</th><th>Licence</th><th>What For</th></tr></thead>
+                <tbody>${sec.items.map(it => `<tr><td>${link(it)}</td><td>${F.esc(it.version || "--")}</td><td>${F.esc(it.licence)}</td><td>${F.esc(it.use)}</td></tr>`).join("")}</tbody></table></div></section>`;
+            return `<div class="status-view">
+                <section class="st-verdict info"><div class="st-verdict-main"><div class="st-headline">Credits and Licences</div>
+                    <div class="st-summary">The software, lists and services this dashboard uses, and their licences (as of ${F.esc(c.updated)}). Links open the project's own page. This is information, not legal advice.</div></div></section>
+                ${c.sections.map(box).join("")}</div>`;
+        }
+    };
+
     views.settings = {
         source: () => "/api/settings-page",
         every: 30,
@@ -6359,6 +6382,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         </section>
                     </div>
                 </div>
+                <section class="st-box"><div class="st-head"><h2>Credits and Licences</h2></div>
+                    <div class="small">The software, lists and services this dashboard uses, and their licences: ${F.go("Credits and Licences", "credits")}.</div></section>
             </div>`;
         }
     };

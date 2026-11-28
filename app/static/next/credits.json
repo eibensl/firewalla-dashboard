@@ -1,0 +1,432 @@
+{
+ "updated": "2026-11-27",
+ "sections": [
+  {
+   "title": "This Dashboard",
+   "note": "Not made, supported or endorsed by Firewalla Inc. It comes as is, with no warranty.",
+   "items": [
+    {
+     "name": "Firewalla Dashboard",
+     "version": "",
+     "licence": "MIT",
+     "url": "",
+     "use": "everything on these pages (see LICENSE)"
+    }
+   ]
+  },
+  {
+   "title": "Software It Runs On",
+   "note": "Built on your own NAS from the official images when you press Build; each part keeps its own licence.",
+   "items": [
+    {
+     "name": "Python",
+     "version": "3.12",
+     "licence": "PSF-2.0",
+     "url": "https://www.python.org/",
+     "use": "runs the dashboard"
+    },
+    {
+     "name": "Debian (python:3.12-slim-trixie image)",
+     "version": "trixie",
+     "licence": "Various free licences (mostly GPL / LGPL / BSD)",
+     "url": "https://www.debian.org/legal/licenses/",
+     "use": "the operating system inside the container"
+    },
+    {
+     "name": "OpenSSH client",
+     "version": "Debian's",
+     "licence": "BSD-style (OpenSSH)",
+     "url": "https://www.openssh.com/",
+     "use": "the read-only tunnel to the router and the one-time setup login"
+    }
+   ]
+  },
+  {
+   "title": "Python Packages (the Dashboard)",
+   "note": "Exactly the versions in requirements.txt.",
+   "items": [
+    {
+     "name": "fastapi",
+     "version": "0.162.4",
+     "licence": "MIT",
+     "url": "https://github.com/fastapi/fastapi",
+     "use": "the web server's framework"
+    },
+    {
+     "name": "uvicorn",
+     "version": "0.54.0",
+     "licence": "BSD-3-Clause",
+     "url": "https://uvicorn.dev/",
+     "use": "runs the web server"
+    },
+    {
+     "name": "requests",
+     "version": "2.34.2",
+     "licence": "Apache-2.0",
+     "url": "https://requests.readthedocs.io",
+     "use": "reads the MSP and downloads the lists"
+    },
+    {
+     "name": "annotated-doc",
+     "version": "0.0.6",
+     "licence": "MIT",
+     "url": "https://github.com/fastapi/annotated-doc",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "annotated-types",
+     "version": "0.8.0",
+     "licence": "MIT",
+     "url": "https://github.com/annotated-types/annotated-types",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "anyio",
+     "version": "4.16.0",
+     "licence": "MIT",
+     "url": "https://github.com/agronholm/anyio",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "certifi",
+     "version": "2026.10.23",
+     "licence": "MPL-2.0",
+     "url": "https://github.com/certifi/python-certifi",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "charset-normalizer",
+     "version": "3.5.2",
+     "licence": "MIT",
+     "url": "https://github.com/jawah/charset_normalizer",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "click",
+     "version": "8.5.1",
+     "licence": "BSD-3-Clause",
+     "url": "https://click.palletsprojects.com",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "h11",
+     "version": "0.16.0",
+     "licence": "MIT",
+     "url": "https://github.com/python-hyper/h11",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "httptools",
+     "version": "0.9.0",
+     "licence": "MIT",
+     "url": "https://github.com/MagicStack/httptools",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "idna",
+     "version": "3.20",
+     "licence": "BSD-3-Clause",
+     "url": "https://github.com/kjd/idna",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "opentelemetry-api",
+     "version": "1.45.2",
+     "licence": "Apache-2.0",
+     "url": "https://github.com/open-telemetry/opentelemetry-python",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "pydantic",
+     "version": "2.14.3",
+     "licence": "MIT",
+     "url": "https://github.com/pydantic/pydantic",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "pydantic_core",
+     "version": "2.50.4",
+     "licence": "MIT",
+     "url": "https://github.com/pydantic/pydantic-core",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "python-dotenv",
+     "version": "1.2.4",
+     "licence": "BSD-3-Clause",
+     "url": "https://github.com/theskumar/python-dotenv",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "PyYAML",
+     "version": "6.0.3",
+     "licence": "MIT",
+     "url": "https://pyyaml.org/",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "starlette",
+     "version": "1.10.0",
+     "licence": "BSD-3-Clause",
+     "url": "https://github.com/Kludex/starlette",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "typing-inspection",
+     "version": "0.4.5",
+     "licence": "MIT",
+     "url": "https://github.com/pydantic/typing-inspection",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "typing_extensions",
+     "version": "4.16.0",
+     "licence": "PSF-2.0",
+     "url": "https://github.com/python/typing_extensions",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "urllib3",
+     "version": "2.8.0",
+     "licence": "MIT",
+     "url": "https://github.com/urllib3/urllib3",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "uvloop",
+     "version": "0.23.0",
+     "licence": "MIT OR Apache-2.0",
+     "url": "https://github.com/MagicStack/uvloop",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "watchfiles",
+     "version": "1.3.0",
+     "licence": "MIT",
+     "url": "https://github.com/samuelcolvin/watchfiles",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "websockets",
+     "version": "17.4",
+     "licence": "BSD-3-Clause",
+     "url": "https://github.com/python-websockets/websockets",
+     "use": "used by the packages above"
+    }
+   ]
+  },
+  {
+   "title": "Python Packages (the Claude Worker)",
+   "note": "Exactly the versions in claude-worker/requirements.txt. Only used when you add an Anthropic API key.",
+   "items": [
+    {
+     "name": "anthropic",
+     "version": "2.14.0",
+     "licence": "Apache-2.0",
+     "url": "https://github.com/anthropics/anthropic-sdk-python",
+     "use": "asks Claude, with your API key"
+    },
+    {
+     "name": "annotated-types",
+     "version": "0.8.0",
+     "licence": "MIT",
+     "url": "https://github.com/annotated-types/annotated-types",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "anyio",
+     "version": "4.16.0",
+     "licence": "MIT",
+     "url": "https://github.com/agronholm/anyio",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "docstring_parser",
+     "version": "0.18.0",
+     "licence": "MIT",
+     "url": "https://github.com/rr-/docstring_parser",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "h11",
+     "version": "0.16.0",
+     "licence": "MIT",
+     "url": "https://github.com/python-hyper/h11",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "httpcore2",
+     "version": "2.16.2",
+     "licence": "BSD-3-Clause",
+     "url": "https://github.com/pydantic/httpx2",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "httpx2",
+     "version": "2.16.2",
+     "licence": "BSD-3-Clause",
+     "url": "https://github.com/pydantic/httpx2",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "idna",
+     "version": "3.20",
+     "licence": "BSD-3-Clause",
+     "url": "https://github.com/kjd/idna",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "jiter",
+     "version": "0.19.0",
+     "licence": "MIT",
+     "url": "https://github.com/pydantic/jiter",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "opentelemetry-api",
+     "version": "1.45.2",
+     "licence": "Apache-2.0",
+     "url": "https://github.com/open-telemetry/opentelemetry-python",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "pydantic",
+     "version": "2.14.4",
+     "licence": "MIT",
+     "url": "https://github.com/pydantic/pydantic",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "pydantic_core",
+     "version": "2.50.5",
+     "licence": "MIT",
+     "url": "https://github.com/pydantic/pydantic-core",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "sniffio",
+     "version": "1.3.1",
+     "licence": "MIT OR Apache-2.0",
+     "url": "https://github.com/python-trio/sniffio",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "truststore",
+     "version": "0.10.5",
+     "licence": "MIT",
+     "url": "https://github.com/sethmlarson/truststore",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "typing-inspection",
+     "version": "0.4.5",
+     "licence": "MIT",
+     "url": "https://github.com/pydantic/typing-inspection",
+     "use": "used by the packages above"
+    },
+    {
+     "name": "typing_extensions",
+     "version": "4.16.0",
+     "licence": "PSF-2.0",
+     "url": "https://github.com/python/typing_extensions",
+     "use": "used by the packages above"
+    }
+   ]
+  },
+  {
+   "title": "Lists It Downloads",
+   "note": "Downloaded by your own dashboard every 30 days and kept on your NAS; not included in this copy. Credit is given here as their licences ask; the two CC BY-NC-SA lists are for non-commercial use only.",
+   "items": [
+    {
+     "name": "DuckDuckGo Tracker Radar",
+     "version": "",
+     "licence": "CC BY-NC-SA 4.0 (Duck Duck Go, Inc.)",
+     "url": "https://github.com/duckduckgo/tracker-radar",
+     "use": "which company a site belongs to"
+    },
+    {
+     "name": "Disconnect tracking protection list",
+     "version": "",
+     "licence": "CC BY-NC-SA 4.0 (Disconnect, Inc.)",
+     "url": "https://github.com/disconnectme/disconnect-tracking-protection",
+     "use": "trackers and ad networks"
+    },
+    {
+     "name": "IPtoASN database (Frank Denis)",
+     "version": "",
+     "licence": "Public domain (PDDL 1.0)",
+     "url": "https://iptoasn.com/",
+     "use": "which network owns an internet address"
+    }
+   ]
+  },
+  {
+   "title": "Services It Contacts",
+   "note": "Nothing about your network is sent anywhere except to Claude, and only when Claude is asked.",
+   "items": [
+    {
+     "name": "Your Firewalla router",
+     "version": "",
+     "licence": "Your own device",
+     "url": "",
+     "use": "read only, over its SSH tunnel"
+    },
+    {
+     "name": "Firewalla MSP",
+     "version": "",
+     "licence": "Your own account and token (optional)",
+     "url": "https://firewalla.net/",
+     "use": "alarms and target lists, read only"
+    },
+    {
+     "name": "Anthropic (Claude)",
+     "version": "",
+     "licence": "Anthropic's terms, your own API key",
+     "url": "https://www.anthropic.com/legal",
+     "use": "answers when Claude is asked; sends that item's facts"
+    },
+    {
+     "name": "Google, Cloudflare, Quad9",
+     "version": "",
+     "licence": "Public services",
+     "url": "",
+     "use": "internet checks only (a web request or a ping, no data)"
+    },
+    {
+     "name": "Your email provider",
+     "version": "",
+     "licence": "Your own account",
+     "url": "",
+     "use": "the alerts and the daily digest you turn on"
+    }
+   ]
+  },
+  {
+   "title": "Names and Pictures",
+   "note": "",
+   "items": [
+    {
+     "name": "Firewalla",
+     "version": "",
+     "licence": "Trademark of Firewalla Inc.",
+     "url": "https://firewalla.com/",
+     "use": "named only to say what this works with; no Firewalla logo is used"
+    },
+    {
+     "name": "Show Me How screen pictures",
+     "version": "",
+     "licence": "Screens of the Firewalla app and MSP website",
+     "url": "",
+     "use": "show where each step is; names and addresses replaced with stand-ins"
+    },
+    {
+     "name": "Equipment drawings",
+     "version": "",
+     "licence": "Drawn for this dashboard (same licence as the dashboard)",
+     "url": "",
+     "use": "the Topology and Network Assessment pictures of each model"
+    }
+   ]
+  }
+ ]
+}
