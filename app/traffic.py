@@ -1670,7 +1670,15 @@ def api_rule(pid: str):
     by_ip = {s["ip"]: s for s in sides.values() if s.get("ip")}
     hit = rule.get("last_hit") or {}
     name = lambda mac: (sides.get(str(mac or "").upper()) or {}).get("name")
+    # What it blocked (D-1171): the dashboard's record of its hits, newest first.
+    log = dap_blocks_load() or {}
+    mine = [e for e in log.get("events") or [] if e.get("pid") == str(rule["pid"])][-100:][::-1]
     return {
+        "blocks": [{"at": e["at"], "from": name(e.get("mac")) or e.get("mac") or "", "mac": e.get("mac"),
+                    "to": name(e.get("dst_mac")) or e.get("ip") or "", "ip": e.get("ip"),
+                    "port": f"{str(e.get('protocol') or '').upper()} {e.get('port') or ''}".strip(), "n": e["n"]} for e in mine]
+                  if rule.get("action") == "block" else None,
+        "blocks_since": log.get("since"),
         "pid": rule["pid"], "name": rule.get("display_name") or access_rule_text(rule), "text": access_rule_text(rule),
         "action": rule.get("action"), "direction": rule.get("direction") or "bidirection", "active": rule.get("active"),
         "purpose": rule.get("purpose"), "hit_count": rule.get("hit_count"), "last_hit_ts": rule.get("last_hit_ts"),
@@ -4399,14 +4407,21 @@ def patterns_page(gid, view, st):
                   UNION ALL {part.format(table="internet_traffic_hourly", period="hour")})
             GROUP BY device_mac, destination, protocol, port, outcome, rule""",
             (offset, *macs, internet_day(start), min(split, end) if start < hourly_from else 0, offset, *macs, split, end)).fetchall()
-        # Device Active Protect's blocks: from its rules' hit counters, as
-        # rows of the same shape (D-1161; they have no flow record).
+        # Device Active Protect's blocks and your Block rules': from the rules'
+        # hit counters, as rows of the same shape (D-1161, D-1171; they have no
+        # flow record). A rule whose blocks the flow history does have
+        # (the same client, address and rule) is not counted twice.
         log = dap_blocks_load() or {}
         member = set(macs)
-        dap = [e for e in log.get("events") or [] if e["mac"] in member and start <= e["at"] < end and e.get("ip")]
+        events = [e for e in log.get("events") or [] if e["mac"] in member and start <= e["at"] < end and e.get("ip") and not e.get("dst_mac")]
+        dap = [e for e in events if e.get("dap", True)]
+        recorded = {(r[0], r[2], r[6]) for r in rows if r[5] == "blocked"}
+        mine = [e for e in events if not e.get("dap", True) and (e["mac"], e["ip"], f"rule:{e['pid']}") not in recorded]
+        as_row = lambda e, rule: (e["mac"], e["ip"], e["ip"], e.get("protocol") or "", e.get("port") or "", "blocked", rule, e["n"], 1,
+                                  e["at"], e["at"], str(int((internet_day(e["at"]) - offset) // 86400)))
+        rows += [as_row(e, f"rule:{e['pid']}") for e in mine]
         if view == "blocked":
-            rows += [(e["mac"], e["ip"], e["ip"], e.get("protocol") or "", e.get("port") or "", "blocked", "dap:", e["n"], 1,
-                      e["at"], e["at"], str(int((internet_day(e["at"]) - offset) // 86400))) for e in dap]
+            rows += [as_row(e, "dap:") for e in dap]
         bare = sorted({r[1] for r in rows if dest_is_address(r[1])})
         remembered = {}
         # Asked for 10,000 addresses at a time: SQLite takes at most 32,766 values in one question.

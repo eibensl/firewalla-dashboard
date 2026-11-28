@@ -1359,20 +1359,25 @@ def normalize_policy_rule(
 
 
 # ============================================================
-# DEVICE ACTIVE PROTECT BLOCKS (owner, 28 Nov 2026, D-1161)
+# BLOCK RULE HITS (owner, 28 Nov 2026, D-1161; every Block rule D-1171)
 #
 # A try Device Active Protect blocks leaves no flow record, only a hit on
 # the client's DAP Block rule (28 Nov 2026: 38 of its rules hit in 11 days,
-# none in the flow history). Each rules read compares those counters with
-# the last: an increase is logged as blocks at the rule's last hit (when
-# several came between two reads, all are put at the last one). Kept in
-# /data/dap_blocks.json: {"since", "counts": {pid: hits}, "events": [{at,
-# mac, ip, protocol, port, n}]}, a year at most.
+# none in the flow history), and nor does one a group's Block rule stops
+# (28 Nov 2026: G10's "No Internet" #1048 hit 41 times in 8 minutes, no
+# record). Each rules read compares every Block rule's counter with the
+# last: an increase is logged at the rule's last hit (when several came
+# between two reads, all are put at the last one, its client and
+# destination). The same rule, client and destination again within an
+# hour adds to the one entry. Kept in /data/dap_blocks.json: {"since",
+# "counts": {pid: hits}, "events": [{at, pid, dap, mac, ip, dst_mac,
+# protocol, port, n}]}, a year at most (entries before D-1171 are DAP's,
+# with no pid).
 # ============================================================
 
 DAP_BLOCKS_FILE = os.environ.get("FIREWALLA_DAP_BLOCKS_FILE", "/data/dap_blocks.json")
 DAP_BLOCKS_KEEP_SECONDS = 366 * 86400
-DAP_BLOCKS_MAX = 20000
+DAP_BLOCKS_MAX = 50000
 dap_blocks = {}
 
 
@@ -1394,7 +1399,7 @@ def dap_blocks_note(rules, now):
     first = log["since"] is None
     counts, changed = log["counts"], first
     for r in rules:
-        if r.get("purpose") != "dap" or r.get("action") != "block":
+        if r.get("action") != "block":
             continue
         pid, n = str(r.get("pid")), int(r.get("hit_count") or 0)
         before = counts.get(pid)
@@ -1404,8 +1409,19 @@ def dap_blocks_note(rules, now):
         new = n - before if n >= before else n   # a counter that went back started again
         if new > 0:
             hit = r.get("last_hit") or {}
-            log["events"].append({"at": hit.get("ts") or now, "mac": str(r.get("target") or "").upper(),
-                                  "ip": hit.get("ip"), "protocol": hit.get("protocol"), "port": hit.get("port"), "n": new})
+            dap = r.get("purpose") == "dap"
+            e = {"at": hit.get("ts") or now, "pid": pid, "dap": dap,
+                 # A DAP rule is one client's own; any other names its client in the hit.
+                 "mac": str((r.get("target") if dap else hit.get("device")) or "").upper(),
+                 "ip": hit.get("ip"), "dst_mac": str(hit.get("dst_mac") or "").upper() or None,
+                 "protocol": hit.get("protocol"), "port": hit.get("port"), "n": new}
+            same = ("pid", "mac", "ip", "dst_mac", "protocol", "port")
+            last = next((x for x in reversed(log["events"][-200:]) if x.get("pid") == pid), None)
+            if last and all(last.get(k) == e[k] for k in same) and e["at"] - last["at"] < 3600:
+                last["n"] += new
+                last["at"] = max(last["at"], e["at"])
+            else:
+                log["events"].append(e)
         if counts.get(pid) != n:
             counts[pid], changed = n, True
     if not changed:

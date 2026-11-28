@@ -2066,6 +2066,11 @@
                 ${madeBy ? brief("Made By", F.esc(madeBy)) : ""}
             </table>
             ${side("Source", r.from)}${side("Destination", r.to)}
+            ${r.blocks ? `<div class="rule-side"><div><span class="muted">What It Blocked</span> <strong>${F.count(r.blocks.reduce((n, b) => n + b.n, 0))} tr${r.blocks.reduce((n, b) => n + b.n, 0) === 1 ? "y" : "ies"} recorded</strong>
+                <span class="small muted" data-tip="The router keeps no record of what a Block rule stops, only its hit count and last hit. The dashboard reads them every few seconds: when several hits come between two reads, all are put at the last one's client and destination.">· from its hit count, since ${F.dateTime(Math.max(r.blocks_since || 0, r.created_at || 0))}</span></div>
+                ${r.blocks.length ? `<table class="table"><thead><tr><th>When</th><th>Client</th><th>To</th><th>Port</th><th>Tries</th></tr></thead><tbody>
+                    ${r.blocks.map(b => `<tr><td data-sort="${b.at}">${F.dateTime(b.at)}</td><td>${F.esc(b.from || "?")}</td><td>${F.esc(b.to || "?")}${b.ip && b.to !== b.ip ? ` <span class="small muted">${F.esc(b.ip)}</span>` : ""}</td><td>${F.esc(b.port)}</td><td data-sort="${b.n}">${F.count(b.n)}</td></tr>`).join("")}</tbody></table>`
+                    : `<div class="small muted">Nothing blocked since then.</div>`}</div>` : ""}
             <div class="small muted rule-foot">${F.count(r.hit_count || 0)} hits${r.last_hit ? ` · last: ${F.esc(r.last_hit.from || "?")} → ${F.esc(r.last_hit.to || "?")} ${F.esc(r.last_hit.port)}${r.last_hit.at ? ", " + F.dateTime(r.last_hit.at) : ""}` : ""}${r.created_at ? ` · made ${F.dateTime(r.created_at)}` : ""}</div>
             <div class="small muted">${F.go("Open on Rules", F.target("rules", { rule: r.pid }))} · to change it, use the Firewalla app or your MSP: the dashboard only reads.</div>`;
     }
