@@ -3301,6 +3301,68 @@
         }
     };
 
+    // Routes (owner, 27 Nov 2026, D-1110; to-do #18): how traffic leaves your
+    // network. Changes wait for Acknowledge, with an email; then How Traffic
+    // Leaves (the dual-WAN setup, which WAN is in use), Route Rules, the VPN
+    // Client and Other Routes. Ask Claude on the setup and on each change.
+    const RT_KIND = { default: ["How It Leaves", "warn"], rule: ["Route Rule", "warn"], vpn: ["VPN Client", "warn"], other: ["Other", "muted"] };
+    views.routes = {
+        noFilterBar: true,
+        source: () => "/api/routes-page",
+        get every() { return aiThreads.busy ? 3 : 60; },
+        async onAction(action, value) {
+            if (action === "rt-ask") { askAbout("route", value, value === "setup" ? "how traffic leaves your network" : "this change"); return null; }
+            if (action === "rt-ack") return post("/api/routes/ack", { id: value });
+            if (action === "rt-ack-all") return post("/api/routes/ack", { all: true });
+            return null;
+        },
+        render(data, ctx) {
+            const page = ctx.source?.wans ? ctx.source : null;
+            if (!page) return `<div class="status-view"><section class="st-box">${F.empty("Loading…")}</section></div>`;
+            const open = page.changes.filter(c => !c.acked), earlier = page.changes.filter(c => c.acked);
+            const tag = c => `<span class="pl-tag ${RT_KIND[c.kind]?.[1] || ""}">${(RT_KIND[c.kind]?.[0] || c.kind).toUpperCase()}</span>`;
+            const change = c => `<article class="lc-item">
+                <div class="lc-head">${tag(c)} <b>${F.esc(c.text)}</b><span class="small muted lc-since">seen ${F.dateTime(c.at)}</span></div>
+                <div class="small muted">If you made this change, Acknowledge it. If you didn't, find out who or what did: it changes where your traffic goes.</div>
+                <div class="lc-acts">${btn("plain", "rt-ack", c.id, "Acknowledge", "You know about it: it leaves Needs You and the menu's *")}${btn("plain ai", "rt-ask", "c|" + c.id, "Ask Claude")}</div>
+                ${aiItem(null, "route", "c|" + c.id, "")}</article>`;
+            const head = (title, note) => `<div class="st-head"><h2>${title}</h2><span class="small muted">${note || ""}</span></div>`;
+            const none = text => `<div class="small muted">${text}</div>`;
+            (window.FirewallaExports ||= {}).rtWans = { header: ["Connection", "Interface", "Role", "In Use", "Up"],
+                rows: page.wans.map(w => [w.provider, w.interface, w.role || "", w.in_use ? "Yes" : "No", w.ready ? "Yes" : "No"]) };
+            const wanRows = page.wans.map(w => `<tr><td><b>${F.esc(w.provider)}</b></td><td>${F.esc(w.interface)}</td><td>${F.esc(w.role ? w.role[0].toUpperCase() + w.role.slice(1) : "--")}</td>
+                <td>${w.in_use ? `<span class="good">In Use</span>` : `<span class="muted">Not In Use</span>`}</td><td>${w.ready ? `<span class="good">Up</span>` : `<span class="bad">Down</span>`}</td></tr>`).join("");
+            const d = page.default || {};
+            return `<div class="status-view rules-view">
+                <div class="ring-row">
+                    ${F.ring("Changes", open.length, open.length ? 1 : 0, open.length ? "warn" : "good", "", "to acknowledge")}
+                    ${F.ring("Route Rules", page.rules.length, page.rules.length ? 1 : 0, "", "", "traffic sent a chosen way")}
+                    ${F.ring("VPN Client", page.vpn_on.length, page.vpn_on.length ? 1 : 0, "", "", "sent through a VPN client")}
+                </div>
+                ${!page.ready ? `<section class="st-box">${none("Waiting for the router's settings (a minute or two after a start).")}</section>` : ""}
+                <section class="st-box">${head("Changes", `${F.count(open.length)} · Needs You · checked every minute${page.checked_at ? `, last ${F.dateTime(page.checked_at)}` : ""}`)}
+                    ${open.length ? open.map(change).join("") + (open.length > 1 ? `<div class="lc-acts">${btn("plain", "rt-ack-all", "", "Acknowledge All")}</div>` : "")
+                        : `<div class="small good">No changes to how your traffic leaves since you last acknowledged.</div>`}
+                    ${earlier.length ? `<details><summary>Earlier Changes <span class="small muted">· ${F.count(earlier.length)} · kept 90 days</span></summary>
+                        ${earlier.map(c => `<div class="small">${tag(c)} ${F.esc(c.text)} <span class="muted">· seen ${F.dateTime(c.at)} · acknowledged ${F.dateTime(c.acked)}</span></div>`).join("")}</details>` : ""}</section>
+                <section class="st-box">${head("How Traffic Leaves", `the router's default route · ${F.go("Internet", F.target("internet", {}))} for speeds and outages`)}
+                    <div><b>${F.esc(d.words || "not read yet")}</b></div>
+                    ${d.mode === "Primary / Standby (failover)" ? `<div class="small muted">Everything goes out the first connection; the standby takes over only while the first is down${d.failback ? ", and traffic goes back to the first once it recovers (Failback)" : ". Failback is off: after a failover, traffic stays on the standby until you switch it back"}.</div>` : ""}
+                    <div class="al-hist-wrap"><table class="cl-table" data-export="rtWans"><thead><tr><th>Connection</th><th>Interface</th><th>Role</th><th>In Use</th><th>Up</th></tr></thead><tbody>${wanRows}</tbody></table></div>
+                    <div class="lc-acts">${btn("plain ai", "rt-ask", "setup", "Ask Claude")}</div>${aiItem(null, "route", "setup", "")}</section>
+                <section class="st-box">${head("Route Rules", "send a client, group or network out a chosen connection or VPN")}
+                    ${page.rules.length ? page.rules.map(r => `<div class="small">${F.esc(r.words)}${r.text ? ` <span class="muted">· ${F.esc(r.text)}</span>` : ""}</div>`).join("")
+                        : none("None: every client follows How Traffic Leaves.")}</section>
+                <section class="st-box">${head("VPN Client", "the router connecting out to a VPN service")}
+                    ${page.vpn_profiles.length ? `<div class="small"><b>Profiles:</b> ${F.esc(page.vpn_profiles.join(", "))}</div>` : none("No VPN client profiles set up.")}
+                    ${page.vpn_on.length ? page.vpn_on.map(x => `<div class="small warn">${F.esc(x)}</div>`).join("") : none("Nothing is sent through a VPN client.")}</section>
+                <section class="st-box">${head("Other Routes", "other routing entries, multicast routes, WAN groups")}
+                    ${Object.keys(page.other).length ? Object.entries(page.other).map(([k, v]) => `<div class="small"><b>${F.esc(k)}:</b> <code>${F.esc(JSON.stringify(v).slice(0, 400))}</code></div>`).join("")
+                        : none("None.")}</section>
+            </div>`;
+        }
+    };
+
     // Network Assessment (owner, 25 Nov 2026, D-1072), part 1: Learn. Where
     // every client connects and its Enforcement Level (Full, Partial,
     // Hidden), the questions about what the dashboard can't see (one box

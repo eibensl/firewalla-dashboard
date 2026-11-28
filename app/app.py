@@ -11,6 +11,7 @@
 #   connections.py Allowed Connections and Planned Changes pages
 #   traffic.py    Outbound, Internet, Alarms, Destinations, Traffic pages
 #   portforwards.py Port Forwards page and its change watch
+#   routes.py     Routes page and its change watch
 #   assistant.py  Claude, Questions, daily digest, email alerts
 #   setup.py      the guided first-run setup (setup code, router access, checks)
 # A file imports only from files above it in this list. The few places
@@ -76,6 +77,9 @@ from traffic import (
 )
 from portforwards import (   # Port Forwards (D-1108; its addresses register when it loads)
     pf_worker,
+)
+from routes import (   # Routes (D-1110; its addresses register when it loads)
+    routes_worker,
 )
 from assistant import (
     CLAUDE_MODEL, alert_worker, alerts_public, button_wait, digest_settings, claude_batch_worker,
@@ -253,6 +257,7 @@ def startup():
         ob_learning_worker,
         assessment_worker,
         pf_worker,
+        routes_worker,
     ):
         start_worker(work)
 

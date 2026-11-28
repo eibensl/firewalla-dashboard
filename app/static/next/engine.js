@@ -1202,6 +1202,7 @@
         plug: '<path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4"/>',   // Wired Clients
         unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>',   // Open But Unused
         "no-entry": '<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>',   // Blocked Between Devices
+        "signpost": '<path d="M12 3v18"/><path d="M5 6h11l3 3-3 3H5z"/><path d="M19 14H9l-2 2.5L9 19h10z"/>',   // Routes
         "port-forward": '<circle cx="12" cy="12" r="9"/><path d="M3 12h10M10 9l3 3-3 3"/><path d="M17 8v8"/>',   // Port Forwards
         "pattern-block": '<circle cx="5" cy="6" r="1.5"/><circle cx="12" cy="6" r="1.5"/><circle cx="19" cy="6" r="1.5"/><circle cx="12" cy="16" r="5"/><path d="M8.5 12.5l7 7"/>',   // Blocked Internal Traffic Patterns
         layers: '<path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',   // Internet Patterns

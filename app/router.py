@@ -1452,6 +1452,48 @@ def settings_on(policy):
 feature_settings = {}   # filled by publish_settings (kept out of /api/status: only Show Me How needs it)
 
 
+# Routes (owner, 27 Nov 2026, D-1110; to-do #18), read from the system data
+# as it was found on a Gold Pro (27 Nov 2026): the dual-WAN default
+# in networkConfig.routing.global.default {type primary_standby |
+# load_balance, viaIntf, viaIntf2, failback, ...}; any other routing entry
+# beside "global"; networkConfig.mroute; the VPN client: the profiles of each
+# kind (<kind>vpnClientProfiles, only their names and ids are kept, never a
+# key or password), and policy.vpnClient on the box, a group (tags) or a
+# client (hosts) with state on; virtWanGroups; and every rule whose action is
+# "route". Kept in feature_settings["routes"] for routes.py.
+ROUTE_VPN_SAFE_KEYS = ("profileId", "displayName", "name", "type", "state", "status", "server", "serverSubnets", "strictVPN", "overrideDefaultRoute")
+
+
+def routes_read(system_data):
+    network_config = system_data.get("networkConfig") if isinstance(system_data.get("networkConfig"), dict) else {}
+    routing = network_config.get("routing") if isinstance(network_config.get("routing"), dict) else {}
+    profiles = []
+    for key, value in system_data.items():
+        if key.lower().endswith("vpnclientprofiles") and isinstance(value, list):
+            for v in value:
+                if isinstance(v, dict):
+                    profiles.append({"kind": key[: -len("vpnClientProfiles")] or key, **{k: v.get(k) for k in ROUTE_VPN_SAFE_KEYS if k in v}})
+    vpn_on = []
+    on = lambda pol: isinstance(pol, dict) and isinstance(pol.get("vpnClient"), dict) and pol["vpnClient"].get("state") is True
+    box = system_data.get("policy") if isinstance(system_data.get("policy"), dict) else {}
+    if on(box):
+        vpn_on.append({"kind": "box", "id": "", "profile": box["vpnClient"].get("profileId")})
+    for gid, tag in (system_data.get("tags") or {}).items() if isinstance(system_data.get("tags"), dict) else []:
+        if isinstance(tag, dict) and on(tag.get("policy")):
+            vpn_on.append({"kind": "group", "id": str(gid), "profile": tag["policy"]["vpnClient"].get("profileId")})
+    for host in system_data.get("hosts") or []:
+        if isinstance(host, dict) and on(host.get("policy")):
+            vpn_on.append({"kind": "device", "id": str(host.get("mac") or "").upper(), "profile": host["policy"]["vpnClient"].get("profileId")})
+    multi = (box.get("vpnClient") or {}).get("multiClients") if isinstance(box.get("vpnClient"), dict) else None
+    return {"read": True, "default": routing.get("global", {}).get("default") if isinstance(routing.get("global"), dict) else None,
+            "other": {k: v for k, v in routing.items() if k != "global"},
+            "global_other": {k: v for k, v in (routing.get("global") or {}).items() if k != "default"} if isinstance(routing.get("global"), dict) else {},
+            "mroute": network_config.get("mroute") or {},
+            "vpn_profiles": profiles, "vpn_on": vpn_on, "vpn_multi": multi or [],
+            "wan_groups": system_data.get("virtWanGroups") or [],
+            "rules": [r for r in system_data.get("policyRules") or [] if isinstance(r, dict) and r.get("action") == "route"]}
+
+
 def publish_settings(system_data, now):
     system_data = system_data if isinstance(system_data, dict) else {}
     box = system_data.get("policy") if isinstance(system_data.get("policy"), dict) else {}
@@ -1506,6 +1548,7 @@ def publish_settings(system_data, now):
             "upnp_on": sorted(intf for intf, u in upnp.items() if isinstance(u, dict) and (u.get("enableUpnp") or u.get("enableNatpmp"))),
             "routing": ((network_config.get("routing") or {}).get("global") or {}).get("default") if isinstance(network_config.get("routing"), dict) else None,
         },
+        "routes": routes_read(system_data),
         "networks": networks,
         "groups": groups,
         "devices": devices,

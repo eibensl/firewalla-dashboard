@@ -472,6 +472,8 @@
                 targetlists: w(d.list_check?.open, "target list item", "to check (List Check)", d.list_check?.newest_at || 0),
                 // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): new patterns and failed fixes.
                 // Port Forwards (owner, 27 Nov 2026, D-1108): forward and UPnP changes to acknowledge.
+                // Routes (owner, 27 Nov 2026, D-1110): routing changes to acknowledge.
+                routes: w(d.routes?.open, "routing change", "to acknowledge (how traffic leaves, a route rule or the VPN client changed)", d.routes?.newest_at || 0),
                 portforwards: w(d.port_forwards?.open, "port forward change", "to acknowledge (a forward or UPnP changed)", d.port_forwards?.newest_at || 0),
                 blockedpatterns: w(d.blocked_patterns?.open, "blocked pattern",
                     d.blocked_patterns?.failed ? `new or with a failed fix (${d.blocked_patterns.failed} failed)` : "new, to look at", d.blocked_patterns?.newest_at || 0),
@@ -2777,6 +2779,8 @@
         // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): searches, port scans and stale addresses, out of New Connections.
         { id: "blockedpatterns", label: "Blocked Internal Traffic Patterns", icon: "pattern-block", view: "blockedpatterns", subtitle: "Blocked tries between your clients that say nothing about your rules: software searching the network, port scans, and clients stuck on an old address · watch, fix and monitor each · last 7 days of tries, kept until resolved" },
         // Port Forwards (owner, 27 Nov 2026, D-1108): the ways in from the internet you open yourself.
+        // Routes (owner, 27 Nov 2026, D-1110): how traffic leaves your network.
+        { id: "routes", label: "Routes", icon: "signpost", view: "routes", subtitle: "How traffic leaves your network: the dual-WAN setup and which connection is in use, route rules, the VPN client and any other routes · a change is flagged and emailed" },
         { id: "portforwards", label: "Port Forwards", icon: "port-forward", view: "portforwards", subtitle: "The ways in from the internet you open yourself: your port forwards and the traffic to them, UPnP / NAT-PMP per network, and anything let in without a forward · a change is flagged and emailed" },
         { id: "trafficpath", label: "Traffic Path", icon: "route", view: "trafficpath", subtitle: "Pick a source and a target client: follow a new connection gate by gate through every setting and rule, in the order the router applies them" },
         { id: "rulepriority", label: "Rule Priority Reference", icon: "flowchart", view: "rulepriority", subtitle: "How a connection is decided, in the order the checks are applied · between your clients, out to the internet, in from the internet" },
@@ -2871,7 +2875,7 @@
         // The menu the owner settled after the page walk (20 Nov 2026). A
         // heading's pages show in the order given here; groups (Traffic's
         // Internal and External) are sub-headings in its pop-out.
-        { id: "s-equipment", label: "Internet & Equipment", icon: "router-signal", pages: ["internet", "network", "netmanager", "vpn", "equipment", "radios"] },
+        { id: "s-equipment", label: "Internet & Equipment", icon: "router-signal", pages: ["internet", "routes", "network", "netmanager", "vpn", "equipment", "radios"] },
         { id: "s-devices", label: "Clients", icon: "devices", pages: ["devices", "wifi", "wired", "groups", "onboarding", "offboarding"] },
         { id: "s-local", label: "Rules & Access", icon: "two-way", pages: ["assessment", "policy", "blockedpatterns", "violations", "rulepriority", "trafficpath", "decided", "allowed", "planned", "openunused", "rules", "targetlists", "howto"] },
         { id: "s-traffic", label: "Traffic", icon: "globe",
@@ -2929,6 +2933,7 @@
         rules: "Every rule on your router, by number and name. Hover a rule number anywhere to see its name.",
         groups: "Your groups, what each one fences (VqLAN, Isolation) and what it may reach.",
         targetlists: "Your target lists and what uses them. List Check at the top shows anything out of step.",
+        routes: "How your traffic reaches the internet. Changes at the top: acknowledge any you made.",
         portforwards: "Start with Changes: acknowledge any you made. Then check that each port forward and UPnP setting is one you want.",
         blockedpatterns: "Each box is one pattern of blocked tries. Start with Needs You at the top: Acknowledge it, or fix it and press Resolved - Monitor.",
         assessment: "Start with Questions, then Findings: each box is one job with its steps.",
