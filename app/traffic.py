@@ -3852,6 +3852,7 @@ def patterns_state():
     st.setdefault("doing", {})
     st.setdefault("done", [])
     st.setdefault("replace", {})   # group id -> {"on", "since"}: Replace DAP (D-1161)
+    st.setdefault("retain", {})    # group id -> {dest: {at, address, ip, ports}}: what its allow list keeps (D-1161)
     st.setdefault("changed", 0)
     return st
 
@@ -3869,7 +3870,33 @@ def patterns_seen(watch):
                    for r in (state.get("policy_rules") or {}).get("rules") or [])
     if kind == "dap-off":
         return str((access_device_protect.get(str(watch.get("mac") or "").upper()) or {}).get("state") or "").lower() not in ("active", "optimizing")
+    if kind == "group_no_internet":
+        return patterns_blocks_internet(watch["group"])
     return howto_seen(watch)
+
+
+def patterns_group_rule(gid, action, test):
+    return any(r.get("disabled") is not True and r.get("action") == action and (r.get("applies_on") or {}).get("kind") == "group"
+               and str((r.get("applies_on") or {}).get("id")) == str(gid) and test(r)
+               for r in (state.get("policy_rules") or {}).get("rules") or [])
+
+
+def patterns_blocks_internet(gid):
+    """Does a rule of yours block the internet for this group (a Block of
+    Internet, or of all its traffic)?"""
+    return patterns_group_rule(gid, "block", lambda r: r.get("type") == "internet" or (r.get("matching") or {}).get("kind") in ("device_control", "internet"))
+
+
+def patterns_stage(st, gid, on):
+    """Where a group's Replace DAP is: None (off), learning, making (I'm
+    Doing This on its allow list) or list_in (a target list allowed on it
+    and the rest of the internet blocked, read from your rules)."""
+    if not on:
+        return None
+    if "lockdown" in (st["doing"].get(str(gid)) or {}):
+        return "making"
+    listed = patterns_group_rule(gid, "allow", lambda r: (r.get("matching") or {}).get("kind") == "target_list")
+    return "list_in" if listed and patterns_blocks_internet(gid) else "learning"
 
 
 def patterns_progress(st, now):
@@ -3940,8 +3967,52 @@ def patterns_group(gid):
     return next((g for g in groups if str(g["id"]) == str(gid)), None)
 
 
+def patterns_list_way(group, action, lname, wid, lines):
+    """A way through one target list of the group's (made, or its missing
+    lines added) and that list's rule on the group: {id, list, steps, exists}."""
+    gid, gname = str(group["id"]), group.get("name") or str(group["id"])
+    on = f"FWG Pro (Router) + {gname}"
+    n = len(lines)
+    by_name = {str(l.get("name") or ""): (lid, l) for lid, l in (msp.get("lists") or {}).items()}
+    rules = (state.get("policy_rules") or {}).get("rules") or []
+    made = time.strftime("%d %b %Y")
+    lid, old = by_name.get(lname) or (None, None)
+    steps = []
+    if old:
+        have = {str(t).strip().lower() for t in old.get("targets") or []}
+        missing = [l for l in lines if l.lower() not in have]
+        if missing:
+            steps.append({"title": f"Add {len(missing)} line{'s' if len(missing) != 1 else ''} to your list \"{lname}\"",
+                          "msp": {"path": ["Target Lists", lname], "fields": [["Targets", "add these lines", "\n".join(missing)]], "lines": missing},
+                          "app": {"note": "Target lists can only be edited on the MSP website."}, "note": "Then Save & Apply.",
+                          "picture": "msp-targetlist-edit.jpg", "undo": f"Remove those lines from \"{lname}\".",
+                          "watch": {"kind": "list", "name": lname, "lines": missing}})
+    else:
+        steps.append({"title": "Create the target list", "msp": {"path": ["Target Lists", "Create Target List"], "fields": [
+            ["List Name", lname, lname], ["Category", "Private", None],
+            ["Targets", f"{n} line{'s' if n != 1 else ''}", "\n".join([f"#Made by the dashboard's Internet Patterns, {made}"] + lines)],
+            ["Notes", "what it's for", None]], "lines": lines},
+            "app": {"note": "Target lists can only be made on the MSP website."},
+            "note": "Then Create.", "picture": "msp-targetlist-create.jpg", "undo": f"Delete the list \"{lname}\" (after its rule).",
+            "watch": {"kind": "list", "name": lname, "lines": lines}})
+    uses = lid and any(r.get("action") == action and r.get("disabled") is not True
+                       and (r.get("applies_on") or {}).get("kind") == "group" and str((r.get("applies_on") or {}).get("id")) == gid
+                       and str((r.get("matching") or {}).get("id")) == str(lid) for r in rules)
+    if not uses:
+        steps.append({"title": f"Create the rule On {gname}", "msp": {"path": ["Rules", "Create Rule"], "fields": [
+            ["Name", lname, lname], ["Action", action.title(), None], ["Matching", f"Target List › {lname}", None],
+            ["On", on, None], ["Direction", "Outbound only", None], ["Schedule", "Always", None]]},
+            "app": howto_app("rule", name=lname, action=action, matching_path=f"Set a target › Target List › {lname}",
+                             matching_label="Target List", matching_value=lname, target=f"Target List {lname}", list=True,
+                             on_kind="group", on=gname, direction="outbound"),
+            "note": "Then Create. Direction appears once Matching is set.", "picture": "msp-rule-create.jpg",
+            "undo": f"Delete the rule \"{lname}\" On {gname}.",
+            "watch": {"kind": "rule", "action": action, "on": ["group", gid], "list": lname}})
+    return {"id": wid, "list": lname, "steps": steps, "exists": bool(old)}
+
+
 def patterns_ways(group, kind, items):
-    """The ways to make one change (kind allow | block) for a group's
+    """The ways to make one change (kind allow | block | lockdown: its own allow list) for a group's
     marked rows: [{id, title, summary, impact: [tone, text], recommended,
     steps}], the way that changes least first."""
     gid, gname, size = str(group["id"]), group.get("name") or str(group["id"]), len(group.get("members") or [])
@@ -3949,46 +4020,34 @@ def patterns_ways(group, kind, items):
     lines = sorted({i["dest"] for i in items})
     n = len(lines)
     sites = f"{n} site{'s' if n != 1 else ''}"
-    by_name = {str(l.get("name") or ""): (lid, l) for lid, l in (msp.get("lists") or {}).items()}
     rules = (state.get("policy_rules") or {}).get("rules") or []
-    made = time.strftime("%d %b %Y")
-
-    def list_way(action, lname, wid):
-        lid, old = by_name.get(lname) or (None, None)
-        steps = []
-        if old:
-            have = {str(t).strip().lower() for t in old.get("targets") or []}
-            missing = [l for l in lines if l.lower() not in have]
-            if missing:
-                steps.append({"title": f"Add {len(missing)} line{'s' if len(missing) != 1 else ''} to your list \"{lname}\"",
-                              "msp": {"path": ["Target Lists", lname], "fields": [["Targets", "add these lines", "\n".join(missing)]], "lines": missing},
-                              "app": {"note": "Target lists can only be edited on the MSP website."}, "note": "Then Save & Apply.",
-                              "picture": "msp-targetlist-edit.jpg", "undo": f"Remove those lines from \"{lname}\".",
-                              "watch": {"kind": "list", "name": lname, "lines": missing}})
-        else:
-            steps.append({"title": "Create the target list", "msp": {"path": ["Target Lists", "Create Target List"], "fields": [
-                ["List Name", lname, lname], ["Category", "Private", None],
-                ["Targets", f"{n} line{'s' if n != 1 else ''}", "\n".join([f"#Made by the dashboard's Internet Patterns, {made}"] + lines)],
-                ["Notes", "what it's for", None]], "lines": lines},
-                "app": {"note": "Target lists can only be made on the MSP website."},
-                "note": "Then Create.", "picture": "msp-targetlist-create.jpg", "undo": f"Delete the list \"{lname}\" (after its rule).",
-                "watch": {"kind": "list", "name": lname, "lines": lines}})
-        uses = lid and any(r.get("action") == action and r.get("disabled") is not True
-                           and (r.get("applies_on") or {}).get("kind") == "group" and str((r.get("applies_on") or {}).get("id")) == gid
-                           and str((r.get("matching") or {}).get("id")) == str(lid) for r in rules)
-        if not uses:
-            steps.append({"title": f"Create the rule On {gname}", "msp": {"path": ["Rules", "Create Rule"], "fields": [
-                ["Name", lname, lname], ["Action", action.title(), None], ["Matching", f"Target List › {lname}", None],
-                ["On", on, None], ["Direction", "Outbound only", None], ["Schedule", "Always", None]]},
-                "app": howto_app("rule", name=lname, action=action, matching_path=f"Set a target › Target List › {lname}",
-                                 matching_label="Target List", matching_value=lname, target=f"Target List {lname}", list=True,
-                                 on_kind="group", on=gname, direction="outbound"),
-                "note": "Then Create. Direction appears once Matching is set.", "picture": "msp-rule-create.jpg",
-                "undo": f"Delete the rule \"{lname}\" On {gname}.",
-                "watch": {"kind": "rule", "action": action, "on": ["group", gid], "list": lname}})
-        return {"id": wid, "list": lname, "steps": steps, "exists": bool(old)}
+    list_way = lambda action, lname, wid: patterns_list_way(group, action, lname, wid, lines)
 
     ways = []
+    if kind == "lockdown":
+        # The group's own allow list (D-1161): the list, its Allow rule, then a
+        # Block of the rest of the internet, in that order. Allow beats Block on
+        # the same group, so the listed sites still get through.
+        w = list_way("allow", howto_fit([gname], tail="Allow List"), "allow-list")
+        steps = list(w["steps"])
+        if not patterns_blocks_internet(gid):
+            rname = howto_fit([gname], tail="No Internet")
+            steps.append({"title": f"Block the rest of the internet for \"{gname}\"",
+                          "msp": {"path": ["Rules", "Create Rule"], "fields": [
+                              ["Name", rname, rname], ["Action", "Block", None], ["Matching", "Internet › Traffic from & to Internet", None],
+                              ["On", on, None], ["Schedule", "Always", None]]},
+                          "app": howto_app("rule", name=rname, action="block", matching_path="Set a target › Internet", matching_label="Internet",
+                                           matching_value="Traffic from & to Internet", target="the Internet", on_kind="group", on=gname),
+                          "note": "Only after the steps above: until the list's Allow rule is in, this cuts the group off. Then Create.",
+                          "picture": "msp-rule-create.jpg",
+                          "undo": f"Delete the rule \"{rname}\": the group reaches every site again (its list stays).",
+                          "watch": {"kind": "group_no_internet", "group": gid}})
+        return [{**w, "steps": steps, "recommended": True,
+                 "title": f"Allow only these {sites} for {gname}: its own list \"{w['list']}\", then block the rest of the internet",
+                 "summary": "A target list of exactly these sites allowed on the group, and a Block of the internet on it. Allow beats Block on the "
+                            "same group, so the listed sites get through. A group's rules are checked before a client's Device Active Protect rule, "
+                            "so DAP can stay on until you turn it off",
+                 "impact": ["warn", f"Every other site is blocked for the group's {size} client{'s' if size != 1 else ''}: look at the dry run first"]}]
     dap = [i for i in items if i.get("by") == "dap"]
     if kind == "allow":
         w = list_way("allow", howto_fit([gname], tail="Sites"), "list")
@@ -4065,13 +4124,16 @@ def patterns_ways(group, kind, items):
     return ways
 
 
-def patterns_plan(group, marks, doing):
+def patterns_plan(group, marks, doing, retain=None):
     """A group's changes: [{kind, sites, ways}] from its marks, and
     [{kind, doing: the way being done with its steps and which are seen,
     sites}] for a change in progress (its sites wait: no other change
-    takes them)."""
+    takes them). retain: the group's Retain picks while Replace DAP is on,
+    the change "lockdown" (its allow list); none once your rules do it."""
     plan = []
-    for kind in ("allow", "block"):
+    if retain:
+        marks = {**marks, **{f"retain|{d}": {**m, "mark": "lockdown", "dest": d} for d, m in retain.items()}}
+    for kind in ("allow", "block", "lockdown"):
         busy = doing.get(kind)
         held = set((busy or {}).get("sites") or [])
         if busy:
@@ -4080,9 +4142,10 @@ def patterns_plan(group, marks, doing):
                          "doing": {"way": busy.get("way"), "title": busy.get("title"), "impact": busy.get("impact"), "at": busy.get("at"), "steps": steps,
                                    "seen": sum(1 for s in steps if s["seen"]), "of": len(steps)}})
         items = sorted((m for m in marks.values() if m.get("mark") == kind and m.get("dest") not in held), key=lambda m: m.get("dest") or "")
-        if items:
+        ways = patterns_ways(group, kind, items) if items else []
+        if items and (kind != "lockdown" or any(w["steps"] for w in ways)):
             plan.append({"kind": kind, "sites": [{"dest": m["dest"], "by": m.get("by"), "devices": len(m.get("devices") or [])} for m in items],
-                         "ways": patterns_ways(group, kind, items)})
+                         "ways": ways})
     return plan
 
 
@@ -4128,7 +4191,9 @@ def patterns_page(gid, view, st):
     out["group"] = {"id": str(group["id"]), "name": group.get("name"), "devices": len(macs), "pseudo": bool(group.get("pseudo"))}
     marked = {} if group.get("pseudo") else st["marks"].get(str(group["id"])) or {}
     doing = {} if group.get("pseudo") else st["doing"].get(str(group["id"])) or {}
-    out["plan"] = patterns_plan(group, marked, doing)
+    replace_on = not group.get("pseudo") and patterns_replace_switch(st, group["id"], patterns_dap_cover(macs)[0])["on"]
+    retained = (st["retain"].get(str(group["id"])) or {}) if replace_on else {}
+    out["plan"] = patterns_plan(group, marked, doing, retained)
     waiting = {(kind, d) for kind, c in doing.items() for d in c.get("sites") or []}
     # The hourly totals cover the whole period when it starts inside what
     # they keep; else the daily totals give the days before `split`.
@@ -4236,12 +4301,15 @@ def patterns_page(gid, view, st):
             "rules": [{"pid": pid if str(pid).isdigit() else None, "text": text} for pid, text in sorted(e["rules"].items(), key=lambda kv: str(kv[0]))],
             "now_allowed": now_allowed,
             "mark": next(((marked.get(f"{view}|{e['dest']}|{b}") or {}).get("mark") for b, _ in parts if marked.get(f"{view}|{e['dest']}|{b}")), None),
+            "retain": e["dest"] in retained,
             "doing": ("allow" if view == "blocked" else "block", e["dest"]) in waiting})
     order = {"group": 0, "maker": 1, "set": 2, "device": 3}
     result.sort(key=lambda r: (order[r["level"]], r["maker"].lower(), -len(r["devices"]), -r["flows"]))
     out.update(rows=result, days=len(days_seen), makers={k: len(v) for k, v in sorted(by_maker.items())})
     if not group.get("pseudo"):
         out["replace"] = patterns_replace_info(group, macs, name_of, maker_of, rows, first, st, now)
+        shown = {r["dest"] for r in result}
+        out["replace"]["retain"] = {"count": len(retained), "unseen": sorted(d for d in retained if d not in shown)}
     return out
 
 
@@ -4269,7 +4337,7 @@ def patterns_replace_list(st, groups):
         covered, _ = patterns_dap_cover(macs)
         sw = patterns_replace_switch(st, g["id"], covered)
         out.append({"id": str(g["id"]), "name": g.get("name") or str(g["id"]), "devices": len(macs), "covered": len(covered),
-                    "on": sw["on"], "default": sw["default"], "since": sw.get("since"), "stage": "learning" if sw["on"] else None})
+                    "on": sw["on"], "default": sw["default"], "since": sw.get("since"), "stage": patterns_stage(st, g["id"], sw["on"])})
     return out
 
 
@@ -4280,7 +4348,7 @@ def patterns_replace_info(group, macs, name_of, maker_of, rows, first, st, now):
     covered, states = patterns_dap_cover(macs)
     sw = patterns_replace_switch(st, group["id"], covered)
     names = lambda ms: sorted({name_of[m] for m in ms}, key=str.lower)
-    info = {"on": sw["on"], "default": sw["default"], "since": sw.get("since"), "stage": "learning" if sw["on"] else None,
+    info = {"on": sw["on"], "default": sw["default"], "since": sw.get("since"), "stage": patterns_stage(st, group["id"], sw["on"]),
             "dap": {"covered": len(covered), "of": len(macs), "names": names(covered), "states": dict(states)}}
     if not sw["on"]:
         return info
@@ -4349,11 +4417,13 @@ def api_internet_patterns_changes():
     try:
         st = patterns_refresh()
         changes = []
-        for gid in sorted(set(st["marks"]) | set(st["doing"])):
+        for gid in sorted(set(st["marks"]) | set(st["doing"]) | set(st["retain"])):
             group = patterns_group(gid)
             if not group or group.get("pseudo"):
                 continue
-            for c in patterns_plan(group, st["marks"].get(gid) or {}, st["doing"].get(gid) or {}):
+            macs = [str(m).upper() for m in group.get("members") or []]
+            on = patterns_replace_switch(st, gid, patterns_dap_cover(macs)[0])["on"]
+            for c in patterns_plan(group, st["marks"].get(gid) or {}, st["doing"].get(gid) or {}, (st["retain"].get(gid) or {}) if on else {}):
                 marks = [m for m in (st["marks"].get(gid) or {}).values() if m.get("mark") == c["kind"]]
                 changes.append({**c, "group": {"id": gid, "name": group.get("name") or gid},
                                 "at": (c.get("doing") or {}).get("at") or min((m.get("at") or 0 for m in marks), default=None)})
@@ -4367,7 +4437,7 @@ def api_internet_patterns_doing(payload: dict = Body(default={})):
     """I'm Doing This: group, kind (allow | block), way = the ticked way's
     id; way "" = Not Doing This (the marks stay)."""
     fields = Fields(payload)
-    gid, kind, way = fields.text("group", 40), fields.choice("kind", ("allow", "block")), fields.text("way", 40)
+    gid, kind, way = fields.text("group", 40), fields.choice("kind", ("allow", "block", "lockdown")), fields.text("way", 40)
     group = patterns_group(gid) if gid else None
     if not group or group.get("pseudo") or not kind:
         return {"ok": False, "error": "The group and its change are needed"}
@@ -4379,7 +4449,10 @@ def api_internet_patterns_doing(payload: dict = Body(default={})):
         elif kind in kinds:
             return {"ok": False, "error": "That change is already in progress: Not Doing This first, to pick another way"}
         else:
-            change = next((c for c in patterns_plan(group, st["marks"].get(gid) or {}, kinds) if c["kind"] == kind and c.get("ways")), None)
+            macs = [str(m).upper() for m in group.get("members") or []]
+            on = patterns_replace_switch(st, gid, patterns_dap_cover(macs)[0])["on"]
+            change = next((c for c in patterns_plan(group, st["marks"].get(gid) or {}, kinds, (st["retain"].get(gid) or {}) if on else {})
+                           if c["kind"] == kind and c.get("ways")), None)
             picked = next((w for w in (change or {}).get("ways") or [] if w["id"] == way), None)
             if not picked:
                 return {"ok": False, "error": "That way isn't offered any more"}
@@ -4432,6 +4505,32 @@ def api_internet_patterns_replace(payload: dict = Body(default={})):
         st["replace"][gid] = {"on": on, "since": (was.get("since") if was.get("on") else None) or time.time()} if on else {"on": False, "since": None}
         patterns_save(st)
     return {"ok": True, "on": on}
+
+
+@app.post("/api/internet-patterns/retain")
+def api_internet_patterns_retain(payload: dict = Body(default={})):
+    """Retain (D-1161): group, dests (one or more destinations on its
+    Allowed view), on (true: its allow list keeps them | false: not)."""
+    fields = Fields(payload)
+    gid, dests, on = fields.text("group", 40), fields.strings("dests", 255, 3000) or [], payload.get("on")
+    group = patterns_group(gid) if gid else None
+    if not group or group.get("pseudo") or not dests or not isinstance(on, bool):
+        return {"ok": False, "error": "One of your groups, its destinations and on or off are needed"}
+    rows = {r["dest"]: r for r in patterns_build(gid, "allowed")["rows"]} if on else {}
+    with patterns_lock:
+        st = patterns_state()
+        if "lockdown" in (st["doing"].get(gid) or {}):
+            return {"ok": False, "error": "Its allow list is in progress: Not Doing This first, to change what it keeps"}
+        kept = st["retain"].setdefault(gid, {})
+        for d in dests:
+            if not on:
+                kept.pop(d, None)
+            elif d in rows:
+                kept[d] = {"at": time.time(), **{k: rows[d].get(k) for k in ("address", "ip", "ports", "owner")}}
+        if not kept:
+            st["retain"].pop(gid, None)
+        patterns_save(st)
+    return {"ok": True, "count": len(st["retain"].get(gid) or {})}
 
 
 @app.post("/api/internet-patterns/mark")

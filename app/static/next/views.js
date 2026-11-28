@@ -8650,7 +8650,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     // either kept as it is. A group's marks of one kind are one change, with
     // one Show Me How (the ways, what else each changes, the ticked way's steps).
     const PT_MARK = { allow: ["To Be Allowed", "good"], block: ["To Be Blocked", "bad"], keep: ["Kept", "muted"] };
-    const PT_CHANGE = { allow: "Allow", block: "Block" };
+    const PT_CHANGE = { allow: "Allow", block: "Block", lockdown: "Allow only" };
+    const PT_STAGE = { learning: "Learning", making: "Making Its List", list_in: "Allow List In" };
     const ptPanel = { open: "", way: {}, tab: "msp", custom: false };   // the change whose Show Me How is open, the way ticked per change, the steps' tab, Custom… picked (its dates not applied yet)
     const PT_CHANGES = "/api/internet-patterns/changes";   // every group's changes, for Planned Changes
     const ptKey = (gid, c) => `${gid}|${c.kind}|${c.doing ? "doing" : "marked"}`;
@@ -8673,7 +8674,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         data-view-action="pt-replace" data-value="${F.esc(JSON.stringify([gid, !on]))}" data-tip="${on ? "Turn it off: back to this group's internet patterns only. Nothing in Firewalla changes" : "Turn it on: the steps that give this group its own allow list in place of Device Active Protect"}">
         <span class="pl-switch-track"><span class="pl-switch-knob"></span></span><span class="pl-switch-label">${on ? "On" : "Off"}</span></button>`;
     const PT_CHECK = { true: ["✓", "good"], false: ["!", "warn"], null: ["·", "muted"] };
-    function ptReplaceBox(r, g) {
+    function ptReplaceBox(r, g, extra = "") {
         const note = r.default ? (r.on ? "on by default: DAP protects none of its clients" : "off by default: DAP protects some of its clients") : r.on && r.since ? `on since ${F.dateTime(r.since)}` : "";
         const head = `<div class="st-head"><h2>Replace DAP${note ? ` <span class="small muted">· ${note}</span>` : ""}</h2>${ptReplaceSwitch(g.id, r.on)}</div>`;
         if (!r.on) return `<section class="st-box">${head}<ul class="small muted pt-notes">
@@ -8681,20 +8682,45 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             <li>Nothing changes in Firewalla until you do the steps.</li></ul></section>`;
         const left = (r.checks || []).filter(c => c.ok === false).length;
         return `<section class="st-box">${head}
-            <div class="small"><b>Stage: Learning.</b> ${r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
+            <div class="small"><b>Stage: ${PT_STAGE[r.stage] || "Learning"}.</b> ${r.stage !== "learning" ? "" : r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
             <table class="cl-table pt-ready"><thead><tr><th></th><th>Check</th><th>What It Found</th></tr></thead><tbody>
             ${(r.checks || []).map(c => `<tr><td class="${PT_CHECK[c.ok][1]}">${PT_CHECK[c.ok][0]}</td><td class="nowrap"><b>${F.esc(c.title)}</b></td><td class="pt-ready-text">${F.esc(c.text)}</td></tr>`).join("")}
-            </tbody></table></section>`;
+            </tbody></table>${extra}</section>`;
     }
     function ptReplaceList(list, f) {
         if (!list.length) return "";
         const row = x => `<tr><td><a href="${F.href(F.target("patterns", { ...f, g: x.id }))}">${F.esc(x.name)}</a></td><td class="num" data-sort="${x.devices}">${F.count(x.devices)}</td>
             <td data-sort="${x.covered}">${x.covered ? `${F.count(x.covered)} of ${F.count(x.devices)}` : `<span class="muted">None</span>`}</td>
             <td data-sort="${x.on ? 1 : 0}">${x.on ? `On${x.default ? ` <span class="small muted">by default</span>` : ""}` : `<span class="muted">Off</span>`}</td>
-            <td data-sort="${x.since || 0}">${x.on ? `Learning${x.since ? ` <span class="small muted">since ${F.dateTime(x.since)}</span>` : ""}` : `<span class="muted">--</span>`}</td></tr>`;
+            <td data-sort="${x.since || 0}">${x.on ? `${PT_STAGE[x.stage] || "Learning"}${x.since ? ` <span class="small muted">on since ${F.dateTime(x.since)}</span>` : ""}` : `<span class="muted">--</span>`}</td></tr>`;
         return `<section class="st-box"><div class="st-head"><h2>Replace DAP <span class="small muted">· each group's own allow list in place of Device Active Protect · pick a group to turn it on or off</span></h2></div>
             <div class="pt-table"><table class="cl-table"><thead><tr><th>Group</th><th class="num">Clients</th><th>DAP Protects</th><th>Replace DAP</th><th>Stage</th></tr></thead>
             <tbody>${list.map(row).join("")}</tbody></table></div></section>`;
+    }
+    // A group's allow list (D-1161): what it keeps, the dry run (the
+    // destinations of this period it would have blocked) and its change.
+    function ptAllowList(s, g, rows, changeHtml, blocked, f) {
+        const r = s.replace;
+        if (blocked) return `<ul class="small muted pt-notes"><li>Pick what its allow list keeps on the ${F.go("Allowed", F.target("patterns", { ...f, v: undefined, by: undefined }))} view.</li></ul>`;
+        const kept = rows.filter(x => x.retain), cut = rows.filter(x => !x.retain);
+        const locked = r.stage === "making";
+        const pick = (on, label, tip) => btn("plain", "pt-retain", JSON.stringify([g.id, rows.map(x => x.dest), on]), label, tip);
+        const clients = new Set(cut.flatMap(x => x.devices.map(d => d.mac)));
+        const conns = cut.reduce((t, x) => t + (x.flows || 0), 0);
+        const top = cut.slice().sort((a, b) => (b.last || 0) - (a.last || 0)).slice(0, 15);
+        const dry = !kept.length ? `<li>Tick what it keeps in the <b>Retain</b> column below, or Select All and untick what it doesn't need.</li>`
+            : !cut.length ? `<li><b>Dry run:</b> every destination of this period is kept: nothing would have been blocked.</li>`
+            : `<li><b>Dry run:</b> with only these, ${F.count(cut.length)} destination${cut.length === 1 ? "" : "s"} of this period would have been blocked (${F.count(conns)} connection${conns === 1 ? "" : "s"}, ${F.count(clients.size)} client${clients.size === 1 ? "" : "s"}). Is any of them needed?</li>`;
+        const table = kept.length && cut.length ? `<div class="pt-table"><table class="cl-table"><thead><tr><th>Would Be Blocked</th><th>Clients</th><th class="num">Connections</th><th class="num">Days</th><th>Last</th></tr></thead><tbody>
+            ${top.map(x => `<tr><td>${F.esc(x.dest)}${x.owner ? ` <span class="small muted">· ${F.esc(x.owner)}</span>` : ""}</td><td data-sort="${x.devices.length}">${F.count(x.devices.length)}</td>
+                <td class="num" data-sort="${x.flows}">${F.count(x.flows)}</td><td class="num" data-sort="${x.days}">${F.count(x.days)} of ${F.count(s.days)}</td><td class="nowrap" data-sort="${x.last || 0}">${F.dateTime(x.last)}</td></tr>`).join("")}
+            </tbody></table></div>${cut.length > top.length ? `<div class="small muted">and ${F.count(cut.length - top.length)} more, all in the tables below</div>` : ""}` : "";
+        return `<div class="pt-allow"><h3>Allow List</h3>
+            <ul class="small pt-notes">
+                <li><b>Retained:</b> ${F.count(kept.length)} of ${F.count(rows.length)} destinations of this period${locked ? " (in progress: Not Doing This first, to change it)" : ` · ${pick(true, "Select All", "Keep every destination of this period")} ${pick(false, "Clear All", "Keep none: start again")}`}</li>
+                ${dry}
+                ${r.retain?.unseen?.length ? `<li><b>Kept, not seen this period:</b> ${r.retain.unseen.map(F.esc).join(", ")}</li>` : ""}
+            </ul>${table}${changeHtml}</div>`;
     }
     async function ptAction(action, value) {
         if (action === "pt-mark") {
@@ -8711,6 +8737,13 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const kept = rgFetched.get(PT_CHANGES);
             if (kept) kept.at = 0;   // read again; the rows stay on screen meanwhile
             ptPanel.open = `${group}|${kind}|${way ? "doing" : "marked"}`;
+            return r;
+        }
+        if (action === "pt-retain") {
+            // Retain (D-1161): what the group's allow list keeps; one row, or every row (Select All / Clear All).
+            const [group, dests, on] = JSON.parse(value);
+            const r = await post("/api/internet-patterns/retain", { group, dests, on });
+            if (r && r.ok === false) say(r.error || "That couldn't be saved.");
             return r;
         }
         if (action === "pt-replace") {
@@ -8845,10 +8878,16 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             // ones do (owner, 20 Nov 2026): To Be Blocked / To Be Allowed with the
             // change's Show Me How under them, then Kept. A marked row shows
             // whatever the By choice is.
-            const isMarked = r => r.mark === "allow" || r.mark === "block" || r.doing;
-            const kept = shown.filter(r => r.mark === "keep");
-            const marked = (s.rows || []).filter(r => r.mark !== "keep" && isMarked(r));
-            const live = shown.filter(r => !r.now_allowed && r.mark !== "keep" && !isMarked(r)), now = shown.filter(r => r.now_allowed && r.mark !== "keep" && !isMarked(r));
+            // Replace DAP on (D-1161): the Allowed view's Mark column is Retain, and
+            // marked or kept rows stay in their sections.
+            const retainMode = !!(s.replace?.on && !blocked && !g.pseudo);
+            const isMarked = r => !retainMode && (r.mark === "allow" || r.mark === "block" || r.doing);
+            const isKept = r => !retainMode && r.mark === "keep";
+            const kept = shown.filter(isKept);
+            const marked = (s.rows || []).filter(r => !isKept(r) && isMarked(r));
+            const live = shown.filter(r => !r.now_allowed && !isKept(r) && !isMarked(r)), now = shown.filter(r => r.now_allowed && !isKept(r) && !isMarked(r));
+            const retainCell = r => s.replace.stage === "making" ? (r.retain ? "☑" : "☐")
+                : `<button type="button" class="pt-tick${r.retain ? " on" : ""}" data-view-action="pt-retain" data-value="${F.esc(JSON.stringify([g.id, [r.dest], !r.retain]))}" aria-label="Retain ${F.esc(r.dest)}" data-tip="${r.retain ? "Kept by its allow list: untick to leave it out" : "Tick to keep it in its allow list"}">${r.retain ? "☑" : "☐"}</button>`;
             const view = blocked ? "blocked" : "allowed";
             const markButton = (r, mark, label, tip) => btn("plain", "pt-mark", JSON.stringify([g.id, view, r.dest, r.by, mark]), label, tip);
             const markCell = r => g.pseudo ? `<span class="small muted" title="A change is made for one of your groups: pick the group">pick a group</span>`
@@ -8870,8 +8909,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 <td class="num" data-sort="${r.flows}">${F.count(r.flows)}</td><td class="num nowrap" data-sort="${r.days}">${F.count(r.days)} of ${F.count(s.days)}</td>
                 <td class="nowrap" data-sort="${r.first || 0}">${F.dateTime(r.first)}</td><td class="nowrap" data-sort="${r.last || 0}">${F.dateTime(r.last)}</td>
                 <td class="pt-by" data-sort="${F.esc(r.by)}">${r.now_allowed ? `<span class="small muted">Reached since ${F.dateTime(r.now_allowed)}</span>` : byCell(r)}</td>
-                <td data-sort="${F.esc(r.mark || "")}">${markCell(r)}</td></tr>`;
-            const head = `<thead><tr><th>Destination</th>${one ? "<th>Shared By</th>" : ""}<th>Clients</th><th class="num">${blocked ? "Blocks" : "Connections"}</th><th class="num">Days</th><th>First</th><th>Last</th><th>${blocked ? "Blocked By" : "Allowed By"}</th><th>Mark</th></tr></thead>`;
+                ${retainMode ? `<td data-sort="${r.retain ? 1 : 0}">${retainCell(r)}</td>` : `<td data-sort="${F.esc(r.mark || "")}">${markCell(r)}</td>`}</tr>`;
+            const head = `<thead><tr><th>Destination</th>${one ? "<th>Shared By</th>" : ""}<th>Clients</th><th class="num">${blocked ? "Blocks" : "Connections"}</th><th class="num">Days</th><th>First</th><th>Last</th><th>${blocked ? "Blocked By" : "Allowed By"}</th><th>${retainMode ? "Retain" : "Mark"}</th></tr></thead>`;
             const box = (title, note, rows, under = "") => rows.length || under ? `<section class="st-box"><div class="st-head"><h2>${title} <span class="small muted">· ${note}</span></h2><span class="small muted">${F.count(rows.length)}</span></div>
                 ${rows.length ? `<div class="pt-table"><table class="cl-table pt-rows${one ? " pt-one" : ""}">${head}<tbody>${rows.map(row).join("")}</tbody></table></div>` : ""}${under}</section>` : "";
             const levels = one ? box("All Destinations", "every destination of this group in one table · sort on any column, Shift+click for more", live)
@@ -8884,7 +8923,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                     ${btn("pl-act", "pt-smh", ptKey(g.id, c), ptPanel.open === ptKey(g.id, c) ? "Hide Show Me How" : "Show Me How", "The ways to do it in Firewalla, what else each changes, and the steps")}</div>
                     ${ptPanel.open === ptKey(g.id, c) ? ptShowMeHow(c, g) : ""}`).join("")}
                 <div class="small muted">Nothing changes until you do the steps in Firewalla. Every group's changes are also on ${F.go("Planned Changes", "planned")}, and move to its Done tab by themselves.</div></div>`; };
-            const changes = box(PT_MARK[ownKind][0], `marked to be ${blocked ? "allowed" : "blocked"} · Undo puts a row back · this group's Show Me How is under the table`, marked, changeLines(ownKind))
+            const changes = retainMode ? "" : box(PT_MARK[ownKind][0], `marked to be ${blocked ? "allowed" : "blocked"} · Undo puts a row back · this group's Show Me How is under the table`, marked, changeLines(ownKind))
                 + box(PT_MARK[otherKind][0], `this group's other change · its rows are on the ${F.go(blocked ? "Allowed" : "Blocked", F.target("patterns", { ...f, v: blocked ? undefined : "blocked", by: undefined }))} view`, [], changeLines(otherKind));
             return `<div class="status-view patterns-view">
                 <section class="st-verdict info"><div class="st-verdict-main">
@@ -8895,13 +8934,13 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                         <li>Destinations collected between: ${ptShortDay(Math.max(period.start, s.recorded_since || 0))} - ${ptShortDay(period.kind === "custom" ? period.end - 1 : Date.now() / 1000)}</li>
                     </ul>
                 </div></section>
-                ${s.replace ? ptReplaceBox(s.replace, g) : ""}
+                ${s.replace ? ptReplaceBox(s.replace, g, s.replace.on ? ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f) : "") : ""}
                 <section class="st-box">${controls}
                     <ul class="small muted pt-notes">
                         <li>One row per destination, with the clients that share it.</li>
                         <li><strong>${blocked ? "Blocked By" : "Allowed By"}:</strong> <strong>DAP</strong> (Device Active Protect) · <strong>Admin</strong> (a rule of yours) · ${blocked ? "<strong>Firewalla</strong> (block lists and Firewalla's features)" : "<strong>No Rule</strong> (nothing stopped it)"}</li>
                         <li><strong>Days:</strong> the days it was seen, of the days recorded.</li>
-                        <li><strong>Mark:</strong> ${blocked ? "To Be Allowed" : "To Be Blocked"} or Keep moves a row to the foot of the page. The marked rows are one change, with its Show Me How.</li>
+                        <li>${retainMode ? "<strong>Retain:</strong> tick what the group's allow list keeps; once its list is in, everything else is blocked." : `<strong>Mark:</strong> ${blocked ? "To Be Allowed" : "To Be Blocked"} or Keep moves a row to the foot of the page. The marked rows are one change, with its Show Me How.`}</li>
                         ${s.dap?.since ? `<li><strong>DAP blocks:</strong> ${F.count(s.dap.blocks)} this period, on ${F.count(s.dap.clients)} client${s.dap.clients === 1 ? "" : "s"}. Counted from each client's DAP rule since ${F.dateTime(s.dap.since)} (they leave no flow record).</li>` : ""}
                     </ul></section>
                 ${levels || `<section class="st-box"><div class="muted lt-empty">${blocked ? "Nothing blocked for this group with this choice." : "Nothing recorded for this group with this choice."}</div></section>`}
