@@ -2849,7 +2849,7 @@
         const via = { key: "via", label: "Connected Via", sort: r => r.ap || r.switchName || r.answeredPlace || "~", csv: r => r.ap ? `${r.ap} ${F.band(r.band)} ${r.rssi ?? ""} dBm` : r.switchName ? `${r.switchName} port ${r.port}` : r.answeredPlace || "",
             cell: r => r.ap ? `${F.go(F.esc(r.ap), F.target("wifi", { ap: r.ap }))} · ${F.band(r.band)} · <span class="${signalTone(r.rssi, -60, -70)}">${r.rssi ?? "--"} dBm</span>`
                 : r.switchName ? `${F.go(F.esc(r.switchName), F.target("wired", { switch: r.switchName }))} · port ${F.esc(r.port)}`
-                : r.answeredPlace ? `<span class="muted">${F.esc(r.answeredPlace)}</span>` : `<span class="muted">${r.connection === "unresolved" ? "not resolved" : "--"}</span>` };
+                : r.answeredPlace ? `<span class="muted" data-tip="No Firewalla switch or access point reports this client: this is your answer on Network Assessment">${F.esc(r.answeredPlace)}</span>` : `<span class="muted">${r.connection === "unresolved" ? "not resolved" : "--"}</span>` };
         const data24 = { key: "data", label: "Data, 24 h ↓ / ↑", num: true, desc: true, sort: r => r.data24, csv: r => `${r.down} / ${r.up}`,
             cell: r => r.data24 ? `${F.bytes(r.down)} / ${F.bytes(r.up)}` : `<span class="muted">--</span>` };
         // Reserved: green dot = its address is the reserved one; yellow =

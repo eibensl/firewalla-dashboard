@@ -108,15 +108,16 @@ ASSESSMENT_CHOICES = {
 
 # A client no Firewalla switch or AP reports, placed by your answer: Wired
 # Clients (its Switch column) or WiFi Clients (its Access Point column) list
-# it with the answer (owner, 28 Nov 2026: a client answered "Through a
+# it with the answer, named as the owner asked ("Non-Firewalla Switch",
+# "Non-Firewalla AP"; its hover says it is your answer) (owner, 28 Nov 2026: a client answered "Through a
 # Non-Firewalla Switch or AP" was on no client table; the same for one on
 # another maker's access point). state["answered_places"] = {mac: {answer,
 # connection, label}}. Before 28 Nov "switch" was "Switch or AP": an AP
 # answered then reads as a switch until it is answered again.
-ASSESSMENT_PLACE_WORDS = {"router_port": ("wired", "Router port (your answer)"), "switch": ("wired", "Non-Firewalla switch (your answer)"),
+ASSESSMENT_PLACE_WORDS = {"router_port": ("wired", "Router port (your answer)"), "switch": ("wired", "Non-Firewalla Switch"),
                           "router": ("wired", "Behind another router (your answer)"),
                           "fw_switch": ("wired", "Firewalla switch, port not reported (your answer)"),
-                          "ap": ("wifi", "Non-Firewalla access point (your answer)"),
+                          "ap": ("wifi", "Non-Firewalla AP"),
                           "fw_wifi": ("wifi", "Firewalla Wi-Fi, access point not reported (your answer)")}
 
 
