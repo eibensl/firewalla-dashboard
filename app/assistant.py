@@ -2600,6 +2600,18 @@ def alert_event(st, kind, title, text, now, **more):
         st["pending"].append({"at": now, "kind": kind, "title": title, "text": text, **more})
 
 
+# Once-only emails remember what they sent (a pattern's failure, a port
+# forward or route change): kind -> the list in the alert state.
+ALERT_MAILED_LISTS = {"blockpattern": "bp_mailed", "portforward": "pf_mailed", "route": "route_mailed"}
+
+
+def alert_can_mail(st, now):
+    """Can an email go now: it is set up and today's limit isn't reached. A
+    once-only email isn't queued while it can't (28 Nov 2026: it was marked
+    as sent when queued, then dropped, and never came)."""
+    return digest_mail_settings() is not None and st["per_day"].get(datetime.fromtimestamp(now).strftime("%Y-%m-%d"), 0) < ALERT_DAILY_CAP
+
+
 def alert_open(st, key, kind, title, text, now, since=None):
     if key in st["open"]:
         return
@@ -2729,6 +2741,9 @@ def alert_parts(st, now):
                            f"{part['name']} has not worked since {alert_clock(bad_since[part['name']])}: {part['detail']}.", now, bad_since[part["name"]])
 
 
+ALERT_EQUIPMENT_SETTLE = 240   # seconds after a start before an equipment outage can be called over
+
+
 def alert_equipment(st, now):
     """Equipment Outage (22 Nov 2026): a unit whose one verdict has been
     Outage for 2 minutes, with the reason; and back. Not during an internet
@@ -2736,6 +2751,12 @@ def alert_equipment(st, now):
     verdicts = state.get("equipment_verdicts")
     if verdicts is None:
         return
+    # Just after a start every unit reads Healthy until its checks have failed
+    # for their holds again, and the access points and switches aren't listed
+    # until the controller answers: an outage still going on was emailed as
+    # "back", then as a new outage two minutes later (28 Nov 2026). Nothing is
+    # closed until the dashboard has run for 4 minutes.
+    settled = now - SETTINGS_STARTED_AT >= ALERT_EQUIPMENT_SETTLE
     for uid, v in verdicts.items():
         key = f"equipment:{uid}"
         if v.get("state") == "planned":
@@ -2744,9 +2765,9 @@ def alert_equipment(st, now):
             since = v.get("since") or now
             if now - since >= ALERT_EQUIPMENT_SECONDS:
                 alert_open(st, key, "equipment", f"{v['name']}: outage", f"Since {alert_clock(since)}. {v['sentence']}", now, since)
-        else:
+        elif settled:
             alert_resolve(st, key, f"{v['name']}: back", f"{v['name']} is {v.get('word', 'Healthy').lower()} again after {{span}} (outage since {{since}}).", now)
-    for key in [k for k in st["open"] if k.startswith("equipment:") and k[10:] not in verdicts]:
+    for key in [k for k in st["open"] if k.startswith("equipment:") and k[10:] not in verdicts] if settled else ():
         alert_resolve(st, key, f"{st['open'][key]['title'].split(':')[0]}: no longer watched", "It was removed from the network, or the dashboard restarted; it was in outage from {since} ({span}).", now)
 
 
@@ -2825,6 +2846,8 @@ def alert_blockpatterns(st, now):
     """One email each time a Blocked Internal Traffic Pattern's fix fails
     (D-1104): a try after Resolved - Monitor, or after it was resolved.
     bp_mailed remembers each failure (pattern and when it failed)."""
+    if not alert_can_mail(st, now):
+        return
     for p in (state.get("blocked_patterns") or {}).get("failed_list") or []:
         key = f"{p['id']}@{p['failed_at']}"
         if key in st["bp_mailed"]:
@@ -2833,28 +2856,32 @@ def alert_blockpatterns(st, now):
         fix = f" since your fix at {alert_clock(p['fix_at'])}" if p.get("fix_at") else ""
         alert_event(st, "blockpattern", f"Fix failed: {p['title']}",
                     f"{p['since_fix'] or 'New'} tr{'y' if p['since_fix'] == 1 else 'ies'}{fix}, the last at {alert_clock(p['last_seen'])}. "
-                    "It is marked Fix Failed on Blocked Internal Traffic Patterns, with Ask Claude.", now)
+                    "It is marked Fix Failed on Blocked Internal Traffic Patterns, with Ask Claude.", now, mark=key)
 
 
 def alert_portforwards(st, now):
     """One email for each Port Forwards change (D-1108): a forward added,
     removed or changed, or UPnP / NAT-PMP switched on or off. pf_mailed
     remembers each change sent."""
+    if not alert_can_mail(st, now):
+        return
     for c in (state.get("port_forwards") or {}).get("open_list") or []:
         if c["id"] in st["pf_mailed"]:
             continue
         st["pf_mailed"] = (st["pf_mailed"] + [c["id"]])[-200:]
         alert_event(st, "portforward", "Port forward change" if not c["kind"].startswith("upnp") else "UPnP / NAT-PMP change",
-                    f"{c['text']} Seen {alert_clock(c['at'])}. Acknowledge it on the Port Forwards page if you made it.", now)
+                    f"{c['text']} Seen {alert_clock(c['at'])}. Acknowledge it on the Port Forwards page if you made it.", now, mark=c["id"])
 
 
 def alert_routes(st, now):
     """One email for each Routes change (D-1110). route_mailed remembers each change sent."""
+    if not alert_can_mail(st, now):
+        return
     for c in (state.get("routes") or {}).get("open_list") or []:
         if c["id"] in st["route_mailed"]:
             continue
         st["route_mailed"] = (st["route_mailed"] + [c["id"]])[-200:]
-        alert_event(st, "route", "Route change", f"{c['text']} Seen {alert_clock(c['at'])}. Acknowledge it on the Routes page if you made it.", now)
+        alert_event(st, "route", "Route change", f"{c['text']} Seen {alert_clock(c['at'])}. Acknowledge it on the Routes page if you made it.", now, mark=c["id"])
 
 
 def alert_assessment(st, now):
@@ -2991,6 +3018,11 @@ def alert_send(st, now):
             if e["kind"] == "assessment":
                 st["assessment_mailed"] = [m for m in st["assessment_mailed"] if m not in e.get("marks", ())]
                 st["assessment_mailed_ids"] = [i for i in st["assessment_mailed_ids"] if i not in e.get("ids", ())]
+            elif e["kind"] in ALERT_MAILED_LISTS and e.get("mark") is not None:
+                # The same for a pattern, port forward or route email: queued
+                # again once an email can go (28 Nov 2026).
+                name = ALERT_MAILED_LISTS[e["kind"]]
+                st[name] = [m for m in st[name] if m != e["mark"]]
     alert_live.update(send_fails=0, send_tried_at=0)
     st["pending"] = []
     st.pop("send_error", None)
@@ -3032,7 +3064,7 @@ def alert_worker():
                 if unsaved:
                     unsaved["off"] = st["off"]
                     st = unsaved
-                before = json.dumps([st["open"], st["pending"], st["log"][-1:], st["seen_critical"]], default=str)
+                before = json.dumps([st["open"], st["pending"], st["log"][-1:], st["seen_critical"], st.get("send_error")], default=str)
                 now = time.time()
 
                 def run(check):

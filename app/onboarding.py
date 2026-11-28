@@ -987,7 +987,8 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
         return out
     # First: is this one of your planned clients? (D-1109) Asked while you
     # have planned clients and nothing was answered for this client yet.
-    out["planned"] = {"options": planned, "link": link if link and link.get("pid") else None}
+    out["planned"] = {"options": planned, "link": link if link and link.get("pid") else None,
+                      "said_new": bool(link and link.get("none"))}   # No, It's New was pressed (it can be taken back, 28 Nov 2026)
     if planned and not link:
         out["planned"]["ask"] = True
         out["mode"] = None

@@ -1941,6 +1941,12 @@ def local_history_read_holes(now):
             def done(upto):
                 hole[0] = upto
                 local_history_save_holes()
+            if hole[1] <= now - LOCAL_HISTORY_CATCH_UP_SECONDS:
+                # Older than the router keeps: it can't be read any more (28 Nov
+                # 2026: it was dropped without a word).
+                local_history["holes_lost"] = (local_history.get("holes_lost") or 0) + 1
+                print("Local traffic history: the unread time from", time.strftime("%d %b %H:%M", time.localtime(hole[0])), "to",
+                      time.strftime("%d %b %H:%M", time.localtime(hole[1])), "is older than the router keeps and is left out")
             added += local_history_read(max(hole[0], now - LOCAL_HISTORY_CATCH_UP_SECONDS), hole[1], done)
             local_history["holes"].pop(0)
             local_history_save_holes()

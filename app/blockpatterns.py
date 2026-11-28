@@ -305,6 +305,17 @@ def bp_claude_due(st, now):
     return due
 
 
+def bp_claude_again(pid):
+    """The ask didn't go (no key, the daily limit, an error): the pattern
+    counts as not asked, so it is tried again, within the hourly cap (28 Nov
+    2026: it was marked as asked before the ask, and never tried again)."""
+    with bp_lock:
+        st = bp_load()
+        p = st["patterns"].get(pid)
+        if p and p.pop("claude_asked", None):
+            bp_save(st)
+
+
 def bp_ask_claude(pid):
     """Queue the pattern's own question for the hourly check (D-1104: the
     owner wants Claude to say by itself what each pattern is)."""
@@ -313,8 +324,10 @@ def bp_ask_claude(pid):
         r = api_questions_ask({"kind": "blockpattern", "ref": pid, "text": BP_IDENTIFY})
         if not r.get("ok"):
             print("Blocked patterns: Claude not asked about", pid, r.get("error"))
+            bp_claude_again(pid)
     except Exception as exc:
         print("Blocked patterns: Claude not asked about", pid, exc)
+        bp_claude_again(pid)
 
 
 def bp_summary(st, now):

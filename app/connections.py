@@ -1461,6 +1461,9 @@ def need_changes_drop(need_ids):
             howto_save(st)
 
 
+need_done_looks = {}   # Need -> when this run of the dashboard first saw it done
+
+
 def connections_finish():
     """(owner, 27 Nov 2026, D-1125) A Need in Awaiting Configuration whose rows
     the router all does is gone entirely, once two looks at least a minute
@@ -1476,14 +1479,18 @@ def connections_finish():
         keep = []
         for need in st["needs"]:
             if need["id"] in done:
+                # Both looks in this run of the dashboard (28 Nov 2026: the first
+                # look is kept in the file, so after a restart one look was enough).
+                first = need_done_looks.setdefault(need["id"], data.get("updated_at") or now)
                 if not need.get("done_seen_at"):
                     need["done_seen_at"], changed = data.get("updated_at") or now, True
-                elif now - need["done_seen_at"] >= NEED_FINISH_SECONDS and (data.get("updated_at") or 0) > need["done_seen_at"]:
+                elif now - max(need["done_seen_at"], first) >= NEED_FINISH_SECONDS and (data.get("updated_at") or 0) > max(need["done_seen_at"], first):
                     changed = True
                     finished.append(need["id"])
                     continue
             elif need.get("done_seen_at"):
                 need.pop("done_seen_at")
+                need_done_looks.pop(need["id"], None)
                 changed = True
             keep.append(need)
         if changed:

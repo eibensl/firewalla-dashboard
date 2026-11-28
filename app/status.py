@@ -1880,6 +1880,7 @@ def dashboard_health(now):
                                                          and not (state.get("local_history") or {}).get("holes_error"),
          "detail": (lambda h: f"last read {_ago(now, h.get('read_at'))} · {h.get('last_flows', 0)} flows"
                     + (" · a gap from an earlier outage can't be read yet (given up after a day)" if h.get("holes_error") else "")
+                    + (f" · {h['holes_lost']} gap{'s' if h['holes_lost'] != 1 else ''} given up since the dashboard started" if h.get("holes_lost") else "")
                     if h.get("mode") == "history" else
                     f"using the live stream only (misses about a third) · {h.get('error') or 'starting'}")(state.get("local_history") or {})},
         {"name": "Switch live metrics", "ok": (state.get("switch_fast_metrics_health") or {}).get("healthy") is not False,

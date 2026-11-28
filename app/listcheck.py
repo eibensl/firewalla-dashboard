@@ -277,7 +277,9 @@ def list_check_run(force=True):
     looked like a leftover, and with no lists read every Decline was
     deleted."""
     current = state.get("list_check")
-    if not router_ready() or not state.get("devices") or not msp["lists"]:
+    # (No lists at all, read from the MSP since the start, is an answer: the
+    # findings about lists that are gone must go, 28 Nov 2026.)
+    if not router_ready() or not state.get("devices") or not (msp["lists"] or msp.get("lists_at")):
         return current or {"at": time.time(), "items": [], "open": 0, "newest_at": 0}
     items = list_check_build()
     now = time.time()

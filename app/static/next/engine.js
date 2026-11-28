@@ -247,7 +247,10 @@
             // page is measured: measured first, the new map is drawn
             // undimmed and fades again at every redraw (a strobe).
             refreshTip();
-            c.querySelectorAll("table").forEach(applyWidths);   // a redraw drops the widths you set: put them back
+            // A redraw puts the rows back in the page's own order and drops the widths you set: filter, sort and size
+            // every table again, now (28 Nov 2026: this was left to the watcher for added and removed parts, which a
+            // redraw that changed only text never woke, so a sorted table could stay in page order).
+            sortAll();
             fitToScreen(); // before restoring scroll positions: a box only scrolls once it has its height
             scrolls.forEach(([key, top, left]) => {
                 const el = c.querySelector(`[data-keep-scroll="${key}"]`);

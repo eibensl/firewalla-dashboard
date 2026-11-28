@@ -3521,23 +3521,26 @@
         const sel = e.target.closest?.("select.gear-pick");
         if (!sel) return;
         const unit = sel.dataset.unit, again = () => { window.FirewallaDashboard?.state?.sources?.forEach(x => { x.at = 0; }); window.FirewallaDashboard?.refresh?.(); };
+        // Nothing was saved: the dropdown shows the picture in use again (28 Nov 2026: it stayed on "Your Own Photo…";
+        // the page's HTML is the same, so the redraw doesn't touch it).
+        const back = () => { const was = [...sel.options].find(o => o.defaultSelected); if (was) sel.value = was.value; again(); };
         if (sel.value !== "photo") {
             const r = await post("/api/gear-pictures/pick", { unit, art: sel.value });
-            if (!r.ok) say(r.error || "Couldn't save that.");
+            if (!r.ok) { say(r.error || "Couldn't save that."); back(); return; }
             again();
             return;
         }
         const input = Object.assign(document.createElement("input"), { type: "file", accept: "image/jpeg,image/png,image/webp" });
         input.addEventListener("change", async () => {
             const file = input.files?.[0];
-            if (!file) { again(); return; }
+            if (!file) { back(); return; }
             let data;
-            try { data = await gearPhotoData(file); } catch { say("That file can't be read as a picture."); again(); return; }
+            try { data = await gearPhotoData(file); } catch { say("That file can't be read as a picture."); back(); return; }
             const r = await post("/api/gear-pictures/photo", { unit, data });
-            if (!r.ok) say(r.error || "Couldn't save the photo.");
+            if (!r.ok) { say(r.error || "Couldn't save the photo."); back(); return; }
             again();
         });
-        input.addEventListener("cancel", again);
+        input.addEventListener("cancel", back);
         input.click();
     });
     async function asOffer(choice) {
@@ -3850,7 +3853,9 @@
                 const head = `<div class="st-head"><h2>Onboard ${F.esc(p.client.name)}</h2><a href="#" class="pl-close" data-view-action="ob-pick" data-value="">✕ Close</a></div>`;
                 const link = p.planned?.link;
                 const linkLine = link ? `<div class="small good">This is your planned client <b>${F.esc(link.name)}</b>: its name, details and ${F.count(link.needs)} Need${link.needs === 1 ? "" : "s"} came with it.
-                    ${btn("plain", "ob-planned", "undo", "Not This One", `${link.name} goes back to Planned Clients with its Needs`)}</div>` : "";
+                    ${btn("plain", "ob-planned", "undo", "Not This One", `${link.name} goes back to Planned Clients with its Needs`)}</div>`
+                    : p.planned?.said_new && (p.planned.options || []).length ? `<div class="small muted">You said this is a new client, not one you planned.
+                    ${btn("plain", "ob-planned", "undo", "Pick a Planned Client After All", "Asks again which of your planned clients this is")}</div>` : "";
                 const nameBox = `<div class="hw-form"><label class="small">Name <input class="hw-port" data-view-search="name" value="${F.esc(f.name || p.name)}" placeholder="${F.esc(p.client.name)}"></label></div>`;
                 const how = `<div class="hw-ask"><b>How should it get its access?</b>
                     <span class="hw-seg"><button type="button" class="${p.mode === "mirror" ? "on-g" : ""}" data-view-action="ob-mode" data-value="mirror">Mirror Another Client</button><button type="button" class="${p.mode === "scratch" ? "on-g" : ""}" data-view-action="ob-mode" data-value="scratch">Start From Scratch</button></span></div>

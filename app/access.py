@@ -1022,20 +1022,39 @@ def access_test_refs(text):
     return [r[:80] for r in str(text or "").split(",") if r][:300]
 
 
-def access_test_seen(pairs, port):
+def howto_suffix_spans(suffix):
+    """A list-line suffix as what it asks for: ",tcp:445,8000-8100;udp:137" ->
+    [("tcp", 445, 445), ("tcp", 8000, 8100), ("udp", 137, 137)]; [] for every port."""
+    out = []
+    for end in howto_suffix_ends(suffix) if ":" in (suffix or "") else []:
+        proto, _, numbers = end.lstrip(",").partition(":")
+        for part in numbers.split(","):
+            low, _, high = part.partition("-")
+            if low.isdigit() and (high or low).isdigit():
+                out.append((proto, int(low), int(high or low)))
+    return out
+
+
+def access_test_seen(pairs, port, spans=None):
     """Connections in the last 24 hours per (from, to): {allowed, blocked,
     bytes (of the allowed ones)}, on the port tested (all ports when none
-    is). "summary": the allowed ones are only the router's summary of
-    blocked tries (access_summary_only)."""
+    is). spans: every port asked for ([(protocol, low, high)], from
+    howto_suffix_spans; 28 Nov 2026: only the first port of a list was
+    counted, so traffic on the others showed as none). "summary": the
+    allowed ones are only the router's summary of blocked tries
+    (access_summary_only)."""
     want = {(a, b) for a, b in pairs}
     out = {}
     proto, number = port if isinstance(port, tuple) else (None, None)
     for src, dst, outcome, protocol, p, flows, records, size, _last, _allowed_by, _blocked_by in access_local_rows(24):
         if (src, dst) not in want:
             continue
-        if proto and str(protocol).lower() != proto:
+        if spans:
+            if not (str(p).isdigit() and any(sp == str(protocol).lower() and low <= int(p) <= high for sp, low, high in spans)):
+                continue
+        elif proto and str(protocol).lower() != proto:
             continue
-        if isinstance(number, int) and str(p) != str(number):
+        elif isinstance(number, int) and str(p) != str(number):
             continue
         x = out.setdefault((src, dst), {"allowed": 0, "blocked": 0, "unanswered": 0, "bytes": 0, "records": 0})
         if outcome in ("allowed", "blocked", "unanswered"):
@@ -1073,7 +1092,7 @@ def api_access_test(a: str = "", b: str = "", dir: str = "ab", proto: str = "any
     rules = access_local_rules()
     iso = access_isolated()
     expect = "blocked" if expect in ("blocked", "block") else "allowed"
-    check, _, words = howto_port(proto, port)
+    check, suffix, words = howto_port(proto, port)
     # Each side in name order (owner, 20 Nov 2026: the Every Pair grid sorted both ways).
     by_name = lambda xs: sorted(xs, key=lambda s: s["name"].lower())
     srcs, _, a_picked = howto_expand(access_test_refs(a), sides, groups)
@@ -1091,10 +1110,15 @@ def api_access_test(a: str = "", b: str = "", dir: str = "ab", proto: str = "any
                 pairs.append((w, x, y) if w == "ab" else (w, y, x))
     cut = len(pairs) > ACCESS_TEST_MAX_PAIRS
     pairs = pairs[:ACCESS_TEST_MAX_PAIRS]
-    seen = access_test_seen([(f["mac"], t["mac"]) for _, f, t in pairs], check)
+    seen = access_test_seen([(f["mac"], t["mac"]) for _, f, t in pairs], check, howto_suffix_spans(suffix))
+    # Every port asked for, as the plan above the grid tries them (28 Nov 2026:
+    # a list of ports was judged on its first one only): a pair passes when
+    # every one is as expected; else the first that isn't is shown.
+    probes = howto_asked_probes(check, suffix, expect, rules)
     out = []
     for w, f, t in pairs:
-        r = check_local_access(f, t, groups, rules, port=check, isolated=iso)
+        tried = [check_local_access(f, t, groups, rules, port=p, isolated=iso) for p in probes]
+        r = next((x for x in tried if x["verdict"] != expect), tried[0])
         n = seen.get((f["mac"], t["mac"])) or {"allowed": 0, "blocked": 0}
         out.append({"way": w, "from": {"mac": f["mac"], "name": f["name"]}, "to": {"mac": t["mac"], "name": t["name"]},
                     "a": f["mac"] if w == "ab" else t["mac"], "b": t["mac"] if w == "ab" else f["mac"],
@@ -4240,7 +4264,9 @@ def howto_seen(watch):
     if kind == "group_gone":   # Client Offboarding: an empty group deleted (D-1109)
         return not any(str(g.get("id")) == str(watch["group"]) for g in (state.get("groups") or {}).get("groups") or [])
     if kind == "list_gone":   # Client Offboarding: a target list only that group used, deleted (D-1109)
-        return str(watch["id"]) not in msp["lists"]
+        # Only once your lists are known: read from the MSP since the start, or kept
+        # from before (28 Nov 2026: with none read yet every list looked deleted).
+        return bool(msp["lists"] or msp.get("lists_at")) and str(watch["id"]) not in msp["lists"]
     return False
 
 
@@ -4296,7 +4322,7 @@ def howto_mark_done():
     return out
 
 
-def howto_traffic(plan, check):
+def howto_traffic(plan, check, suffix=""):
     """Traffic Seen for each Today row (owner, 22 Nov 2026: the Access Test
     folded into Show Me How): of its pairs, how many the router's recorded
     traffic in 24 hours (on the ports asked for) agrees with, how many had
@@ -4307,7 +4333,7 @@ def howto_traffic(plan, check):
     if not plan or plan.get("error"):
         return plan
     pairs = {p for d in plan["directions"] for t in d["today"] for p in t.get("_pairs") or []}
-    seen = access_test_seen(list(pairs), check) if pairs else {}
+    seen = access_test_seen(list(pairs), check, howto_suffix_spans(suffix)) if pairs else {}
     directions = []
     for d in plan["directions"]:
         today = []
@@ -4336,7 +4362,7 @@ def api_howto_page(act: str = None, a: str = None, b: str = None, proto: str = N
     """The pickers' lists, your changes in progress, and (with a and b) the plan."""
     try:
         plan = howto_plan(act, a, b, proto, port, both in ("1", "true", "on"), (let or "")[:60000]) if a and b else None
-        plan = howto_traffic(plan, howto_port(proto, port)[0])
+        plan = howto_traffic(plan, *howto_port(proto, port)[:2])
     except Exception as exc:
         plan = {"error": public_error("Show Me How", exc)}
     # Finished changes leave the list (15 Nov 2026): one from a Policy card
