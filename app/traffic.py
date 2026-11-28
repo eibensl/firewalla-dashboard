@@ -1446,7 +1446,11 @@ def alarms_page_build(now=None):
     peers = {p.get("name") for ps in (state.get("vpn_peers") or {}).values() for p in ps or []}
     vendors = {str(d.get("mac") or "").upper(): d.get("vendor") for d in state.get("devices") or []}
     wans = (state.get("internet") or {}).get("wans") or {}
-    wans_down = bool(wans) and not any(w.get("ready") for w in wans.values())
+    # No WAN is up only when the router says so of every one, once it has been
+    # read since the start (owner, 27 Nov 2026, D-1130: right after a restart a
+    # WAN's ready was still blank, counted as down, so a Dual WAN alarm turned
+    # critical, skipped your Dismiss and Mark Normal, and Alarms went red for a minute).
+    wans_down = router_ready() and bool(wans) and all(w.get("ready") is False for w in wans.values())
     week = [a for a in alarms if now - (a.get("ts") or 0) < 7 * 86400]
     alike = Counter(alarm_pattern(a) for a in week)
     rows = []
