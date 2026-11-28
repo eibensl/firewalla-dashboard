@@ -53,7 +53,7 @@ from fastapi.responses import FileResponse, Response
 
 from core import Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, state
 from flows import local_history_fetch
-from router import feature_settings
+from router import access_device_protect, feature_settings
 
 ASSESSMENT_FILE = os.environ.get("FIREWALLA_ASSESSMENT_FILE", "/data/assessment.json")
 ASSESSMENT_EVERY = 60                  # seconds between looks
@@ -347,6 +347,8 @@ def assessment_findings(st, clients, now):
       gear_hidden   clients behind another router: no rule per client.
       unenforceable a rule of yours that names a client behind another
                     router: Firewalla can't tell that client's traffic apart.
+      protect_lost  a client Firewalla stopped protecting with Device Active
+                    Protect, on a network it is on for (D-1157).
     Then the rules analysis (rulecheck.py, 26 Nov 2026): rules that never
     work between clients on one network, Allowed Devices / VqLAN / Isolation
     on shared non-Firewalla gear, overridden rules, Allow against Block,
@@ -444,6 +446,54 @@ def assessment_findings(st, clients, now):
                  "If it isn't: in the Firewalla app, delete the port forward (Network Manager › Port Forwarding)",
                  "Check this page again: this goes once the forward can be reached or is gone"],
                 f"{m['to_mac'] or m['to_ip']}:{m.get('to_port') or m['port']}:{','.join(b['pid'] for b in full)}")
+    # A client that lost Device Active Protect (owner, 28 Nov 2026, D-1157:
+    # a test port forward to a smart speaker was followed by Firewalla calling it
+    # "an ineligible device" and removing its two protection rules; nothing
+    # said so). Only on a network Device Active Protect is on for (the owner's
+    # condition): one where another client is protected now. "Lost" = it was
+    # seen protected before (kept in st["protect"]), or the change history
+    # shows its protection rule removed. Not the clients Firewalla never
+    # protected (phones, PCs, its own equipment, ones that always did too
+    # much), and not one you turned it off for yourself.
+    from access import msp_changes_load
+    from onboarding import OB_DAP_PROTECTED
+    protect_state = lambda m: str((access_device_protect.get(m) or {}).get("state") or "").lower()
+    covered = {s.get("network") for m, s in sides.items() if s.get("network") and protect_state(m) in OB_DAP_PROTECTED}
+    removed = [e for e in msp_changes_load() if " removed: " in str(e.get("text")) and "dap_" in str(e.get("text"))]
+    kept = st.setdefault("protect", {})
+    for mac, s in sides.items():
+        now_ = protect_state(mac)
+        if now_ in OB_DAP_PROTECTED:
+            kept[mac] = {"at": now}
+            continue
+        if now_ != "not_applicable":
+            kept.pop(mac, None)
+            continue
+        rec = kept.get(mac)
+        if rec is None:
+            at = max((e.get("at") or 0 for e in removed if mac in (e.get("macs") or [])), default=0)
+            if not at:
+                continue
+            rec = kept[mac] = {"at": at, "lost_at": at}
+        rec.setdefault("lost_at", now)
+        if s.get("network") not in covered:
+            continue
+        reason = str((access_device_protect.get(mac) or {}).get("reason") or "").strip()
+        since = time.strftime("%d %b %H:%M", time.localtime(rec["lost_at"]))
+        add(f"protect|{mac}", "protect_lost", "warn", f"{s['name']} lost Device Active Protect",
+            [["Client", f"{s['name']} on {s.get('network_name') or 'its network'}"],
+             ["Since", since],
+             ["Firewalla's Reason", reason or "none given"],
+             ["Why It Matters", "Device Active Protect held this client to the destinations it had learned and blocked the rest. "
+                                "Without it only your own rules limit it. Firewalla took it away by itself; the other clients on this network keep theirs."],
+             ["What To Do", "Look at what changed for this client just before, undo it if it isn't needed, and see whether Firewalla protects it again."]],
+            [f"In the Firewalla app, open {s['name']} and look at Device Active Protect: it shows whether the client is eligible",
+             "Think back to what changed for it just before: a port forward to it, a new rule on it, or new things it started to reach. Undo it if it isn't needed",
+             "Firewalla decides by itself whether a client qualifies; if it stays ineligible, your own rules for its group are what protect it",
+             "This goes once Firewalla protects it again; Decline if you accept it as it is"],
+            f"{mac}:{int(rec['lost_at'])}")
+    for mac in [m for m in kept if m not in sides]:
+        del kept[mac]
     # The 7-day tier (trafficcheck.py, D-1088): only once a full week of traffic is recorded.
     # A week of rows is read every 10 minutes, not at every look.
     # A failed read keeps the last result and waits the same 10 minutes: the
@@ -469,7 +519,7 @@ def assessment_findings(st, clients, now):
     st["traffic"] = {"ready": found is not None, "days": assessment_traffic["days"], "at": assessment_traffic["at"]}
     for f in found or []:
         add(f["id"], f["kind"], f["tone"], f["title"], f["facts"], f["steps"], f["sig"])
-    kinds = ("gear_hidden", "gear_partial", "unenforceable", "forward_blocked", "contradiction", "overridden", "never_same_network",
+    kinds = ("gear_hidden", "gear_partial", "unenforceable", "forward_blocked", "protect_lost", "contradiction", "overridden", "never_same_network",
              "group_to_group", "never_partial", "duplicate", *TRAFFIC_ORDER, "unused")
     out.sort(key=lambda x: (x["declined"] is not None, kinds.index(x["kind"]), x["title"]))
     # A finding that goes keeps its first-seen time for a day: one that comes

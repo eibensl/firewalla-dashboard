@@ -3623,7 +3623,7 @@
             // Findings (D-1072, the ones that need no traffic history; owner, 25 Nov 2026: right after
             // Questions): one box per job, as List Check's (D-1062), with Decline (D-1063).
             // List Check's own findings: one line each, done on Target Lists.
-            const AS_KIND = { gear_partial: "NON-FIREWALLA GEAR", gear_hidden: "BEHIND ANOTHER ROUTER", unenforceable: "RULE CAN'T WORK", forward_blocked: "FORWARD BLOCKED",
+            const AS_KIND = { gear_partial: "NON-FIREWALLA GEAR", gear_hidden: "BEHIND ANOTHER ROUTER", unenforceable: "RULE CAN'T WORK", forward_blocked: "FORWARD BLOCKED", protect_lost: "PROTECTION LOST",
                 never_same_network: "NEVER WORKS", never_partial: "SHARED GEAR", overridden: "OVERRIDDEN", contradiction: "ALLOW AGAINST BLOCK",
                 duplicate: "DUPLICATE", group_to_group: "NOT SUPPORTED", unused: "UNUSED", keeps_blocked: "KEEPS GETTING BLOCKED" };
             const finds = a.findings || [], fToDo = finds.filter(x => !x.declined), fNo = finds.filter(x => x.declined), lcs = a.list_check || [], ous = a.open_unused || [];
