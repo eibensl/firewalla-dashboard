@@ -1512,6 +1512,13 @@ def publish_normalized_policy_rules(
 #   rules      rules that name the group (applies on it or match it)
 # ============================================================
 
+def dap_turned_off(rules):
+    """Clients whose own DAP Block rule is turned off (and none on)."""
+    dap = [r for r in rules if r.get("purpose") == "dap" and r.get("action") == "block"]
+    on = {str(r.get("target") or "").upper() for r in dap if r.get("disabled") is not True}
+    return {str(r.get("target") or "").upper() for r in dap if r.get("disabled") is True} - on
+
+
 def publish_groups(system_data, now):
     system_data = system_data if isinstance(system_data, dict) else {}
     raw_groups = system_data.get("tags") or {}
@@ -1527,6 +1534,12 @@ def publish_groups(system_data, now):
         if isinstance(dap, dict):
             protect[str(host["mac"]).upper()] = {"state": dap.get("state"), "local": dap.get("localAclState"),
                                                  "reason": dap.get("reason")}
+    # Turn Off DAP on This Device pauses the client's DAP Block rule and leaves
+    # its DAP state "active" (owner, 28 Nov 2026: all 31 of G14 turned off in
+    # the app and on the MSP; every page still said DAP was on): such a client
+    # is "disabled" here, for every page.
+    for mac in dap_turned_off((state.get("policy_rules") or {}).get("rules") or []):
+        protect[mac] = {**(protect.get(mac) or {}), "state": "disabled", "reason": "Turned off on this device (its DAP rule is off)", "by_you": True}
     replace_contents(access_device_protect, protect)
     rules = (state.get("policy_rules") or {}).get("rules") or []
     groups = []
