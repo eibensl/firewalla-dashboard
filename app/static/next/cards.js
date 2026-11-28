@@ -2783,7 +2783,7 @@
         { id: "violations", label: "Violations", icon: "warning", view: "violations", subtitle: "Traffic that broke a rule you already have · what the router did and which rule won · last 7 days" },
         { id: "decided", label: "Decided", icon: "check-list", view: "decided", subtitle: "Every Policy decision, newest first · why it was decided, what was done in Firewalla, the conversation with Claude · never reopened" },
         { id: "allowed", label: "Allowed Connections", icon: "exchange", view: "allowed", subtitle: "Which of your clients really talk to each other, and the router lets through · each pair with its ports and who starts each · from traffic seen, kept a year · for what the rules would allow, see Show Me How" },
-        { id: "planned", label: "Planned Changes", icon: "clipboard", view: "planned", subtitle: "What should change · your Needs in your own words, new clients, and Policy decisions waiting for your rules to change" },
+        { id: "planned", label: "Planned Changes", icon: "clipboard", view: "planned", subtitle: "What should change · your Needs in your own words, and the changes waiting for your Firewalla rules" },
         { id: "alarms", label: "Alarms", icon: "bell", view: "alarms", subtitle: "Firewalla alarms from your MSP · last 30 days · read only" },
         { id: "outbound", label: "Outbound Review", icon: "upload-cloud", view: "outbound", subtitle: "Your clients' internet traffic · threat lists, Device Active Protect blocks, new behaviour · assessed for you" },
         { id: "internet", label: "Internet", icon: "cloud", view: "internet", subtitle: "Both WANs, and what the internet does to you · uptime 7 days, speed tests, inbound traffic 24 hours" },
