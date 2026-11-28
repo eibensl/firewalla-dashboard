@@ -1525,20 +1525,26 @@ def publish_groups(system_data, now):
     if isinstance(raw_groups, list):
         raw_groups = {str(g.get("uid")): g for g in raw_groups if isinstance(g, dict)}
     members, protect = {}, {}
+    turned_off = set()   # Turn Off DAP on This Device: policy.dapAdmin.state false
     for host in system_data.get("hosts") or []:
         if not isinstance(host, dict) or not host.get("mac"):
             continue
+        admin = (host.get("policy") or {}).get("dapAdmin")
+        if isinstance(admin, dict) and admin.get("state") is False:
+            turned_off.add(str(host["mac"]).upper())
         for tag in host.get("tags") or (host.get("policy") or {}).get("tags") or []:
             members.setdefault(str(tag), []).append(str(host["mac"]).upper())
         dap = (host.get("policy") or {}).get("dap")
         if isinstance(dap, dict):
             protect[str(host["mac"]).upper()] = {"state": dap.get("state"), "local": dap.get("localAclState"),
                                                  "reason": dap.get("reason")}
-    # Turn Off DAP on This Device pauses the client's DAP Block rule and leaves
-    # its DAP state "active" (owner, 28 Nov 2026: all 31 of G14 turned off in
-    # the app and on the MSP; every page still said DAP was on): such a client
-    # is "disabled" here, for every page.
-    for mac in dap_turned_off((state.get("policy_rules") or {}).get("rules") or []):
+    # Turn Off DAP on This Device sets the client's policy.dapAdmin to
+    # {"state": false} and leaves its DAP state as it was ("active", or
+    # "learning" for a client DAP was still learning, which has no DAP rules);
+    # a client that had rules also gets them paused (owner, 28 Nov 2026: G14,
+    # G13 and G24 turned off in the app; every page still said DAP was on).
+    # Such a client is "disabled" here, for every page.
+    for mac in turned_off | dap_turned_off((state.get("policy_rules") or {}).get("rules") or []):
         # Its local part too (the Access Check read "local active" as DAP maybe holding the client to its learned devices).
         protect[mac] = {**(protect.get(mac) or {}), "state": "disabled", "local": "disabled",
                         "reason": "Turned off on this device (its DAP rule is off)", "by_you": True}
