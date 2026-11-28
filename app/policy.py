@@ -619,7 +619,7 @@ def policy_build(now=None):
     # An item already in Review or Violations for such tries goes (unless a
     # rule change was chosen for it) once no other blocked tries are left for
     # it. Its allowed traffic doesn't keep it (owner, 22 Nov 2026: Echo Master
-    # Bedroom -> Fan Kasa Office stayed a violation, its 2 tries listed a
+    # Bedroom -> Fan Kasa Study stayed a violation, its 2 tries listed a
     # minute before the fan was missing, because 441 tries got through).
     for item_key, record in list(st["items"].items()):
         parts = item_key.split("|")
@@ -1264,7 +1264,7 @@ def policy_review_units(data, now, traffic=None):
             t.update(last.get(k) or {})
         # Tries the router couldn't deliver (the device off or off the
         # network): nothing for an Allow (23 Nov 2026: four Echo → Fan Kasa
-        # Office cards reopened for the fan's nightly power cut), blocked
+        # Study cards reopened for the fan's nightly power cut), blocked
         # tries for a Block.
         unreached = t.pop("unreached", 0)
         if (c.get("decision") or {}).get("intent") != "allow" and unreached:
@@ -1718,7 +1718,7 @@ def policy_ips_placed(found, src_mac, dst_mac, sides):
     """[source addresses, dest addresses, crossed]: each address the router
     recorded, put with the device it belongs to. The router's record can pair
     them the other way round from the devices (owner, 22 Nov 2026: NAS ->
-    PC B TCP 445 blocked, recorded with the PC's 192.168.6.51 as the
+    PC B TCP 445 blocked, recorded with the PC's 192.168.2.51 as the
     source): crossed = True then, and which side started it is in doubt."""
     def known(mac):
         x = sides.get(mac) or {}

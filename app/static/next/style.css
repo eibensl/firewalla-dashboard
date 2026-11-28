@@ -2653,7 +2653,7 @@ a.st-cause { text-decoration: underline; text-underline-offset: 3px; }
 .ov-grid .ov-tp { margin: 0; display: flex; flex-direction: column; }
 .ov-grid .ov-tp .st-head h2 { font-size: var(--fs-body); }
 /* Status internet row (22 Nov 2026): the Internet box, then WAN 1 and
-   Spectrum side by side (narrower) with Throughput under both. */
+   WAN 2 side by side (narrower) with Throughput under both. */
 .st-row.st-net { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); align-items: stretch; }
 .st-wans-col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .st-wans2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }

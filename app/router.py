@@ -2248,7 +2248,7 @@ def vpn_client_sites(system_data):
     (one list per kind: awgvpnClientProfiles, wgvpnClientProfiles,
     ovpnClientProfiles, ...) whose settings.subtype is "s2s". Seen on the
     cabin's Gold Plus 21 Nov 2026: type "amneziawg", status true while up,
-    settings.serverBoxName, serverMonitoredNetworks {name: "192.168.6.1/24"},
+    settings.serverBoxName, serverMonitoredNetworks {name: "192.168.2.1/24"},
     serverDDNS + serverVPNPort."""
     sites = []
     for key, profiles in system_data.items():

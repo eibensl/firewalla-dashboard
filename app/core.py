@@ -128,7 +128,7 @@ INTERFACE_METADATA = load_interface_metadata()
 
 
 def subnet_of(address):
-    """'192.168.5.1/24' -> '192.168.5.0/24' (None if not an IPv4 subnet)."""
+    """'192.168.1.1/24' -> '192.168.1.0/24' (None if not an IPv4 subnet)."""
     if isinstance(address, list):
         address = address[0] if address else None
     try:
@@ -138,7 +138,7 @@ def subnet_of(address):
 
 
 def address_of(address):
-    """'192.168.5.1/24' -> '192.168.5.1' (the router's own address there)."""
+    """'192.168.1.1/24' -> '192.168.1.1' (the router's own address there)."""
     if isinstance(address, list):
         address = address[0] if address else None
     try:

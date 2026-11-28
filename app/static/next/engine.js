@@ -1513,7 +1513,7 @@
     // IP Mask (owner, 21 Nov 2026): a switch at the foot of the menu, for
     // pictures to pass on. While it is on, every IPv4 address shown anywhere
     // (pages, pop-ups, hover details) reads with its last three parts as 0
-    // (192.168.5.20 is shown as 192.0.0.0). Only the words on screen change:
+    // (192.168.1.20 is shown as 192.0.0.0). Only the words on screen change:
     // links, filters, boxes you type in and exports keep the real address.
     // Remembered per browser; ?mask=1 in the address turns it on for one
     // visit (the manual's picture tool).
@@ -1545,7 +1545,7 @@
         const apply = () => {
             button.classList.toggle("on", on);
             button.setAttribute("aria-checked", String(on));
-            button.title = on ? "IP addresses are masked on screen (192.0.0.0). Click to show them again." : "Mask every IP address on screen (192.168.5.20 shows as 192.0.0.0), for a picture to pass on";
+            button.title = on ? "IP addresses are masked on screen (192.0.0.0). Click to show them again." : "Mask every IP address on screen (192.168.1.20 shows as 192.0.0.0), for a picture to pass on";
             button.innerHTML = `${navIcon("mask")}<span class="nav-label">IP Mask</span><span class="hw-switch${on ? " on" : ""}"><span class="knob"></span></span>`;
             if (on) { maskAll(document.body); watcher.observe(document.body, { subtree: true, childList: true, characterData: true }); }
         };

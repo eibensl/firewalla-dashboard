@@ -2048,7 +2048,7 @@ def howto_fit(parts, joiner=" + ", tail="", prefix=""):
 
 def howto_list_name(units, dsts, words):
     """The name a group-of-their-own list starts from: what it holds,
-    "Printer Office TCP 631,443" (howto_own_group_fix adds whose)."""
+    "Printer Study TCP 631,443" (howto_own_group_fix adds whose)."""
     b = dsts[0]["name"] if len(dsts) == 1 else f"{len(dsts)} clients"
     return howto_fit([b], tail=words)
 
@@ -2313,7 +2313,7 @@ def howto_lines_without(targets, ips, proto, asked):
 
 def howto_spare_list(ips, suffix):
     """One of your lists that no rule uses, holding exactly the devices this
-    change targets (owner, 17 Nov 2026: an unused "Printer Canon Office"
+    change targets (owner, 17 Nov 2026: an unused "Printer Canon Study"
     list sat there while Show Me How said to make a new one): (list id,
     list, "as_is") when its lines already have these ports, (id, list,
     "edit") when they must change to these ports. A list a rule uses has an
@@ -2502,7 +2502,7 @@ def howto_group_copies(olds, groups, new_name, ref, moving, skip_far=frozenset()
 
 def howto_id(x):
     """A client as a step names it when it is to be picked from a list: its
-    name and address, "Phone B .10 (192.168.10.25)" (owner, 23 Nov
+    name and address, "Phone B .10 (192.168.3.25)" (owner, 23 Nov
     2026: Phone A was put in Phone B's group; the names are close)."""
     return f"{x['name']} ({x['ip']})" if x.get("ip") else x["name"]
 
@@ -3064,7 +3064,7 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                 # HA node's own line stays in the list while it is at .254).
                 ips = {ip for t in targets for ip in (t.get("ips") or [t.get("ip")]) + howto_reserved(t["mac"]) if ip}
                 # Only the ports asked for leave a line that names several (owner,
-                # 23 Nov 2026, D-921: "192.168.5.254,tcp:7575,8180" was removed
+                # 23 Nov 2026, D-921: "192.168.1.254,tcp:7575,8180" was removed
                 # whole to close 8180, taking 7575 away too): howto_lines_without.
                 asked = howto_asked_set(port, suffix)
                 keep_lines, edits = howto_lines_without(tl.get("targets"), ips, port[0] if port else None, asked)

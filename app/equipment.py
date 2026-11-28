@@ -293,8 +293,8 @@ def wifi_status_worker():
                 # non-uplink Ethernet interface.
                 #
                 # Example:
-                # Media Room eth1 -> Switch X uplink
-                # Media Room eth0 -> downstream AP7 Bedroom
+                # Den eth1 -> Switch X uplink
+                # Den eth0 -> downstream AP7 Bedroom
                 # --------------------------------------------
 
                 downstream_aps = []
@@ -368,8 +368,8 @@ def wifi_status_worker():
                 # A switch heard on the uplink port wins over an AP heard
                 # there too: on a shared segment (a powerline network or an
                 # unmanaged switch) the AP hears both, in no fixed order
-                # (19 Nov 2026: AP7 Sm Garage flipped between Switch X #3
-                # and Lg Garage).
+                # (19 Nov 2026: AP7 Sm Shop flipped between Switch X #3
+                # and Lg Shop).
                 for entry in sorted(matching_lldp_entries,
                                     key=lambda e: normalize_identifier(e.get("chassis_id")) not in switch_ids_by_normalized_id):
 
@@ -553,11 +553,11 @@ def wifi_status_worker():
                     "mesh_tx_rate": (mesh_tx_rate),
                     "radio_settings": (radio_settings),
                     # What the Firewalla app has set for each band (owner, 23 Nov
-                    # 2026: the app showed Lg Garage on 37 while it broadcast on
+                    # 2026: the app showed Lg Shop on 37 while it broadcast on
                     # 165): channel, power and width as configured, unchanged
                     # (automatic shows as the router sends it).
                     # Backhaul Mode (D-996, the owner's flip test on AP7
-                    # Office 24 Nov 2026): meshMode "auto" = Automatic,
+                    # Study 24 Nov 2026): meshMode "auto" = Automatic,
                     # "legacy_controller" = Wired Only.
                     "backhaul_mode": {"auto": "automatic", "legacy_controller": "wired_only"}.get(sys_config.get("meshMode"), sys_config.get("meshMode")),
                     "radio_config": {b: {"channel": channel_config.get(b), "power": power_config.get(b), "width": width_config.get(b)}
@@ -578,8 +578,8 @@ def wifi_status_worker():
             # ------------------------------------------------
             # AP behind AP only when the cable is real (owner, 19 Nov 2026):
             # an AP named as upstream must have a live cable on a port other
-            # than its own uplink (Media Room eth0 -> Bedroom). Without one (Sm
-            # Garage "on" Lg Garage, whose eth0 is unplugged: each is on its
+            # than its own uplink (Den eth0 -> Bedroom). Without one (Sm
+            # Shop "on" Lg Shop, whose eth0 is unplugged: each is on its
             # own powerline adapter to Switch X #3) the two share the other's
             # switch port instead, and the map draws a shared link. The name
             # Firewalla gave stays in uplink_claimed.
@@ -1719,16 +1719,16 @@ EQUIPMENT_HEALTH_DATABASE = os.environ.get("FIREWALLA_EQUIPMENT_HEALTH_DB", "/da
 EH_KEEP_SECONDS = 365 * 86400
 EH_RED_AFTER = 60          # seconds a bad label must last before the unit shows red
 # A blip up to 90 s with cable, power and the controller's link normal is
-# routine (16 Nov 2026: AP7 Bedroom and Skywalk went Unhealthy for 49-62 s
+# routine (16 Nov 2026: AP7 Bedroom and Hallway went Unhealthy for 49-62 s
 # about once an hour, at their hourly check-in, with 1 ms latency to the
 # controller, cable and PoE up and uptime counting throughout).
 EH_ROUTINE_MAX = 90
 # Looser since 20 Nov 2026 (owner): check-ins come in waves across the units,
 # and one in a wave (another unit's incident started within 3 minutes of it)
-# may run to two back to back (AP7 Sm Garage, 97 s on 18 Nov, lost nothing,
+# may run to two back to back (AP7 Sm Shop, 97 s on 18 Nov, lost nothing,
 # two other access points checked in two minutes before). And a couple of
 # Wi-Fi clients leaving a lightly used access point during a check-in is no
-# drop (AP7 Office, 6 to 4 on 18 Nov): a drop is 3 or more clients and at
+# drop (AP7 Study, 6 to 4 on 18 Nov): a drop is 3 or more clients and at
 # least half of them.
 EH_ROUTINE_MAX_SHARED = 120
 EH_WAVE_WINDOW = 180
@@ -2124,10 +2124,10 @@ def eh_ago(seconds):
 
 def eh_port_seeing(uid):
     """(switch id, switch, port) whose own client list has this unit, when
-    Firewalla names no uplink port (22 Nov 2026: AP7 Skywalk, Media Room and
+    Firewalla names no uplink port (22 Nov 2026: AP7 Hallway, Den and
     Bedroom). Ports between switches see everything behind them, so a port
     that also sees another switch is left out; of the rest, the one that
-    sees the fewest (Bedroom is seen on Media Room's port: it hangs off it)."""
+    sees the fewest (Bedroom is seen on Den's port: it hangs off it)."""
     switches = state.get("switches") or {}
     others = {str(k).upper() for k in switches}
     best = None
@@ -2187,7 +2187,7 @@ def eh_checks(kind, uid, unit, raw, norm, now, devices):
         if not port and listed:
             switch, port = eh_port_seeing(uid)
             # A port that also sees another AP with a cable on its second port:
-            # this AP hangs off that one (AP7 Bedroom off Media Room's eth0, 22
+            # this AP hangs off that one (AP7 Bedroom off Den's eth0, 22
             # Nov 2026), so the switch port and its power are the other AP's.
             if port:
                 aps = state.get("access_points") or {}
@@ -2211,7 +2211,7 @@ def eh_checks(kind, uid, unit, raw, norm, now, devices):
                 f"up{', ' + (str(speed // 1000) + ' Gb/s' if speed and speed >= 1000 else str(speed) + ' Mb/s') if speed else ''}, "
                 + (f"{moving:.1f} Mb/s moving" if moving >= 0.05 else "little data moving")))
             # Power counts only on a port that has delivered it (a powerline
-            # adapter's port never does: AP7 Sm Garage, 19 Nov 2026).
+            # adapter's port never does: AP7 Sm Shop, 19 Nov 2026).
             if port.get("poe_status") == "delivering":
                 unit["power_ok_at"] = now
             # An AP on its own adapter (powerType "DC") isn't powered by the port.
@@ -2311,7 +2311,7 @@ EH_BANDS = {"2g": "2.4 GHz", "5g": "5 GHz", "6g": "6 GHz"}
 def ap_air_busy(raw):
     """How busy each band's channel is, % (owner's test, 24 Nov 2026, D-989):
     Firewalla's channelUtilization is the share of air that is FREE (AP7
-    Office's 6 GHz read 98 idle and fell to 5-76 during back-to-back speed
+    Study's 6 GHz read 98 idle and fell to 5-76 during back-to-back speed
     tests on it), so busy = 100 minus it."""
     out = {}
     for band, v in (raw.get("channelUtilization") or {}).items():
@@ -2629,7 +2629,7 @@ def wifi_roams_note(stations, now):
 # ------------------------------------------------------------
 # A DAY OF SIGNAL PER RADIO (owner, 24 Nov 2026, D-1005): the Wi-Fi Radios
 # power advice judged on the last 24 hours, not one moment (it proposed 3 dB
-# less on every look: AP7 Sm Garage 18, 15, then 12). Per AP and band, each
+# less on every look: AP7 Sm Shop 18, 15, then 12). Per AP and band, each
 # hour's weakest client signal and the clients seen; and when the radio's TX
 # power last changed (the advice waits 24 h after). Kept 48 hours in the
 # health database's meta ("wifi_signal"), saved every 10 minutes; published
@@ -4047,7 +4047,7 @@ def eh_assess(c, incident_id):
     # side on one powerline network or unmanaged switch checking in at the
     # same moment are two check-ins.
     if upstream and not any(s.get("name") == upstream for s in (state.get("switches") or {}).values()):
-        # (Firewalla's LLDP names drop the "AP7 " prefix: "Lg Garage".)
+        # (Firewalla's LLDP names drop the "AP7 " prefix: "Lg Shop".)
         near = c.execute("SELECT details FROM changes WHERE (unit_name=? OR unit_name LIKE ?) AND at BETWEEN ? AND ? ORDER BY ABS(at - ?) LIMIT 1",
                          (upstream, "% " + upstream, inc["started"] - 300, inc["started"] + 300, inc["started"])).fetchone()
         snap_up = json.loads(near["details"] or "{}") if near else {}
@@ -4064,7 +4064,7 @@ def eh_assess(c, incident_id):
     uptimes = [s.get("uptime") for s in snaps if isinstance(s.get("uptime"), (int, float))]
     rebooted = len(uptimes) > 1 and min(uptimes[1:]) < uptimes[0]
     # The switch port's power counts only where it was reported: a reading
-    # that goes missing is no change (19 Nov 2026, owner: AP7 Sm Garage at
+    # that goes missing is no change (19 Nov 2026, owner: AP7 Sm Shop at
     # 12:00 on 18 Nov lost it when Firewalla named another uplink; it is on
     # a powerline adapter, its port never delivers power).
     power_seen = [s["port_power"].get("status") for s in snaps if s.get("port_power")]
@@ -4137,7 +4137,7 @@ def eh_assess(c, incident_id):
                    "Clear", json.dumps(sorted(set(names))), "Quiet", 1, incident_id))
         return inc["unit_id"]
     # The owner's own call wins over every rule, and survives re-assessing
-    # (22 Nov 2026: the 13:57 AP7 Office incident, before our checks ran).
+    # (22 Nov 2026: the 13:57 AP7 Study incident, before our checks ran).
     owner = (eh_meta(c, EH_OWNER_CAUSES_KEY) or {}).get(str(incident_id))
     if owner:
         c.execute("UPDATE incidents SET cause=?, why=?, sure=?, related=?, raised=?, routine=? WHERE id=?",

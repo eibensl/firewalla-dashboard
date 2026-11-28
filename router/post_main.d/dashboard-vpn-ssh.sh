@@ -20,7 +20,7 @@ FROM_FILE=/home/pi/dashboard-filter/vpn-ssh-from
 [ -s "$FROM_FILE" ] || exit 0
 
 for ip in $(tr ',\r\n' '   ' < "$FROM_FILE"); do
-    # Plain IPv4 addresses only (192.168.5.236): anything else is skipped.
+    # Plain IPv4 addresses only (192.168.1.236): anything else is skipped.
     [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] || continue
     sudo iptables -w -C INPUT -p tcp --dport 22 -s "$ip" -m comment --comment dashboard-vpn-ssh -j ACCEPT 2>/dev/null \
         || sudo iptables -w -I INPUT 1 -p tcp --dport 22 -s "$ip" -m comment --comment dashboard-vpn-ssh -j ACCEPT

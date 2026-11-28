@@ -819,7 +819,7 @@ WAN_PEAKS_TEST_MARGIN = 180       # seconds either side of a router speed test l
 WAN_PEAKS_USER_MARGIN = 120       # seconds either side of a person's speed-test flow left out
 # A speed test is split over many connections (8 to 20 a server), so one
 # connection of a short test carries little: 1 MB marks it (24 Nov 2026: it
-# was 10 MB a flow, more than each connection to dallas.tx.speedtest.frontier.com
+# was 10 MB a flow, more than each connection to speedtest.isp-one.example
 # carried that morning: 62 MB in 7).
 WAN_PEAKS_USER_BYTES = 1024 ** 2
 WAN_PEAKS_TEST_SITES = ("fast.com", "speed.cloudflare.com", "speedof.me", "testmy.net", "openspeedtest.com", "nperf.com")

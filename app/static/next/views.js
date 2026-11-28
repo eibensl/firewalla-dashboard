@@ -2801,7 +2801,7 @@
         return width ? `${gen} · ${width} MHz` : gen;
     };
     const signalTone = (v, good, fair) => v === null || v === undefined ? "" : v >= good ? "good" : v >= fair ? "warn" : "bad";
-    // A DHCP pool as "192.168.20.50 – .250" (the end shortened when it
+    // A DHCP pool as "192.168.4.50 – .250" (the end shortened when it
     // shares the first three numbers).
     const dhcpRange = ([a, b]) => { const x = String(a).split("."), y = String(b).split(".");
         return `${a} – ${x.length === 4 && y.length === 4 && x.slice(0, 3).join(".") === y.slice(0, 3).join(".") ? "." + y[3] : b}`; };
@@ -5397,8 +5397,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <li>Open Network › Topology and tap the access point (Locate This Access Point lights it green, to be sure which one).</li>
                             <li>Tap the band (2.4, 5 or 6 GHz), set <em>Channels</em> to the recommended channel instead of automatic, and the width where the app offers it.</li>
                             <li>For power, set <em>TX Power</em> to the Proposed Power value (dBm) where one is given (the app takes 6-24 dBm on 2.4 GHz, 6-25 on 5 and 6 GHz); "Settling" means its power changed in the last 24 hours, "Pending" that there isn't a day of client signal to judge from yet. Firewalla's own advice: lower power is often better when your APs are close.</li>
-                            <li>6 GHz, first: set <em>Backhaul Mode</em> to <em>Wired Only</em> (the AP's detail page › Connection Type › Backhaul Mode) on each cabled AP, or it keeps a standby 6 GHz link to a neighbouring AP and follows that AP's channel (Firewalla support, 24 Nov 2026). AP7 Sm Garage and AP7 Lg Garage are on powerline: with Wired Only they have no wireless fallback if the powerline drops.</li>
-                            <li>6 GHz: the width can't be changed (Firewalla's help pages, 16 Nov 2026), so set the 6 GHz channel only. With 3 blocks for 7 APs some must share; lowering the 6 GHz power one step on APs that sit close together cuts the overlap further.</li>
+                            <li>6 GHz, first: set <em>Backhaul Mode</em> to <em>Wired Only</em> (the AP's detail page › Connection Type › Backhaul Mode) on each cabled AP, or it keeps a standby 6 GHz link to a neighbouring AP and follows that AP's channel (Firewalla support, 24 Nov 2026). An AP on powerline (or any link that can drop) has no wireless fallback with Wired Only if that link drops.</li>
+                            <li>6 GHz: the width can't be changed (Firewalla's help pages, 16 Nov 2026), so set the 6 GHz channel only. With only 3 blocks, APs beyond three must share; lowering the 6 GHz power one step on APs that sit close together cuts the overlap further.</li>
                             <li>Change one access point at a time. Each AP's Radio History and the Channel Changes table above show whether the flipping stops.</li>
                         </ol>
                     </details>

@@ -1604,7 +1604,7 @@ def api_alarms_act(payload: dict = Body(default={})):
 
 
 def rule_target_entry(text, by_ip):
-    """'192.168.10.51,tcp:554,2020' -> address, ports and the device using it."""
+    """'192.168.3.51,tcp:554,2020' -> address, ports and the device using it."""
     address, _, ports = str(text).partition(",")
     protocol, _, numbers = ports.partition(":")
     device = by_ip.get(address.strip())
@@ -3445,7 +3445,7 @@ def traffic_ip_in(text, net):
 def traffic_sweeps(pairs):
     """One row for a client's tries at two or more addresses no client has on
     one network, nothing answered (owner, 23 Nov 2026, D-947: a printer search
-    sweeping 192.168.7.x made 37 rows): "<n> addresses with no client"."""
+    sweeping 192.168.1.x made 37 rows): "<n> addresses with no client"."""
     groups, keep = {}, []
     for p in pairs:
         ends = [k for k in ("a", "b") if p[k].get("no_client")]

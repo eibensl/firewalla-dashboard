@@ -203,7 +203,7 @@
             return d;
         },
         // Link targets: a page, and optionally what it should show only.
-        //   F.target("wifi", {ap: "AP7 Den"}) -> "devices?ap=AP7%20Parker"
+        //   F.target("wifi", {ap: "AP7 Den"}) -> "devices?ap=AP7%20Den"
         target(page, filter) {
             const query = Object.entries(filter || {})
                 .filter(([, v]) => v !== undefined && v !== null && v !== "")
@@ -296,7 +296,7 @@
         },
         // A switch's or AP's health as "good", "checking" or "bad". The
         // controller reports "Checking" for a few seconds during a routine
-        // check-in (seen 13 Nov 2026 on AP7 Skywalk): not down. A real
+        // check-in (seen 13 Nov 2026 on AP7 Hallway): not down. A real
         // outage is "stopped checking in" in the router's events.
         // health_shown (Equipment Health, 15 Nov 2026) turns a unit red only
         // after its label has been bad for 60 s; short blips are logged only.
@@ -1637,8 +1637,8 @@
                 links.push(link);
             }
         }));
-        // Firewalla sometimes names a parent AP without its "AP7 " (Sm Garage's
-        // uplink is "Lg Garage").
+        // Firewalla sometimes names a parent AP without its "AP7 " (Sm Shop's
+        // uplink is "Lg Shop").
         const apNamed = name => apByName.get(name) || aps.find(([, x]) => String(x.name || "").endsWith(" " + name))?.[0];
         // When Firewalla doesn't say where an AP is plugged in (it stopped for
         // four APs after their cables reconnected, 18 Nov 2026), the switches'
@@ -1676,7 +1676,7 @@
         return links;
     }
 
-    // What a device's port is connected to, e.g. "Switch X #1 Closet · port 1".
+    // What a device's port is connected to, e.g. "Switch X #1 Rack · port 1".
     function linkPeer(data, links, nodeId, portName) {
         const name = id => id === "router" ? routerSeen(data)
             : id.startsWith("sw:") ? (data.switches || {})[id.slice(3)]?.name
@@ -2073,8 +2073,8 @@
         // Two or more APs on one switch port: something unmanaged sits between
         // (a powerline network, an unmanaged switch), unless one of two APs
         // has a live cable on its second port and the other doesn't: then the
-        // other is plugged into it (owner, 19 Nov 2026: Bedroom into Media Room's
-        // eth0; Sm and Lg Garage each on their own powerline adapter).
+        // other is plugged into it (owner, 19 Nov 2026: Bedroom into Den's
+        // eth0; Sm and Lg Shop each on their own powerline adapter).
         const secondCable = id => (a => Object.entries(a?.eth_ports || {}).some(([n, p]) => n !== a.primary_interface && p.connected))((data.access_points || {})[id.slice(3)]);
         const byPort = new Map();
         links.filter(l => l.a.startsWith("sw:") && l.b.startsWith("ap:")).forEach(l => {

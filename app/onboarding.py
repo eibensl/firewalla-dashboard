@@ -890,7 +890,7 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
     # its real address as a new entry in Quarantine, which is the one to onboard.
     if ob_private(x["mac"]):
         # Its new entry: one with the same name, or (a phone names itself, e.g.
-        # "Kellys-iPhone-2", while you renamed the old one) any entry with a
+        # "Sams-iPhone-2", while you renamed the old one) any entry with a
         # real address that came into Quarantine in the last two days.
         key = str(x["name"]).strip().lower()
         devices = {str(d.get("mac") or "").upper(): d for d in state.get("devices") or []}
