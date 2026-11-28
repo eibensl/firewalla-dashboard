@@ -613,7 +613,9 @@ def check_local_access(a, b, groups, rules, credited=(), lists_uncertain=True, p
         winner = applied[0]
         verdict = "allowed" if winner.get("action") == "allow" else "blocked"
         steps[len(barriers) + matched.index(winner)]["decides"] = True
-        deciding = {"kind": "rule", "pid": winner.get("pid"), "text": access_rule_text(winner)}
+        deciding = {"kind": "rule", "pid": winner.get("pid"), "text": access_rule_text(winner),
+                    # A scheduled rule's hours ("Mon–Fri 22:00–06:00"), for the pages that set traffic against it (D-1154).
+                    **({"schedule": str(winner["schedule"].get("text") or "").replace("Scheduled: ", "", 1)} if winner.get("schedule") else {})}
 
         if verdict == "blocked" and allows:
             uncertain = True
@@ -760,7 +762,10 @@ def access_with_seen(result, seen):
         result["notes"].insert(0, f"The router blocked every connection {access_name(result['from'])} started to "
                                   f"{access_name(result['to'])} in the last 24 hours and named {text}, although your rules "
                                   f"looked like {expected} allows it. This goes by what the router did.")
-    result["evidence"] = access_evidence(result["verdict"], entry)
+    result["evidence"] = access_evidence(result["verdict"], entry, (result.get("deciding") or {}).get("schedule"))
+    if result["evidence"]["kind"] == "scheduled":
+        result["notes"].append(f"Blocked {result['evidence']['schedule']} by {result['deciding']['text']}; the {entry['flows']} allowed "
+                               f"connection{'s' if entry['flows'] != 1 else ''} recorded in the last 24 hours are expected outside those hours.")
     if result["evidence"]["kind"] == "contradicted":
         result["conflict"] = True
         result["notes"].append(f"The router reported {entry['flows']} allowed connections in the last 24 hours, "
@@ -777,7 +782,9 @@ def access_with_seen(result, seen):
 #                  or blocked and the router recorded the block);
 #   unproven     - nothing recorded either way in 24 hours (never tried,
 #                  or on one network, where the router sees nothing);
-#   contradicted - blocked, yet the router recorded allowed connections.
+#   contradicted - blocked, yet the router recorded allowed connections;
+#   scheduled    - blocked by a rule that runs at set hours, with allowed
+#                  connections recorded: expected outside those hours (D-1154).
 # The router's summary record after a burst of blocked tries (one tiny
 # "allowed" record) is a blocked try, never a contradiction: the same rule
 # as Policy's violations (owner, 19 Nov 2026; 22 Nov 2026 for these pages,
@@ -796,13 +803,19 @@ def access_summary_only(entry):
     return bool((entry or {}).get("blocked") and records and ((entry or {}).get("bytes") or 0) <= ACCESS_SUMMARY_BYTES * records)
 
 
-def access_evidence(verdict, entry):
+def access_evidence(verdict, entry, schedule=None):
+    """schedule: the hours of the scheduled rule that blocks it, if one does.
+    Such a rule counts as in place all day (D-1146), so allowed traffic
+    recorded against it is expected outside its hours: "scheduled", not
+    "contradicted" (owner, 28 Nov 2026, D-1154)."""
     flows, blocked = (entry or {}).get("flows") or 0, (entry or {}).get("blocked") or 0
     if verdict == "blocked":
-        kind = "contradicted" if flows and not access_summary_only(entry) else "proven" if blocked or flows else "unproven"
+        kind = (("scheduled" if schedule else "contradicted") if flows and not access_summary_only(entry)
+                else "proven" if blocked or flows else "unproven")
     else:
         kind = "proven" if flows else "unproven"
-    return {"kind": kind, "flows": flows, "blocked": blocked, "last_seen": (entry or {}).get("last_seen")}
+    return {"kind": kind, "flows": flows, "blocked": blocked, "last_seen": (entry or {}).get("last_seen"),
+            **({"schedule": schedule} if kind == "scheduled" else {})}
 
 
 def access_seen_all(hours=24):
@@ -866,7 +879,7 @@ def groups_reach():
             if key not in done:
                 entry = seen.get(key)
                 r = check_local_access(a, b, groups, rules, (entry or {}).get("allowed_by") or (), isolated=iso, paused=paused)
-                evidence = access_evidence(r["verdict"], entry)
+                evidence = access_evidence(r["verdict"], entry, (r.get("deciding") or {}).get("schedule"))
                 # "Traffic disagrees": the rules block it, yet real connections
                 # got through (not the router's summary of blocked tries).
                 # Ports (owner, 25 Nov 2026): an allow through a target list

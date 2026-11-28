@@ -89,6 +89,11 @@ def accuracy_build(hours=24):
             cache[ck] = check_local_access(sides[am], sides[bm], groups, rules, lists_uncertain=False,
                                            port=(proto, port), isolated=iso, paused=paused)
         r = cache[ck]
+        # Allowed while a scheduled Block is the rule that decides: expected
+        # outside its hours, so neither a match nor a miss (D-1154).
+        if outcome == "allowed" and r["verdict"] == "blocked" and r["deciding"].get("schedule"):
+            total -= e["n"]
+            continue
         router_pid = accuracy_router_pid(e["by"])
         model_pid = str(r["deciding"].get("pid")) if r["deciding"].get("kind") == "rule" else None
         kind = ("verdict" if r["verdict"] != outcome else

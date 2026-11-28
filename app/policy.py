@@ -904,7 +904,9 @@ def policy_build(now=None):
         violation_open = held = False
         working = bool(decision and decision.get("flow") and decision.get("status") != "decided")
         for kind, test in () if contradicted or working else (
+                # (not where a scheduled Block decides: allowed traffic is expected outside its hours, D-1154)
                 ("through", lambda p: p["rules"] == "blocked" and p["allowed_flows"] and not policy_summary_only(p)
+                 and not (p.get("deciding") or {}).get("schedule")
                  and now - p["last_allowed"] < POLICY_QUIET_SECONDS and p["last_allowed"] > p["since"]),
                 ("blocked", lambda p: p["rules"] == "allowed" and p["blocked_flows"]
                  and now - p["last_blocked"] < POLICY_QUIET_SECONDS and p["last_blocked"] > p["since"])):
