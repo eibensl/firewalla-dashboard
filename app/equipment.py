@@ -108,6 +108,10 @@ def wifi_status_worker():
             if "autoDisableDfsChannels" in global_wifi:
                 state["wifi_settings"] = {"dfs_on": not global_wifi.get("autoDisableDfsChannels"),
                                           "auto_steer": global_wifi.get("autoSteer"), "read_at": time.time()}
+            # Each Wi-Fi network's name by its id (to-do item 20, D-1150), so a
+            # group tied to one can say which; the name only, never its password.
+            if isinstance(config_data.get("profile"), dict):
+                state["wifi_profiles"] = {str(uid): str(p.get("ssid") or "") for uid, p in config_data["profile"].items() if isinstance(p, dict)}
 
             configured_assets_upper = {
                 str(asset_uid).upper(): asset

@@ -311,6 +311,16 @@ def ob_quarantine_check():
         notes.append("The Quarantine group has no rule blocking the internet.")
     if not g.get("vqlan") or not g.get("isolation"):
         notes.append("Turn on VqLAN and Device Isolation for the Quarantine group, so quarantined clients can't reach each other on one network.")
+    # A Wi-Fi network tied to a group (to-do item 20, D-1150): its new clients
+    # go straight into that group and skip Quarantine.
+    names = {str(x.get("id")): x.get("name") for x in (state.get("groups") or {}).get("groups") or []}
+    ssids = state.get("wifi_profiles") or {}
+    for gid, gset in sorted((feature_settings.get("groups") or {}).items()):
+        if gid == QUARANTINE:
+            continue
+        for uid in gset.get("wifi_networks") or []:
+            notes.append(f"Wi-Fi network {ssids.get(uid) or 'with id ' + uid} puts new clients straight into the group {names.get(gid) or gid}: "
+                         "they skip Quarantine. If that isn't meant, untie the Wi-Fi network from the group in the Firewalla app.")
     return {"ok": not notes, "notes": notes, "members": g.get("members") or []}
 
 

@@ -519,7 +519,8 @@ def api_setup_checks():
     # Quarantine (D-932, to-do item 15, D-1145): the same check as Client
     # Onboarding and Needs You: New Device Quarantine on for the box and every
     # network (each one off named), the Quarantine group's rules blocking the
-    # internet and Local Networks, and its VqLAN and Device Isolation.
+    # internet and Local Networks, its VqLAN and Device Isolation, and any
+    # Wi-Fi network tied to a group (D-1150: its new devices skip Quarantine).
     from onboarding import ob_quarantine_check
     try:
         quarantine = ob_quarantine_check()
@@ -531,10 +532,6 @@ def api_setup_checks():
                            "text": "Every new device starts in Quarantine, fenced off from the internet and your other devices until you onboard it."})
         for note in quarantine["notes"]:
             checks.append({"name": "Quarantine", "ok": False, "text": note})
-    # A Wi-Fi network tied to a group can't be seen from the router: said, not checked.
-    checks.append({"name": "Wi-Fi Networks Tied to a Group", "ok": None,
-                   "text": "If one of your Wi-Fi networks puts its devices in a group, new devices there skip Quarantine and go straight "
-                           "into that group. The router doesn't say which networks do this: check them in the Firewalla app."})
     return {"checks": checks}
 
 

@@ -2,6 +2,7 @@
 # the Gold Pro's own measurements.
 
 import ipaddress
+import json
 import time
 import traceback
 import requests
@@ -1538,6 +1539,28 @@ def settings_flag(value):
     return None if value is None else bool(value)
 
 
+def settings_group_ssids(policy):
+    """The Wi-Fi networks a group is tied to (to-do item 20, 28 Nov 2026,
+    D-1150): Firewalla puts a new client that joins one of them straight into
+    the group, so it skips New Device Quarantine. Kept on the group as the
+    policy ssidPSK (Firewalla's APCMsgSensor.js): defaultSSIDs = the Wi-Fi
+    network ids (the keys of the access point controller's "profile"), and,
+    with a vlan, psks keyed by Wi-Fi network id. Read as an object or as the
+    JSON text of one. -> sorted ids."""
+    value = (policy or {}).get("ssidPSK") if isinstance(policy, dict) else None
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return []
+    if not isinstance(value, dict):
+        return []
+    ids = [str(x) for x in value.get("defaultSSIDs") or [] if x] if isinstance(value.get("defaultSSIDs"), list) else []
+    if isinstance(value.get("psks"), dict):
+        ids += [str(x) for x in value["psks"]]
+    return sorted(set(ids))
+
+
 def settings_policy(policy):
     policy = policy if isinstance(policy, dict) else {}
     iso = policy.get("isolation") if isinstance(policy.get("isolation"), dict) else {}
@@ -1638,7 +1661,8 @@ def publish_settings(system_data, now):
     raw_groups = system_data.get("tags") or {}
     if isinstance(raw_groups, list):
         raw_groups = {str(g.get("uid")): g for g in raw_groups if isinstance(g, dict)}
-    groups = {str(g.get("uid") or gid): {**settings_policy(g.get("policy")), "on": settings_on(g.get("policy"))}
+    groups = {str(g.get("uid") or gid): {**settings_policy(g.get("policy")), "on": settings_on(g.get("policy")),
+                                         "wifi_networks": settings_group_ssids(g.get("policy"))}
               for gid, g in raw_groups.items() if isinstance(g, dict)}
     devices = {}
     for host in system_data.get("hosts") or []:
