@@ -1203,6 +1203,11 @@ a.rr-grow:hover .rr-cell { background: rgba(34, 230, 255, .06); }
 .pt-facts li, .pt-notes li { margin: 2px 0; }
 .pt-allow { margin-top: 12px; }
 .pt-allow h3 { margin: 0 0 4px; }
+.pt-modes { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.pt-mode { border: 0; background: none; color: var(--text-2); font: inherit; font-weight: 600; padding: 4px 12px; cursor: pointer; }
+.pt-mode + .pt-mode { border-left: 1px solid var(--line); }
+.pt-mode.on { background: var(--accent); color: #fff; }
+.pt-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .pt-steps-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; font-size: 14px; }
 .pt-step { padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); }
 .pt-step.done { color: var(--good, #34d399); }

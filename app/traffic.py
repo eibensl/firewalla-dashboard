@@ -4024,14 +4024,7 @@ def patterns_group(gid):
 def patterns_net_others(net, mine):
     """Clients DAP protects on this network outside `mine` that are not in
     a group whose allow list and block are in: those still depend on DAP."""
-    st = patterns_state()
-    groups = {str(g["id"]): g for g in (state.get("groups") or {}).get("groups") or [] if g.get("members")}
-    locked = set()
-    for gid, g in groups.items():
-        macs = [str(m).upper() for m in g["members"]]
-        covered = patterns_dap_cover(macs)[0]
-        if patterns_stage(st, gid, patterns_replace_switch(st, gid, covered)["on"], len(covered)) in ("list_in", "watching"):
-            locked |= set(macs)
+    locked = patterns_resolved_macs(patterns_state(), (state.get("groups") or {}).get("groups") or [])
     protected = [str(d.get("mac") or "").upper() for d in state.get("devices") or []]
     protected = patterns_dap_cover([m for m in protected if m and patterns_network_of(m) == net])[0]
     return [m for m in protected if m not in mine and m not in locked]
@@ -4575,10 +4568,27 @@ def patterns_dap_cover(macs):
 
 
 def patterns_replace_switch(st, gid, covered):
-    """A group's Replace DAP switch: as you set it, else on for a group DAP
-    covers none of (owner: its Mark column is then on by default)."""
+    """A group's Replace DAP switch: On, Off or N/A (owner, 28 Nov 2026: DAP
+    not appropriate, and no allow list either: left unrestricted on
+    purpose). As you set it, else on for a group DAP covers none of (owner:
+    its Mark column is then on by default)."""
     saved = st["replace"].get(str(gid))
-    return {**saved, "default": False} if saved else {"on": not covered, "since": None, "default": True}
+    return {"na": False, **saved, "default": False} if saved else {"on": not covered, "na": False, "since": None, "default": True}
+
+
+def patterns_resolved_macs(st, groups):
+    """Clients that no longer depend on DAP: in a group whose own list and
+    block are in, or a group you set to N/A (DAP not appropriate)."""
+    out = set()
+    for g in groups:
+        if not g.get("members"):
+            continue
+        macs = [str(m).upper() for m in g["members"]]
+        covered = patterns_dap_cover(macs)[0]
+        sw = patterns_replace_switch(st, g["id"], covered)
+        if sw.get("na") or patterns_stage(st, g["id"], sw["on"], len(covered)) in ("list_in", "watching"):
+            out |= set(macs)
+    return out
 
 
 def patterns_replace_list(st, groups):
@@ -4590,7 +4600,7 @@ def patterns_replace_list(st, groups):
         covered, _ = patterns_dap_cover(macs)
         sw = patterns_replace_switch(st, g["id"], covered)
         out.append({"id": str(g["id"]), "name": g.get("name") or str(g["id"]), "devices": len(macs), "covered": len(covered),
-                    "on": sw["on"], "default": sw["default"], "since": sw.get("since"), "stage": patterns_stage(st, g["id"], sw["on"], len(covered))})
+                    "on": sw["on"], "na": sw["na"], "default": sw["default"], "since": sw.get("since"), "stage": patterns_stage(st, g["id"], sw["on"], len(covered))})
     return out
 
 
@@ -4598,14 +4608,7 @@ def patterns_dap_networks(st, groups):
     """The finish line (D-1161 part 6): per network, the clients DAP
     protects and how many of them are in a group whose own allow list and
     block are in. When all are, the network can come out of DAP."""
-    locked = set()
-    for g in groups:
-        if not g.get("members"):
-            continue
-        macs = [str(m).upper() for m in g["members"]]
-        covered = patterns_dap_cover(macs)[0]
-        if patterns_stage(st, g["id"], patterns_replace_switch(st, g["id"], covered)["on"], len(covered)) in ("list_in", "watching"):
-            locked |= set(macs)
+    locked = patterns_resolved_macs(st, groups)
     nets = {}
     for d in state.get("devices") or []:
         mac = str(d.get("mac") or "").upper()
@@ -4623,7 +4626,7 @@ def patterns_replace_info(group, macs, name_of, maker_of, rows, first, st, now):
     covered, states = patterns_dap_cover(macs)
     sw = patterns_replace_switch(st, group["id"], covered)
     names = lambda ms: sorted({name_of[m] for m in ms}, key=str.lower)
-    info = {"on": sw["on"], "default": sw["default"], "since": sw.get("since"), "stage": patterns_stage(st, group["id"], sw["on"], len(covered)),
+    info = {"on": sw["on"], "na": sw["na"], "default": sw["default"], "since": sw.get("since"), "stage": patterns_stage(st, group["id"], sw["on"], len(covered)),
             "dap": {"covered": len(covered), "of": len(macs), "names": names(covered), "states": dict(states)}}
     if not sw["on"]:
         return info
@@ -4764,18 +4767,20 @@ def api_internet_patterns_period(payload: dict = Body(default={})):
 
 @app.post("/api/internet-patterns/replace")
 def api_internet_patterns_replace(payload: dict = Body(default={})):
-    """A group's Replace DAP switch (D-1161): group, on (true | false)."""
+    """A group's Replace DAP switch (D-1161): group, mode on | off | na (DAP
+    not appropriate); on (true | false) is taken too."""
     fields = Fields(payload)
     gid = fields.text("group", 40)
-    on = payload.get("on")
-    if not gid or gid in PATTERNS_PSEUDO or not patterns_group(gid) or not isinstance(on, bool):
-        return {"ok": False, "error": "One of your groups and on or off are needed"}
+    mode = fields.choice("mode", ("on", "off", "na")) or ({True: "on", False: "off"}.get(payload.get("on")) if isinstance(payload.get("on"), bool) else None)
+    if not gid or gid in PATTERNS_PSEUDO or not patterns_group(gid) or not mode:
+        return {"ok": False, "error": "One of your groups and On, Off or N/A are needed"}
     with patterns_lock:
         st = patterns_state()
         was = st["replace"].get(gid) or {}
-        st["replace"][gid] = {"on": on, "since": (was.get("since") if was.get("on") else None) or time.time()} if on else {"on": False, "since": None}
+        st["replace"][gid] = ({"on": True, "na": False, "since": (was.get("since") if was.get("on") else None) or time.time()} if mode == "on"
+                              else {"on": False, "na": mode == "na", "since": time.time() if mode == "na" else None})
         patterns_save(st)
-    return {"ok": True, "on": on}
+    return {"ok": True, "mode": mode, "on": mode == "on"}
 
 
 @app.post("/api/internet-patterns/retain")

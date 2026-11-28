@@ -8685,10 +8685,15 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         return list.length === 1 ? F.esc(list[0][0]) : list.sort((a, b) => b[1] - a[1]).map(([m, n]) => `${F.esc(m)} ${F.count(n)}`).join(", ");
     };
     const ptShortDay = t => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}${d.getFullYear() !== new Date().getFullYear() ? "/" + d.getFullYear() : ""}`; };
-    // A slider that shows the state (owner, 28 Nov 2026: a Turn Off button beside "On" read as the state).
-    const ptReplaceSwitch = (gid, on) => `<button type="button" class="pl-switch pt-switch${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Replace DAP"
-        data-view-action="pt-replace" data-value="${F.esc(JSON.stringify([gid, !on]))}" data-tip="${on ? "Turn it off: back to this group's internet patterns only. Nothing in Firewalla changes" : "Turn it on: the steps that give this group its own allow list in place of Device Active Protect"}">
-        <span class="pl-switch-track"><span class="pl-switch-knob"></span></span><span class="pl-switch-label">${on ? "On" : "Off"}</span></button>`;
+    // On / Off / N/A (owner, 28 Nov 2026): the choice that is set shows as pressed.
+    const PT_MODES = [["on", "On", "The steps that give this group its own allow list in place of Device Active Protect"],
+        ["off", "Off", "This group's internet patterns only, not decided yet. Nothing in Firewalla changes"],
+        ["na", "N/A", "DAP not appropriate: no DAP and no allow list for this group; it stays unrestricted on purpose (VqLAN, isolation and the block lists still apply). Its clients no longer hold a network in DAP"]];
+    const ptReplaceSwitch = (gid, r) => {
+        const mode = r.na ? "na" : r.on ? "on" : "off";
+        return `<span class="pt-modes" role="radiogroup" aria-label="Replace DAP">${PT_MODES.map(([m, label, tip]) =>
+            `<button type="button" class="pt-mode${m === mode ? " on" : ""}" role="radio" aria-checked="${m === mode}" data-view-action="pt-replace" data-value="${F.esc(JSON.stringify([gid, m]))}" data-tip="${F.esc(tip)}">${label}</button>`).join("")}</span>`;
+    };
     const PT_CHECK = { true: ["✓", "good"], false: ["!", "warn"], null: ["·", "muted"] };
     // The stages as steps: done ✓, now ●, to come ○.
     const PT_STEPS = [
@@ -8704,8 +8709,11 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     }
     function ptReplaceSections(s, g, f, blocked, changeLines) {
         const r = s.replace;
-        const note = r.default ? (r.on ? "on by default: DAP protects none of its clients" : "off by default: DAP protects some of its clients") : r.on && r.since ? `on since ${F.dateTime(r.since)}` : "";
-        const head = `<div class="st-head"><h2>Replace DAP${note ? ` <span class="small muted">· ${note}</span>` : ""}</h2>${ptReplaceSwitch(g.id, r.on)}</div>`;
+        const note = r.default ? (r.on ? "on by default: DAP protects none of its clients" : "off by default: DAP protects some of its clients") : r.na ? "N/A: DAP not appropriate" : r.on && r.since ? `on since ${F.dateTime(r.since)}` : "";
+        const head = `<div class="st-head"><h2>Replace DAP${note ? ` <span class="small muted">· ${note}</span>` : ""}</h2>${ptReplaceSwitch(g.id, r)}</div>`;
+        if (r.na) return `<section class="st-box">${head}<ul class="small muted pt-notes">
+            <li>DAP is not appropriate for ${F.esc(g.name)}, and it gets no allow list: it stays unrestricted on purpose. VqLAN, isolation, the ad and threat lists and the dashboard's monitoring still apply.</li>
+            <li>${r.dap.covered ? `DAP still protects ${F.count(r.dap.covered)} of its clients; they no longer hold their network in DAP (DAP By Network).` : "DAP protects none of its clients."}</li></ul></section>`;
         if (!r.on) return `<section class="st-box">${head}<ul class="small muted pt-notes">
             <li>Turn it on for the steps that give ${F.esc(g.name)} its own allow list, with the rest of the internet blocked, in place of DAP.</li>
             <li>Nothing changes in Firewalla until you do the steps.</li></ul></section>`;
@@ -8737,7 +8745,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         if (!list.length) return "";
         const row = x => `<tr><td><a href="${F.href(F.target("patterns", { ...f, g: x.id }))}">${F.esc(x.name)}</a></td><td class="num" data-sort="${x.devices}">${F.count(x.devices)}</td>
             <td data-sort="${x.covered}">${x.covered ? `${F.count(x.covered)} of ${F.count(x.devices)}` : `<span class="muted">None</span>`}</td>
-            <td data-sort="${x.on ? 1 : 0}">${x.on ? `On${x.default ? ` <span class="small muted">by default</span>` : ""}` : `<span class="muted">Off</span>`}</td>
+            <td data-sort="${x.na ? 2 : x.on ? 1 : 0}">${x.na ? `N/A <span class="small muted">DAP not appropriate</span>` : x.on ? `On${x.default ? ` <span class="small muted">by default</span>` : ""}` : `<span class="muted">Off</span>`}</td>
             <td data-sort="${x.since || 0}">${x.on ? `${PT_STAGE[x.stage] || "Learning"}${x.since ? ` <span class="small muted">on since ${F.dateTime(x.since)}</span>` : ""}` : `<span class="muted">--</span>`}</td></tr>`;
         return `<section class="st-box"><div class="st-head"><h2>Replace DAP <span class="small muted">· each group's own allow list in place of Device Active Protect · pick a group to turn it on or off</span></h2></div>
             <div class="pt-table"><table class="cl-table"><thead><tr><th>Group</th><th class="num">Clients</th><th>DAP Protects</th><th>Replace DAP</th><th>Stage</th></tr></thead>
@@ -8809,8 +8817,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     // The finish line (D-1161 part 6): per network, the clients DAP protects and how many have their group's own list.
     function ptDapNetworks(nets) {
         if (!nets?.length) return "";
-        return `<section class="st-box"><div class="st-head"><h2>DAP By Network <span class="small muted">· DAP is switched on per network: a network comes out once every client it protects has its group's own list</span></h2></div>
-            <div class="pt-table"><table class="cl-table"><thead><tr><th>Network</th><th class="num">DAP Protects</th><th class="num">With Their Own List</th><th>Next Step</th></tr></thead><tbody>
+        return `<section class="st-box"><div class="st-head"><h2>DAP By Network <span class="small muted">· DAP is switched on per network: a network comes out once every client it protects has its group's own list or is in an N/A group</span></h2></div>
+            <div class="pt-table"><table class="cl-table"><thead><tr><th>Network</th><th class="num">DAP Protects</th><th class="num" data-tip="In a group whose own list and block are in, or set to N/A (DAP not appropriate)">Own List Or N/A</th><th>Next Step</th></tr></thead><tbody>
             ${nets.map(n => `<tr><td>${F.esc(n.network)}</td><td class="num" data-sort="${n.protected}">${F.count(n.protected)}</td><td class="num" data-sort="${n.listed}">${F.count(n.listed)}</td>
                 <td>${n.ready ? `<span class="good">Ready: take it out of DAP (Protect › Device Active Protect › Apply To) or turn DAP off per client</span>` : `<span class="muted">${F.count(n.protected - n.listed)} still depend on DAP</span>`}</td></tr>`).join("")}
             </tbody></table></div></section>`;
@@ -8853,8 +8861,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         }
         if (action === "pt-replace") {
             // Replace DAP for one group (D-1161): on opens the sections that move it to its own allow list.
-            const [group, on] = JSON.parse(value);
-            const r = await post("/api/internet-patterns/replace", { group, on });
+            const [group, mode] = JSON.parse(value);
+            const r = await post("/api/internet-patterns/replace", { group, mode });
             if (r && r.ok === false) say(r.error || "That couldn't be saved.");
             return r;
         }
