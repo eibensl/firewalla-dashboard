@@ -37,6 +37,7 @@ from access import (
     howto_id, howto_left_behind, howto_load, howto_lock, howto_mark_done, howto_matching, howto_reserve_step, howto_reserved, howto_save, howto_trial,
 )
 from listcheck import api_quarantine_settings, list_check_lines
+from connections import connections_changed, details_load, details_lock, details_save
 
 QUARANTINE = "1"   # Firewalla's Quarantine group id
 # Rule purposes Firewalla makes and keeps itself: never copied by hand.
@@ -841,6 +842,28 @@ def ob_pre(text):
     return None, "", ""
 
 
+def ob_planned(x):
+    """Is the client one of your planned clients (Planned Changes › Add a New
+    Client)? (owner, 27 Nov 2026, D-1109). The options, best guess first (the
+    same maker as the device), and what was answered for it: {"pid", "name",
+    "needs"} once linked, {"none": True} for No, It's New, or None."""
+    with details_lock:
+        st = details_load()
+    link = (st.get("linked") or {}).get(x["mac"])
+    vendor = str(next((d.get("vendor") for d in state.get("devices") or [] if str(d.get("mac") or "").upper() == x["mac"]), "") or "").lower()
+    options = []
+    for pid, p in st["proposed"].items():
+        d = p.get("details") or {}
+        maker = str(d.get("maker") or "").lower()
+        guess = bool(maker and vendor and (maker in vendor or vendor in maker or maker.split()[0] == vendor.split()[0]))
+        options.append({"id": pid, "name": p["name"], "type": d.get("type"), "maker": d.get("maker"), "model": d.get("model"), "guess": guess,
+                        "needs": sum(1 for n in st["needs"] if f"p:{pid}" in (n.get("src"), n.get("dst")))})
+    options.sort(key=lambda o: (not o["guess"], str(o["name"]).lower()))
+    if link and link.get("pid"):
+        link = {"pid": link["pid"], "name": link["proposed"]["name"], "needs": len(link.get("needs") or []), "at": link.get("at")}
+    return options, link
+
+
 def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, want=None, wport=None, pmac=None, feat=None, net=None, how=None, pre=None):
     """Everything the page shows for one client once you say how it gets its
     access (mode "mirror" with like = a client, or "scratch" with to / frm =
@@ -852,7 +875,9 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
     x = sides.get(str(mac or "").upper())
     if not x:
         return None
-    name = (name or "").strip()[:60] or x["name"]
+    planned, link = ob_planned(x)
+    # A planned client picked for it: its planned name is the one offered.
+    name = (name or "").strip()[:60] or (link or {}).get("name") or x["name"]
     choices = ob_choices(x, sides, groups)
     out = {"mac": x["mac"], "name": name, "mode": mode if mode in ("mirror", "scratch") else None,
            "client": {"name": x["name"], "ip": x.get("ip"), "online": x.get("online"), "network": x.get("network_name"), "private": ob_private(x["mac"])},
@@ -876,6 +901,13 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
                  and (str(s_["name"]).strip().lower() == key or (QUARANTINE in s_["groups"] and ((devices.get(m) or {}).get("first_found") or 0) >= recent))]
         twins.sort(key=lambda t: (not t["same_name"], str(t["name"]).lower()))
         out["gate"] = {"confirmed": pmac == "1", "twins": twins[:6], "ssid": ((state.get("wifi_stations") or {}).get(x["mac"]) or {}).get("ssid")}
+        out["mode"] = None
+        return out
+    # First: is this one of your planned clients? (D-1109) Asked while you
+    # have planned clients and nothing was answered for this client yet.
+    out["planned"] = {"options": planned, "link": link if link and link.get("pid") else None}
+    if planned and not link:
+        out["planned"]["ask"] = True
         out["mode"] = None
         return out
     # Step 1: where it connects, confirmed by you before anything else (D-935).
@@ -1192,6 +1224,63 @@ def api_onboarding_page(mac: str = None, mode: str = None, like: str = None, to:
             "changes": changes, "learning": ob_learning_view(sides, groups), "updated_at": time.time()}
 
 
+@app.post("/api/onboarding/planned")
+def api_onboarding_planned(payload: dict = Body(default={})):
+    """{mac, pid}: this client is that planned client (D-1109): its name is
+    offered, its Type / Manufacturer / Model become the client's and its
+    Needs move to the client; the planned entry leaves Planned Changes.
+    {mac, none: true}: No, It's New. {mac, undo: true}: Not This One, which
+    puts the planned client and its Needs back as they were."""
+    f = Fields(payload)
+    mac, pid = f.text("mac", 40).upper(), f.text("pid", 40)
+    sides, _ = access_sides()
+    if mac not in sides:
+        return {"ok": False, "error": "That client is gone."}
+    with details_lock:
+        st = details_load()
+        linked = st.setdefault("linked", {})
+        old = linked.get(mac)
+        if f.flag("undo"):
+            if not old:
+                return {"ok": False, "error": "Nothing to undo."}
+            if old.get("pid"):
+                st["proposed"][old["pid"]] = old["proposed"]
+                for n in st["needs"]:
+                    if n.get("id") in (old.get("needs") or []):
+                        for k in ("src", "dst"):
+                            if n.get(k) == "d:" + mac:
+                                n[k] = "p:" + old["pid"]
+                if old.get("prev") is None:
+                    st["devices"].pop(mac, None)
+                else:
+                    st["devices"][mac] = old["prev"]
+            del linked[mac]
+        elif f.flag("none"):
+            linked[mac] = {"none": True, "at": time.time()}
+        else:
+            if old:
+                return {"ok": False, "error": "Already answered for this client: use Not This One first."}
+            p = st["proposed"].pop(pid, None)
+            if not p:
+                return {"ok": False, "error": "That planned client is gone."}
+            moved = []
+            for n in st["needs"]:
+                hit = False
+                for k in ("src", "dst"):
+                    if n.get(k) == "p:" + pid:
+                        n[k], hit = "d:" + mac, True
+                if hit:
+                    moved.append(n.get("id"))
+            prev = st["devices"].get(mac)
+            details = {k: v for k, v in (p.get("details") or {}).items() if v}
+            if details:
+                st["devices"][mac] = {**(prev or {}), **details}
+            linked[mac] = {"pid": pid, "proposed": p, "needs": moved, "prev": prev, "at": time.time()}
+        details_save(st)
+    connections_changed(None)
+    return {"ok": True}
+
+
 @app.post("/api/onboarding/start")
 def api_onboarding_start(payload: dict = Body(default={})):
     """I'm Doing This for onboarding: {mac, mode, like, to, frm, name}. Saved
@@ -1276,7 +1365,68 @@ def off_has(x):
     return {"lists": lists, "allowed": allowed, "rules": rules, "forwards": forwards, "reserved": howto_reserved(x["mac"])}
 
 
-def off_plan(mac):
+OFF_EMPTY_FILE = os.environ.get("FIREWALLA_EMPTY_GROUPS_FILE", "/data/empty_groups.json")
+off_empty_lock = threading.Lock()
+
+
+def off_group_steps(gid, groups, rules_all):
+    """The steps to delete a group left empty (owner, 27 Nov 2026, D-1109),
+    in order: its Allowed Devices entries, the rules On or Matching it, the
+    target lists only those rules used, then the group itself. -> (steps,
+    the rule numbers that go)."""
+    g = groups.get(str(gid)) or {}
+    gname = g.get("name") or str(gid)
+    ends = lambda r: [r.get("applies_on") or {}, r.get("matching") or {}]
+    mine = [r for r in rules_all if any(e.get("kind") == "group" and str(e.get("id")) == str(gid) for e in ends(r))
+            and r.get("purpose") not in OB_FIREWALLA_PURPOSES and r.get("action") != "qos"]
+    steps = []
+    for r in mine:
+        if r.get("purpose") == "ap_allow":
+            owner, ticked = access_allowed_owner(r)
+            steps.append({"title": f"Untick {ticked.get('name') or ticked.get('id')} in {owner.get('name') or owner.get('id')}'s Allowed Devices",
+                          "msp": {"path": (["Groups & Users"] if owner.get("kind") == "group" else ["Devices"]) + [owner.get("name") or "", "Allowed Devices"],
+                                  "fields": [["Untick", ticked.get("name") or "", None]]},
+                          "app": howto_app("allowed", owner=owner.get("name") or "", owner_kind=owner.get("kind"), names=[ticked.get("name") or ""], remove=True),
+                          "note": f"Then Save. It names {gname}, which is going.", "picture": "msp-group-allowed-devices.jpg",
+                          "undo": f"Tick {ticked.get('name')} again in {owner.get('name')}'s Allowed Devices.", "watch": {"kind": "gone", "pid": str(r.get("pid"))}})
+        else:
+            text = access_rule_text(r)
+            on_it = str((r.get("applies_on") or {}).get("id")) == str(gid)
+            steps.append({"title": f"Delete rule #{r.get('pid')}: {text}", "msp": {"path": ["Rules", f"#{r.get('pid')} {text}"], "fields": [["Button", "Delete", None]]},
+                          "app": howto_app("pause", scope=gname, rule=text),
+                          "note": f"A rule {'On' if on_it else 'Matching'} {gname}: it does nothing once the group is empty.",
+                          "picture": "msp-rule-details.jpg", "undo": f"Make the rule again: {text}.", "watch": {"kind": "gone", "pid": str(r.get("pid"))}})
+    pids = {str(r.get("pid")) for r in mine}
+    users = {}
+    for r in rules_all:
+        side = access_target_list_side(r)
+        if side:
+            users.setdefault(str((r.get(side) or {}).get("id")), set()).add(str(r.get("pid")))
+    for tid, by in sorted(users.items()):
+        tl = msp["lists"].get(tid)
+        if tl and by and by <= pids:
+            lname = tl.get("name") or tid
+            lines = [str(t) for t in tl.get("targets") or []]
+            steps.append({"title": f"Delete the target list \"{lname}\"", "msp": {"path": ["Target Lists", lname], "fields": [["Button", "Delete", None]]},
+                          "app": {"note": "Target lists can only be edited on the MSP website."},
+                          "note": f"Only {gname}'s rules used it ({len(lines)} line{'s' if len(lines) != 1 else ''}).",
+                          "picture": "msp-targetlist-edit.jpg", "undo": f"Make the list \"{lname}\" again with its lines: " + "; ".join(lines),
+                          "watch": {"kind": "list_gone", "id": tid}})
+    steps.append({"title": f"Delete the group {gname}", "msp": {"path": ["Groups & Users", gname], "fields": [["Button", "Delete Group", None]]},
+                  "app": {"path": ["Groups", gname], "note": "Scroll to the bottom: Delete Group, then confirm."},
+                  "note": "Last, once it is empty and the steps above are done.", "undo": f"Make the group {gname} again (with its settings) and put its clients back.",
+                  "watch": {"kind": "group_gone", "group": str(gid)}})
+    return steps, pids
+
+
+def off_empty_load():
+    st = policy_read_json(OFF_EMPTY_FILE) or {}
+    st.setdefault("kept", {})
+    return st
+
+
+def off_plan(mac, keep=False):
+    """keep: Keep the Group, when the client is its group's last member (D-1109)."""
     sides, groups = access_sides()
     x = sides.get(str(mac or "").upper())
     if not x:
@@ -1335,7 +1485,17 @@ def off_plan(mac):
                           + ". If it ever comes back, Firewalla may not put it in Quarantine again (a client released from Quarantine isn't quarantined again): check where it lands and set it up with Client Onboarding.",
                   "undo": "If it reconnects, check where it lands and set it up again with Client Onboarding.",
                   "watch": {"kind": "device_gone", "mac": x["mac"]}})
-    return {"mac": x["mac"], "client": {"name": x["name"], "ip": x.get("ip"), "online": x.get("online"), "network": x.get("network_name"), "group": gname},
+    # Its group's last member (D-1109): deleting the group is offered after it
+    # (its rules, Allowed Devices entries and lists that go with it), unless kept.
+    gid = x["groups"][0] if x["groups"] else None
+    last = bool(gid) and gid != QUARANTINE and set(str(m).upper() for m in (groups.get(gid) or {}).get("members") or []) <= {x["mac"]}
+    if last and not keep:
+        more, pids = off_group_steps(gid, groups, rules_all)
+        for one in more:
+            one["title"] = "Empty group: " + one["title"]
+        steps += more
+        fix["remove"] += [p for p in pids if p not in fix["remove"]]
+    return {"mac": x["mac"], "last_in_group": {"name": gname, "kept": bool(keep)} if last else None, "client": {"name": x["name"], "ip": x.get("ip"), "online": x.get("online"), "network": x.get("network_name"), "group": gname},
             "has": {"lists": [{"name": tl.get("name") or tid, "lines": mine} for tid, tl, mine in has["lists"]],
                     "allowed": [access_rule_text(r) for r in has["allowed"]], "rules": [f"#{r.get('pid')} {access_rule_text(r)}" for r in has["rules"]],
                     "forwards": [f"{str(m.get('proto') or 'tcp').upper()} {m.get('port')} to {m.get('to_ip')}:{m.get('to_port')}" for m in has["forwards"]],
@@ -1347,7 +1507,7 @@ OFF_LONG_DAYS = 30   # offline this long: listed as maybe gone
 
 
 @app.get("/api/offboarding-page")
-def api_offboarding_page(mac: str = None):
+def api_offboarding_page(mac: str = None, keep: str = None):
     """The Client Offboarding page: clients offline 30 days or more (there
     is no Missing Clients list since 24 Nov 2026, D-985), the plan for one,
     and offboarding changes."""
@@ -1361,18 +1521,46 @@ def api_offboarding_page(mac: str = None):
         last = (devices.get(m) or {}).get("last_active") or 0
         if not s.get("online") and not access_is_gear(s) and last and now - last >= OFF_LONG_DAYS * 86400:
             rows.append(row(s, f"offline {int((now - last) // 86400)} days"))
-    plan = off_plan(mac) if mac else None
+    plan = off_plan(mac, keep == "1") if mac else None
     if plan:
         plan.pop("_fix", None)
     changes = [c for c in howto_mark_done() if (c.get("request") or {}).get("kind") == "offboard" and c.get("status") != "done"]
-    return {"candidates": sorted(rows, key=lambda r: str(r["name"]).lower()), "plan": plan, "changes": changes, "updated_at": now}
+    # Groups already empty (D-1109): each with its steps to delete it, or Keep It.
+    _, groups = access_sides()
+    rules_all = [r for r in (state.get("policy_rules") or {}).get("rules") or [] if r.get("disabled") is not True]
+    with off_empty_lock:
+        kept = off_empty_load()["kept"]
+    empty = [{"id": gid, "name": g.get("name") or gid, "kept": kept.get(str(gid)), "steps": off_group_steps(gid, groups, rules_all)[0]}
+             for gid, g in groups.items() if gid != QUARANTINE and not g.get("members")]
+    return {"candidates": sorted(rows, key=lambda r: str(r["name"]).lower()), "plan": plan, "changes": changes,
+            "empty_groups": sorted(empty, key=lambda e: str(e["name"]).lower()), "updated_at": now}
+
+
+@app.post("/api/offboarding/keep-group")
+def api_offboarding_keep_group(payload: dict = Body(default={})):
+    """{id}: Keep It: an empty group you want is not offered for deletion
+    again (D-1109); {id, undo: true} offers it again."""
+    f = Fields(payload)
+    gid = f.text("id", 40, strip=False)
+    with off_empty_lock:
+        st = off_empty_load()
+        if f.flag("undo"):
+            st["kept"].pop(gid, None)
+        else:
+            st["kept"][gid] = time.time()
+        temporary = OFF_EMPTY_FILE + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(st, handle)
+        os.replace(temporary, OFF_EMPTY_FILE)
+    return {"ok": True}
 
 
 @app.post("/api/offboarding/start")
 def api_offboarding_start(payload: dict = Body(default={})):
-    """I'm Doing This for offboarding: {mac}. Refused while the client is online."""
+    """I'm Doing This for offboarding: {mac, keep}. Refused while the client is online."""
     mac = Fields(payload).text("mac", 40, strip=False).upper()
-    plan = off_plan(mac)
+    keep = payload.get("keep") in ("1", 1, True)
+    plan = off_plan(mac, keep)
     if not plan:
         return {"ok": False, "error": "Pick a client first."}
     if plan["client"]["online"]:
@@ -1383,7 +1571,7 @@ def api_offboarding_start(payload: dict = Body(default={})):
     expect = howto_expect(plan["_fix"], rules, groups, [], [None], iso, sides, paused)
     steps = [{**{k: s.get(k) for k in HOWTO_STEP_KEYS if s.get(k) is not None}, "title": s["title"], "watch": s["watch"]} for s in plan["steps"]]
     change = {"id": os.urandom(6).hex(), "title": f"Offboard {plan['client']['name']}", "source": "Client Offboarding",
-              "started": time.time(), "status": "in_progress", "request": {"kind": "offboard", "mac": plan["mac"]},
+              "started": time.time(), "status": "in_progress", "request": {"kind": "offboard", "mac": plan["mac"], "keep": keep},
               "steps": steps, "undo": [s.get("undo") for s in reversed(plan["steps"]) if s.get("undo")], "expect": expect}
     with howto_lock:
         st = howto_load()

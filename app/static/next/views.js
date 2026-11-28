@@ -2466,7 +2466,11 @@
                     <div class="st-head"><h2>New Clients</h2><span class="small muted">not on the network yet</span>
                         <button type="button" class="card-button small" data-view-action="ct-proposed-add">Add a New Client</button></div>
                     ${proposed.length ? `<div class="cl-scroll"><table class="cl-table ct-table"><thead><tr><th>Client</th><th>Type</th><th>Manufacturer</th><th>Model</th><th>Added</th><th></th></tr></thead>
-                        <tbody>${proposedRows}</tbody></table></div>` : `<div class="muted small">None. Add one here, or with Other… when adding a Need.</div>`}
+                        <tbody>${proposedRows}</tbody></table></div>
+                        <div class="small muted">Waiting to join. When one joins it lands in Quarantine: onboard it on ${F.go("Client Onboarding", F.target("onboarding", {}))} and pick it as this planned client there, so its name, details and Needs come with it.${(() => {
+                            const q = (((data.groups?.groups || []).find(g => String(g.id) === "1") || {}).members || []).length;
+                            return q ? ` <b class="warn">${F.count(q)} client${q === 1 ? " is" : "s are"} in Quarantine now.</b>` : "";
+                        })()}</div>` : `<div class="muted small">None. Add one here, or with Other… when adding a Need.</div>`}
                 </section>
             </div>`;
         }
@@ -3586,6 +3590,12 @@
                 return null;
             }
             if (action === "ob-learn-done") return post("/api/onboarding/learning-done", { id: value });
+            // A planned client (D-1109): This Is It (its id), No, It's New ("none"), Not This One ("undo").
+            if (action === "ob-planned") {
+                const r = await post("/api/onboarding/planned", { mac: f.mac, ...(value === "none" ? { none: true } : value === "undo" ? { undo: true } : { pid: value }) });
+                if (r.ok) onbGo({ mac: f.mac });   // its name (the planned one) is offered afresh
+                return r;
+            }
             if (action === "ob-how") {
                 const [key, answer] = String(value).split(/\|(.*)/s);
                 const [side, ref, field] = key.split("~");
@@ -3647,8 +3657,23 @@
                         : `<div class="small muted">Not seen yet: it appears in the list above once it has rejoined.</div>`}
                     <div class="small">Then take this old entry away: ${F.go("Client Offboarding", F.target("offboarding", { mac: p.mac }))}.</div>`}</section>`;
             }
+            // First (owner, 27 Nov 2026, D-1109): is it one of your planned clients?
+            else if (p && p.planned?.ask) {
+                const head = `<div class="st-head"><h2>Onboard ${F.esc(p.client.name)}</h2><a href="#" class="pl-close" data-view-action="ob-pick" data-value="">✕ Close</a></div>`;
+                const opt = o => `<div class="ob-planned"><b>${F.esc(o.name)}</b> <span class="small muted">${F.esc([o.type, o.maker, o.model].filter(Boolean).join(" · ") || "no details given")}
+                    · ${F.count(o.needs)} Need${o.needs === 1 ? "" : "s"}</span>${o.guess ? ` <span class="pl-tag good">SAME MAKER</span>` : ""}
+                    ${btn("allow", "ob-planned", o.id, "This Is It", `${p.client.name} becomes ${o.name}: its name is offered, its details are used and its Needs move to it`)}</div>`;
+                setup = `<section class="st-box hw-decided">${head}
+                    <div class="ob-big">Is this one of your planned clients?</div>
+                    <div class="small muted">Planned on Planned Changes with Add a New Client. Pick it to bring its name, details and Needs along.</div>
+                    ${p.planned.options.map(opt).join("")}
+                    <div>${btn("plain", "ob-planned", "none", "No, It's New", "Onboard it as a new client; your planned clients keep waiting")}</div></section>`;
+            }
             else if (p) {
                 const head = `<div class="st-head"><h2>Onboard ${F.esc(p.client.name)}</h2><a href="#" class="pl-close" data-view-action="ob-pick" data-value="">✕ Close</a></div>`;
+                const link = p.planned?.link;
+                const linkLine = link ? `<div class="small good">This is your planned client <b>${F.esc(link.name)}</b>: its name, details and ${F.count(link.needs)} Need${link.needs === 1 ? "" : "s"} came with it.
+                    ${btn("plain", "ob-planned", "undo", "Not This One", `${link.name} goes back to Planned Changes with its Needs`)}</div>` : "";
                 const nameBox = `<div class="hw-form"><label class="small">Name <input class="hw-port" data-view-search="name" value="${F.esc(f.name || p.name)}" placeholder="${F.esc(p.client.name)}"></label></div>`;
                 const how = `<div class="hw-ask"><b>How should it get its access?</b>
                     <span class="hw-seg"><button type="button" class="${p.mode === "mirror" ? "on-g" : ""}" data-view-action="ob-mode" data-value="mirror">Mirror Another Client</button><button type="button" class="${p.mode === "scratch" ? "on-g" : ""}" data-view-action="ob-mode" data-value="scratch">Start From Scratch</button></span></div>
@@ -3736,7 +3761,7 @@
                     ["Rules Between Clients", onbList(gives.local, "none")], ["Internet Rules", onbList(gives.internet, "none")], ["Group Settings", onbList(gives.settings, "none")]]
                     .map(([k, v]) => `<tr><th>${k}</th><td>${v}</td></tr>`).join("") : "";
                 const open2 = p.conn === "ok" && !p.blocked;
-                setup = `<section class="st-box hw-decided">${head}${nameBox}${step1}${open2 ? `<h3>2. Its Access</h3>${how}${ask}` : ""}
+                setup = `<section class="st-box hw-decided">${head}${linkLine}${nameBox}${step1}${open2 ? `<h3>2. Its Access</h3>${how}${ask}` : ""}
                     ${gives ? `<h3>It Joins ${F.esc(p.group_name || "")}, Which Gives</h3><table class="cl-table ob-kv"><tbody>${giveRows}</tbody></table>` : ""}
                     ${p.dap?.text ? `<h3>Device Active Protect</h3><div class="small">${F.esc(p.dap.text)} <span class="muted">· switched on by network${(p.dap.networks || []).length ? ` (${F.esc(p.dap.networks.join(", "))})` : ""}; Firewalla decides which clients there it covers</span></div>` : ""}
                     ${(p.changes || []).length ? `<h3>What Else Changes</h3>${p.changes.map(c => `<div class="small">• ${F.esc(c)}</div>`).join("")}` : ""}
@@ -3822,16 +3847,21 @@
         noFilterBar: true,
         source() {
             const f = onbFilter();
-            return "/api/offboarding-page" + (f.mac ? `?mac=${encodeURIComponent(f.mac)}` : "");
+            return "/api/offboarding-page" + (f.mac ? `?mac=${encodeURIComponent(f.mac)}${f.keep ? "&keep=1" : ""}` : "");
         },
         every: 30,
         async onAction(action, value) {
             const f = { ...onbFilter() };
             if (action === "off-pick") { offGo({ mac: value || undefined }); return null; }
+            // The last client in its group (D-1109): Keep the Group drops the steps that delete it.
+            if (action === "off-keep") { offGo({ mac: f.mac, keep: f.keep ? undefined : "1" }); return null; }
+            // Empty Groups (D-1109): Keep It (not offered again) and Offer Again.
+            if (action === "eg-keep") return post("/api/offboarding/keep-group", { id: value });
+            if (action === "eg-offer") return post("/api/offboarding/keep-group", { id: value, undo: true });
             if (action === "off-start") {
                 const p = offPage?.plan;
                 if (!p) return null;
-                const r = await post("/api/offboarding/start", { mac: p.mac });
+                const r = await post("/api/offboarding/start", { mac: p.mac, keep: f.keep || "" });
                 if (!r.ok) say(r.error || "Couldn't add it.");
                 return r;
             }
@@ -3872,7 +3902,10 @@
                 const inChanges = (page.changes || []).some(x => x.request?.mac === p.mac);
                 plan = `<section class="st-box hw-decided"><div class="st-head"><h2>Offboard ${F.esc(p.client.name)}</h2><a href="#" class="pl-close" data-view-action="off-pick" data-value="">✕ Close</a></div>
                     ${p.client.online ? `<div class="hw-warn"><div>⚠ ${F.esc(p.client.name)} is online now. Offboarding starts with it off or gone: turn it off (or take it off the network) first. The steps are shown, but I'm Doing This waits until it is off.</div></div>` : ""}
-                    <h3>What It Has in Your Setup</h3><table class="cl-table"><tbody>${hasRows}</tbody></table></section>
+                    <h3>What It Has in Your Setup</h3><table class="cl-table"><tbody>${hasRows}</tbody></table>
+                    ${p.last_in_group ? `<div class="small ${p.last_in_group.kept ? "muted" : "warn"}">${F.esc(p.client.name)} is the last client in <b>${F.esc(p.last_in_group.name)}</b>.
+                        ${p.last_in_group.kept ? `You are keeping the group: no steps delete it. ${btn("plain", "off-keep", "", "Delete It Too", "Add the steps that delete the empty group, its rules and the lists only it used")}`
+                            : `Deleting the group comes after it (the steps marked Empty group), with its rules and any lists only it used. ${btn("plain", "off-keep", "", "Keep the Group", "Take the steps that delete the group out")}`}</div>` : ""}</section>
                     <section class="st-box"><div class="st-head"><h2>Steps</h2></div>
                     ${inChanges ? "" : `<div class="small warn">Press <b>I'm Doing This</b> before you do the first step: the steps are then saved below and stay as they are while you work (the client's entry goes away at the last step).</div>`}
                     <div class="hw-opt-steps"><div class="hw-tabs">${tabs}${print}</div>
@@ -3881,8 +3914,20 @@
             }
             const changes = page.changes || [];
             const changeBox = `<section class="st-box"><div class="st-head"><h2>Changes</h2></div>${changes.length ? hwChanges(changes) : `<div class="small muted">Nothing in progress.</div>`}</section>`;
+            // Empty Groups (owner, 27 Nov 2026, D-1109): groups with no clients (not Quarantine),
+            // each with its steps to delete it, or Keep It (not offered again).
+            const eg = page.empty_groups || [], egOpen = eg.filter(g => !g.kept), egKept = eg.filter(g => g.kept);
+            const egItem = g => `<article class="lc-item">
+                <div class="lc-head"><span class="pl-tag warn">EMPTY</span> <b>${F.esc(g.name)}</b><span class="small muted">· no clients in it</span></div>
+                <dl class="lc-facts"><dt>Steps</dt><dd><ol class="lc-steps">${g.steps.map(x => `<li>${F.esc(x.title)}</li>`).join("")}</ol></dd></dl>
+                <div class="lc-acts">${hwSavedSteps("eg:" + g.id, `Delete the empty group ${g.name}`, g.steps, g.steps.map(x => x.undo).filter(Boolean).reverse())}
+                    ${btn("plain", "eg-keep", g.id, "Keep It", "You want this group (for clients to come): it isn't offered for deletion again")}</div></article>`;
+            const egBox = eg.length ? `<section class="st-box"><div class="st-head"><h2>Empty Groups</h2><span class="small muted">groups with no clients left in them · Quarantine is never listed</span></div>
+                ${egOpen.length ? egOpen.map(egItem).join("") : `<div class="small good">None to look at.</div>`}
+                ${egKept.length ? `<details class="lc-declined"><summary>Kept <span class="small muted">· ${F.count(egKept.length)} · not offered again</span></summary>
+                    ${egKept.map(g => `<div class="lc-no"><b>${F.esc(g.name)}</b> <span class="muted">· kept ${F.dateTime(g.kept)}</span> ${btn("plain", "eg-offer", g.id, "Offer Again")}</div>`).join("")}</details>` : ""}</section>` : "";
             return `<div class="status-view howto-view">${banner}
-                <div class="st-row"><div class="st-main">${candBox}${plan}</div><div class="st-side">${changeBox}</div></div></div>`;
+                <div class="st-row"><div class="st-main">${candBox}${plan}${egBox}</div><div class="st-side">${changeBox}</div></div></div>`;
         }
     };
 

@@ -3965,6 +3965,10 @@ def howto_seen(watch):
     if kind == "unpaused":
         side = access_sides()[0].get(watch["mac"])
         return bool(side) and access_paused(side) is None
+    if kind == "group_gone":   # Client Offboarding: an empty group deleted (D-1109)
+        return not any(str(g.get("id")) == str(watch["group"]) for g in (state.get("groups") or {}).get("groups") or [])
+    if kind == "list_gone":   # Client Offboarding: a target list only that group used, deleted (D-1109)
+        return str(watch["id"]) not in msp["lists"]
     return False
 
 
