@@ -2112,7 +2112,11 @@ def howto_existing_list(unit, action, direction, suffix="", ips=()):
     action and direction, to extend instead of making another: (1) its lines
     all use the same protocol and ports as this change (another device is
     added), or (2, 15 Nov 2026) it holds only the same device(s) (ips) and
-    this change is for a port (the new port is added). Never a list for
+    this change is for a port (the new port is added), or (3, owner, 27 Nov
+    2026, D-1134) it holds every one of those devices and others too, and this
+    change is for a port: a list for a PC's NAS units that also holds another
+    NAS still gets the new port for them, instead of a second list for
+    them repeating the ports the first already opens. Never a list for
     other devices AND other ports: that is for something else - e.g. "NAS
     to Cameras" isn't extended for file sharing. And never a list that a
     rule On another group, client or network uses too (owner, 24 Nov 2026,
@@ -2134,7 +2138,7 @@ def howto_existing_list(unit, action, direction, suffix="", ips=()):
             if tl and ends == {e.lower() for e in howto_suffix_ends(suffix)}:
                 return r, tl, "port"
             addresses = {t.partition(",")[0].partition(":")[0].strip() for t in lines}
-            if tl and suffix and addresses and addresses <= set(ips) and same_devices is None:
+            if tl and suffix and addresses and (addresses <= set(ips) or set(ips) <= addresses) and same_devices is None:
                 same_devices = (r, tl, "devices")
     return same_devices or (None, None, None)
 
