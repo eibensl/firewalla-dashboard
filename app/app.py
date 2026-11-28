@@ -73,7 +73,7 @@ from assessment import (   # Network Assessment, part 1: Learn (D-1072)
 )
 from traffic import (
     DEST_LIST_DIR, DEST_SOURCES, dest_fetch, dest_lists_status, dest_lists_worker, dest_load,
-    internet_page_worker, msp_worker, outbound_worker, traffic_worker,
+    internet_page_worker, msp_worker, outbound_worker, patterns_needs_worker, traffic_worker,
 )
 from portforwards import (   # Port Forwards (D-1108; its addresses register when it loads)
     pf_worker,
@@ -258,6 +258,7 @@ def startup():
         assessment_worker,
         pf_worker,
         routes_worker,
+        patterns_needs_worker,
     ):
         start_worker(work)
 

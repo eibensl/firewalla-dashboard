@@ -8654,13 +8654,17 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     // either kept as it is. A group's marks of one kind are one change, with
     // one Show Me How (the ways, what else each changes, the ticked way's steps).
     const PT_MARK = { allow: ["To Be Allowed", "good"], block: ["To Be Blocked", "bad"], keep: ["Kept", "muted"] };
-    const PT_CHANGE = { allow: "Allow", block: "Block", lockdown: "Allow only" };
-    const PT_STAGE = { learning: "Learning", making: "Making Its List", list_in: "Allow List In" };
+    const PT_CHANGE = { allow: "Allow", block: "Block", lockdown: "Allow only", dapoff: "Turn DAP off on" };
+    const PT_STAGE = { learning: "Learning", making: "Making Its List", list_in: "Allow List In · DAP Off Next", watching: "Watching" };
+    // Claude's view of a destination (D-1161 part 5).
+    const PT_VERDICT = { needed: ["Needed", "good"], updates: ["Updates", "good"], optional: ["Optional", "warn"], not_needed: ["Not Needed", "bad"], not_sure: ["Not Sure", "muted"] };
+    const ptVerdict = v => !v ? `<span class="muted">--</span>`
+        : `<span class="pl-pill ${PT_VERDICT[v.verdict][1]}" data-tip="${F.esc([v.reason, v.breaks ? "If blocked: " + v.breaks : "", v.line ? "List line: " + v.line : ""].filter(Boolean).join(" · "))}">${PT_VERDICT[v.verdict][0]}</span>`;
     const ptPanel = { open: "", way: {}, tab: "msp", custom: false };   // the change whose Show Me How is open, the way ticked per change, the steps' tab, Custom… picked (its dates not applied yet)
     const PT_CHANGES = "/api/internet-patterns/changes";   // every group's changes, for Planned Changes
     const ptKey = (gid, c) => `${gid}|${c.kind}|${c.doing ? "doing" : "marked"}`;
     // A change in one line, and its state: marked (pick a way) or in progress (steps seen so far).
-    const ptChangeWords = c => `${PT_CHANGE[c.kind]} ${F.count(c.sites.length)} site${c.sites.length === 1 ? "" : "s"}`;
+    const ptChangeWords = c => `${PT_CHANGE[c.kind]} ${F.count(c.sites.length)} ${c.kind === "dapoff" ? "client" : "site"}${c.sites.length === 1 ? "" : "s"}`;
     const ptProgress = c => c.doing ? `<span class="pl-tag new" title="You said you're doing it: the dashboard watches your rules and target lists for each step">Waiting for Setup</span> <span class="small muted">${F.count(c.doing.seen)} of ${F.count(c.doing.of)} step${c.doing.of === 1 ? "" : "s"} seen</span>` : "";
     // The buttons and actions both pages share.
     // Replace DAP (owner, 28 Nov 2026, D-1161). DAP is switched on per
@@ -8719,12 +8723,60 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ${top.map(x => `<tr><td>${F.esc(x.dest)}${x.owner ? ` <span class="small muted">· ${F.esc(x.owner)}</span>` : ""}</td><td data-sort="${x.devices.length}">${F.count(x.devices.length)}</td>
                 <td class="num" data-sort="${x.flows}">${F.count(x.flows)}</td><td class="num" data-sort="${x.days}">${F.count(x.days)} of ${F.count(s.days)}</td><td class="nowrap" data-sort="${x.last || 0}">${F.dateTime(x.last)}</td></tr>`).join("")}
             </tbody></table></div>${cut.length > top.length ? `<div class="small muted">and ${F.count(cut.length - top.length)} more, all in the tables below</div>` : ""}` : "";
+        const cl = r.claude || {};
+        const sugg = rows.filter(x => ["needed", "updates"].includes(x.claude?.verdict) && !x.retain).map(x => x.dest);
+        const late = cl.status === "queued" && Date.now() / 1000 - (cl.asked_at || 0) > 1800;
+        const claude = `<li><b>Claude's view:</b> ${cl.status === "queued" && !late ? `asked ${F.dateTime(cl.asked_at)}, waiting for Claude`
+                : cl.status === "answered" ? `answered ${F.dateTime(cl.at)} (the Claude column; hover for why)` : cl.status === "error" ? `<span class="warn">${F.esc(cl.error || "no answer")}</span>`
+                : late ? `<span class="warn">no answer yet</span>` : "not asked"}
+            · ${btn("plain", "pt-claude", g.id, cl.status === "answered" ? "Ask Again" : "Ask Claude", "Claude looks at this group's destinations and says what each is for: needed, updates, optional or not needed. One Ask Now question; it decides nothing")}
+            ${sugg.length && !locked ? btn("plain", "pt-retain", JSON.stringify([g.id, sugg, true]), `Use Claude's Suggestions (${F.count(sugg)})`, "Tick every destination Claude calls Needed or Updates; untick any you disagree with") : ""}</li>`;
         return `<div class="pt-allow"><h3>Allow List</h3>
             <ul class="small pt-notes">
                 <li><b>Retained:</b> ${F.count(kept.length)} of ${F.count(rows.length)} destinations of this period${locked ? " (in progress: Not Doing This first, to change it)" : ` · ${pick(true, "Select All", "Keep every destination of this period")} ${pick(false, "Clear All", "Keep none: start again")}`}</li>
+                ${claude}
                 ${dry}
                 ${r.retain?.unseen?.length ? `<li><b>Kept, not seen this period:</b> ${r.retain.unseen.map(F.esc).join(", ")}</li>` : ""}
-            </ul>${table}${changeHtml}</div>`;
+            </ul>${table}${changeHtml}${ptTried(r, g)}</div>`;
+    }
+    // Tried But Not Allowed and the emergency undo (D-1161 part 3), once its list and block are in.
+    function ptTried(r, g) {
+        if (!["list_in", "watching"].includes(r.stage)) return "";
+        const tried = r.tried || [];
+        const act = x => x.adding ? `<span class="pl-tag new" data-tip="Retained: the allow list's Show Me How above adds it">Being Added</span>`
+            : x.kept ? `<span class="muted">Kept blocked</span> ${btn("plain", "pt-keep", JSON.stringify([g.id, x.dest, "unkeep"]), "Undo", "Ask about it again")}`
+            : `${btn("plain", "pt-retain", JSON.stringify([g.id, [x.dest], true]), "Add to List", "Retain it: the allow list's Show Me How adds the line to its list")} ${btn("plain", "pt-keep", JSON.stringify([g.id, x.dest, "keep"]), "Keep Blocked", "It may stay blocked: it stops asking")}`;
+        const rowsHtml = tried.map(x => `<tr><td>${F.esc(x.dest)}${x.new ? ` <span class="pl-tag new" data-tip="${x.devices.length > 1 ? "Never reached before, and tried by several clients: often an update moving to new servers" : "Never reached before this period"}">New</span>` : ""}<div class="small muted">${[x.owner, x.ports.join(", ")].filter(Boolean).map(F.esc).join(" · ")}</div></td>
+            <td data-sort="${x.devices.length}"><span data-tip="${F.esc(x.devices.map(d => d.name).join(", "))}">${F.count(x.devices.length)}</span></td><td class="num" data-sort="${x.tries}">${F.count(x.tries)}</td>
+            <td class="nowrap" data-sort="${x.first || 0}">${F.dateTime(x.first)}</td><td class="nowrap" data-sort="${x.last || 0}">${F.dateTime(x.last)}</td>
+            <td data-sort="${x.claude?.verdict || ""}">${ptVerdict(x.claude)}</td><td>${act(x)}</td></tr>`).join("");
+        const blocks = (r.blocks || []).map(b => `<a class="rule-link" href="#" data-rule="${F.esc(b.pid)}">#${F.esc(b.pid)} ${F.esc(b.name)}</a>`).join(", ");
+        return `<h3>Tried But Not Allowed</h3>
+            <ul class="small pt-notes"><li>What its clients tried that its own block stopped${r.list_in_at ? ` (block in since ${F.dateTime(r.list_in_at)})` : ""}. <b>New</b>: never reached before.</li></ul>
+            ${tried.length ? `<div class="pt-table"><table class="cl-table"><thead><tr><th>Destination</th><th>Clients</th><th class="num">Tries</th><th>First</th><th>Last</th><th>Claude</th><th>Action</th></tr></thead><tbody>${rowsHtml}</tbody></table></div>`
+                : `<div class="small muted">Nothing blocked by its list yet.</div>`}
+            <h3>Emergency Undo</h3>
+            <ul class="small pt-notes"><li>If something stops working: pause or delete ${blocks || "its block rule"} in the Firewalla app (Rules) or on the MSP. The group reaches every site again; its list stays. The allow list's Show Me How then offers the block again.</li></ul>`;
+    }
+    // What waits on Replace DAP (D-1161 part 4): each item with its actions; it clears when acted on.
+    function ptNeeds(needs, f) {
+        const items = needs?.items || [];
+        if (!items.length) return "";
+        const line = x => x.kind === "tried"
+            ? `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.dest)}${x.owner ? ` (${F.esc(x.owner)})` : ""} was blocked by its list · ${F.count(x.devices.length)} client${x.devices.length === 1 ? "" : "s"} tried it, first ${F.dateTime(x.at)}
+                · ${btn("plain", "pt-retain", JSON.stringify([x.group, [x.dest], true]), "Add to List", "Retain it: the group's allow list Show Me How adds the line")} ${btn("plain", "pt-keep", JSON.stringify([x.group, x.dest, "keep"]), "Keep Blocked", "It may stay blocked")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
+            : `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.name)} has been offline since ${F.dateTime(x.at)}, after its group's block went in. Is its list missing something? · ${btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Acknowledge", "You have seen it: it stops counting")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: "blocked" }))}</li>`;
+        return `<section class="st-box"><div class="st-head"><h2>Needs You <span class="small muted">· Replace DAP</span></h2><span class="small muted">${F.count(items.length)}</span></div>
+            <ul class="small pt-notes">${items.map(line).join("")}</ul></section>`;
+    }
+    // The finish line (D-1161 part 6): per network, the clients DAP protects and how many have their group's own list.
+    function ptDapNetworks(nets) {
+        if (!nets?.length) return "";
+        return `<section class="st-box"><div class="st-head"><h2>DAP By Network <span class="small muted">· DAP is switched on per network: a network comes out once every client it protects has its group's own list</span></h2></div>
+            <div class="pt-table"><table class="cl-table"><thead><tr><th>Network</th><th class="num">DAP Protects</th><th class="num">With Their Own List</th><th>Next Step</th></tr></thead><tbody>
+            ${nets.map(n => `<tr><td>${F.esc(n.network)}</td><td class="num" data-sort="${n.protected}">${F.count(n.protected)}</td><td class="num" data-sort="${n.listed}">${F.count(n.listed)}</td>
+                <td>${n.ready ? `<span class="good">Ready: take it out of DAP (Protect › Device Active Protect › Apply To) or turn DAP off per client</span>` : `<span class="muted">${F.count(n.protected - n.listed)} still depend on DAP</span>`}</td></tr>`).join("")}
+            </tbody></table></div></section>`;
     }
     async function ptAction(action, value) {
         if (action === "pt-mark") {
@@ -8748,6 +8800,18 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const [group, dests, on] = JSON.parse(value);
             const r = await post("/api/internet-patterns/retain", { group, dests, on });
             if (r && r.ok === false) say(r.error || "That couldn't be saved.");
+            return r;
+        }
+        if (action === "pt-keep" || action === "pt-ack") {
+            // Keep Blocked / Unkeep a destination its block stopped; Acknowledge a Needs You item.
+            const [group, what, act] = JSON.parse(value);
+            const r = await post("/api/internet-patterns/tried", action === "pt-ack" ? { group, key: what, action: "ack" } : { group, dest: what, action: act });
+            if (r && r.ok === false) say(r.error || "That couldn't be saved.");
+            return r;
+        }
+        if (action === "pt-claude") {
+            const r = await post("/api/internet-patterns/claude", { group: value });
+            say(r && r.ok === false ? r.error || "Claude couldn't be asked." : "Asked. Claude's view shows in the Claude column in a minute or two.");
             return r;
         }
         if (action === "pt-replace") {
@@ -8874,7 +8938,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const g = s.group;
             if (!g) return `<div class="status-view patterns-view"><section class="st-box">${controls}
                 <div class="muted lt-empty">Pick a group to see what its clients ${blocked ? "are blocked from" : "reach"} on the internet.</div></section>
-                ${ptReplaceList(s.replace_groups || [], f)}</div>`;
+                ${ptNeeds(s.needs, f)}${ptReplaceList(s.replace_groups || [], f)}${ptDapNetworks(s.dap_networks)}</div>`;
             // A row can have parts allowed (or blocked) by different kinds of rule (D-962): it shows when any part matches.
             const parts = r => r.by_parts || [{ by: r.by }];
             const shown = (s.rows || []).filter(r => by === "all" || (by ? parts(r).some(x => x.by === by) : !blocked || parts(r).some(x => x.by !== "firewalla")));
@@ -8913,8 +8977,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 <td class="num" data-sort="${r.flows}">${F.count(r.flows)}</td><td class="num nowrap" data-sort="${r.days}">${F.count(r.days)} of ${F.count(s.days)}</td>
                 <td class="nowrap" data-sort="${r.first || 0}">${F.dateTime(r.first)}</td><td class="nowrap" data-sort="${r.last || 0}">${F.dateTime(r.last)}</td>
                 <td class="pt-by" data-sort="${F.esc(r.by)}">${r.now_allowed ? `<span class="small muted">Reached since ${F.dateTime(r.now_allowed)}</span>` : byCell(r)}</td>
-                ${retainMode ? `<td data-sort="${r.retain ? 1 : 0}">${retainCell(r)}</td>` : `<td data-sort="${F.esc(r.mark || "")}">${markCell(r)}</td>`}</tr>`;
-            const head = `<thead><tr><th>Destination</th>${one ? "<th>Shared By</th>" : ""}<th>Clients</th><th class="num">${blocked ? "Blocks" : "Connections"}</th><th class="num">Days</th><th>First</th><th>Last</th><th>${blocked ? "Blocked By" : "Allowed By"}</th><th>${retainMode ? "Retain" : "Mark"}</th></tr></thead>`;
+                ${retainMode ? `<td data-sort="${r.claude?.verdict || ""}">${ptVerdict(r.claude)}</td><td data-sort="${r.retain ? 1 : 0}">${retainCell(r)}</td>` : `<td data-sort="${F.esc(r.mark || "")}">${markCell(r)}</td>`}</tr>`;
+            const head = `<thead><tr><th>Destination</th>${one ? "<th>Shared By</th>" : ""}<th>Clients</th><th class="num">${blocked ? "Blocks" : "Connections"}</th><th class="num">Days</th><th>First</th><th>Last</th><th>${blocked ? "Blocked By" : "Allowed By"}</th>${retainMode ? "<th>Claude</th><th>Retain</th>" : "<th>Mark</th>"}</tr></thead>`;
             const box = (title, note, rows, under = "") => rows.length || under ? `<section class="st-box"><div class="st-head"><h2>${title} <span class="small muted">· ${note}</span></h2><span class="small muted">${F.count(rows.length)}</span></div>
                 ${rows.length ? `<div class="pt-table"><table class="cl-table pt-rows${one ? " pt-one" : ""}">${head}<tbody>${rows.map(row).join("")}</tbody></table></div>` : ""}${under}</section>` : "";
             const levels = one ? box("All Destinations", "every destination of this group in one table · sort on any column, Shift+click for more", live)
@@ -8938,7 +9002,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                         <li>Destinations collected between: ${ptShortDay(Math.max(period.start, s.recorded_since || 0))} - ${ptShortDay(period.kind === "custom" ? period.end - 1 : Date.now() / 1000)}</li>
                     </ul>
                 </div></section>
-                ${s.replace ? ptReplaceBox(s.replace, g, s.replace.on ? ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f) : "") : ""}
+                ${ptNeeds(s.needs, f)}
+                ${s.replace ? ptReplaceBox(s.replace, g, s.replace.on ? ptAllowList(s, g, s.rows || [], changeLines("lockdown") + changeLines("dapoff"), blocked, f) : "") : ""}
                 <section class="st-box">${controls}
                     <ul class="small muted pt-notes">
                         <li>One row per destination, with the clients that share it.</li>

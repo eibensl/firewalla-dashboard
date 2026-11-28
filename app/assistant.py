@@ -49,6 +49,7 @@ from traffic import (
     api_outbound, dest_asn, dest_classify, device_activity_detail, outbound_base,
     outbound_data, site_test_load, site_test_lock, site_test_results, traffic_bytes,
     traffic_companions_of, traffic_device_name, traffic_loaded_by, traffic_rule_name,
+    patterns_lock, patterns_save, patterns_state,
 )
 
 
@@ -765,6 +766,67 @@ Reply with ONLY one JSON object, no other text, no code fence:
 one entry per item, in the same order."""
 
 
+# Replace DAP, Claude's view (owner, 28 Nov 2026, D-1161 part 5): for one
+# group, what each internet destination is for and whether the group needs
+# it. Asked only when you press Ask Claude (it counts toward Ask Now's
+# daily limit); never decides: you tick what the list keeps.
+CLAUDE_ALLOWLIST_SYSTEM = """You help the owner of a home network give one group of devices its own internet allow list on their Firewalla router: the group may reach only the destinations on its list, everything else is blocked. The owner is not a network engineer: write plain, short English.
+
+You get the group (its name and the makers of its devices) and the internet destinations its devices reached (and, when its list is already in, the ones they tried that were blocked), each with its owner when known, ports, how many of the group's devices use it, on how many days, and how many connections.
+
+For each destination say what it is for and whether the group needs it:
+- needed: the devices need it to work (their maker's cloud, the app's control, sign-in, time).
+- updates: needed for firmware or software updates.
+- optional: an extra feature some may want (remote viewing from outside, voice assistant links, video storage).
+- not_needed: data collection, analytics, ads, tracking, or something the devices work without.
+- not_sure: you can't tell. Always not_sure for a bare address with no name or owner: never guess from an address.
+Judge from the name, its owner, the ports and how the devices use it. Destinations of the devices' own maker on many days are usually needed. A name server (DNS, port 53) or time server (NTP, port 123) the devices ask directly is needed.
+"reason": what it is, at most 15 words. "breaks": what stops working if it is blocked, at most 15 words ("nothing noticeable" when nothing). "line": the line you would put on the list, a parent domain when the maker uses many servers under one name (for example tplinkcloud.com), else the destination as given.
+
+Reply with ONLY one JSON object, no other text, no code fence:
+{"answers": [{"dest": "the destination, exactly as given", "verdict": "needed, updates, optional, not_needed or not_sure", "reason": "...", "breaks": "...", "line": "..."}]}
+one entry per destination, in the same order."""
+
+
+def claude_allowlist_queue(gid, prompt, dests, now):
+    """Queue Claude's view for one group: (ok, error)."""
+    with claude_lock:
+        st = claude_load()
+        day = st["usage"].setdefault(claude_today(), {})
+        if day.get("asked", 0) >= CLAUDE_DAILY_CAP:
+            return False, f"Today's limit of {CLAUDE_DAILY_CAP} Ask Now questions is used up."
+        if any(q["kind"] == "allowlist" and q["ref"] == gid and q["status"] in ("queued", "working") for q in st["questions"]):
+            return False, "Claude is already looking at this group."
+        day["asked"] = day.get("asked", 0) + 1
+        st["questions"].append({"id": os.urandom(8).hex(), "kind": "allowlist", "ref": gid, "asked_at": now, "status": "queued",
+                                "tries": 0, "by": "you", "prompt": prompt, "dests": dests})
+        claude_save(st)
+    return True, None
+
+
+def claude_allowlist_store(q, text, meta, error=None):
+    """Claude's view on the group's page: how many destinations it answered."""
+    answers = {}
+    if text:
+        t = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(text).strip())
+        start, end = t.find("{"), t.rfind("}")
+        try:
+            value = json.loads(t[start:end + 1]) if start >= 0 < end else {}
+        except ValueError:
+            value = {"answers": claude_batch_salvage(t)}
+        asked = set(q.get("dests") or [])
+        for x in (value.get("answers") or []) if isinstance(value, dict) else []:
+            if isinstance(x, dict) and str(x.get("dest")) in asked and x.get("verdict") in ("needed", "updates", "optional", "not_needed", "not_sure"):
+                answers[str(x["dest"])] = {"verdict": x["verdict"], **{k: str(x.get(k) or "")[:200] for k in ("reason", "breaks", "line")}}
+    with patterns_lock:
+        st = patterns_state()
+        st["claude"][str(q["ref"])] = {"asked_at": q.get("asked_at"), "at": meta.get("at"), "answers": answers,
+                                       "status": "answered" if answers else "error",
+                                       "error": None if answers else (error or "Claude's reply had no usable answers")}
+        patterns_save(st)
+    return len(answers)
+
+
 def claude_decided_queue(units, now):
     """Queue the nightly question (one, with every unit). Returns how many."""
     items = [{"key": u["key"], "facts": claude_with_changes(u["facts"])} for u in units]
@@ -872,6 +934,8 @@ def claude_question(q):
         return (CLAUDE_BATCH_SYSTEM + CLAUDE_CHANGES_NOTE, q["prompt"]) if q.get("prompt") else None
     if q["kind"] == "decided":
         return (CLAUDE_DECIDED_SYSTEM + CLAUDE_CHANGES_NOTE, q["prompt"]) if q.get("prompt") else None
+    if q["kind"] == "allowlist":
+        return (CLAUDE_ALLOWLIST_SYSTEM, q["prompt"]) if q.get("prompt") else None
     return None
 
 
@@ -1022,6 +1086,14 @@ def api_claude_answer(request: Request, payload: dict = Body(default={})):
                 st["questions"] = [x for x in st["questions"] if x["id"] != qid]
             else:
                 q.update(status="error", error="Claude's reply had no usable answers")
+        elif q["kind"] == "allowlist":
+            # Replace DAP's view of one group: on its Internet Patterns page.
+            if payload.get("ok") and claude_allowlist_store(q, payload.get("result"), meta):
+                day["answered"] = day.get("answered", 0) + 1
+                st["questions"] = [x for x in st["questions"] if x["id"] != qid]
+            else:
+                q.update(status="error", error=str(payload.get("error") or "Claude's reply had no usable answers")[:300])
+                claude_allowlist_store(q, None, meta, q["error"])
         elif q["kind"] == "question":
             # A Questions message: its answer lives in the questions database.
             if payload.get("ok"):
