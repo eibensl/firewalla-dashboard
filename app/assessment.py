@@ -121,6 +121,20 @@ ASSESSMENT_PLACE_WORDS = {"router_port": ("wired", "Router port (your answer)"),
                           "fw_wifi": ("wifi", "Firewalla Wi-Fi, access point not reported (your answer)")}
 
 
+def assessment_places_publish(st):
+    """Every client placed by your answer, from the saved answers alone, so
+    the Clients pages have them from the start (owner, 28 Nov 2026: after a
+    restart BirdBuddy left WiFi Clients until the assessment's first run).
+    A client a Firewalla switch or AP reports keeps that place: the page
+    uses an answer only for a client nothing reports."""
+    places = {}
+    for qid, a in (st.get("answers") or {}).items():
+        if qid.startswith("client|") and (a or {}).get("answer") in ASSESSMENT_PLACE_WORDS:
+            connection, label = ASSESSMENT_PLACE_WORDS[a["answer"]]
+            places[qid.split("|", 1)[1].upper()] = {"answer": a["answer"], "connection": connection, "label": label}
+    state["answered_places"] = places   # a finished copy, for the Clients pages
+
+
 def assessment_load():
     had = os.path.exists(ASSESSMENT_FILE)
     st = policy_read_json(ASSESSMENT_FILE) or {}
@@ -248,7 +262,6 @@ def assessment_build(st):
     # Every client.
     now = time.time()
     clients = []
-    answered_places = {}
     for d in state.get("devices") or []:
         mac = up(d.get("mac"))
         if not mac or mac in gear_macs or "FIREWALLA" in up(d.get("vendor")):
@@ -288,16 +301,13 @@ def assessment_build(st):
             choice = ask(qid, "unplaced", f"How Is {row['name']} Connected?",
                          "It is online, but no Firewalla access point or switch reports it." + (" The switches see it on more than one port." if mac in ambiguous else ""))
             row.update(level=choice[2] if choice else "Ask", why=(f"{choice[1]} (your answer)" if choice else "Not reported by any Firewalla access point or switch"), ask=qid)
-            if choice and choice[0] in ASSESSMENT_PLACE_WORDS:
-                connection, label = ASSESSMENT_PLACE_WORDS[choice[0]]
-                answered_places[mac] = {"answer": choice[0], "connection": connection, "label": label}
         else:
             row.update(level="Not Seen Yet", why="Offline, and not seen on Firewalla gear since this check started")
         if place and not row["online"]:
             row["why"] += " (where it was last seen)"
         clients.append(row)
 
-    state["answered_places"] = answered_places   # a finished copy, for the Clients pages
+    assessment_places_publish(st)
 
     # VPN clients: their traffic always goes through the router.
     for peers in (state.get("vpn_peers") or {}).values():
@@ -622,6 +632,10 @@ def assessment_publish(full):
 
 
 def assessment_worker():
+    try:
+        assessment_places_publish(assessment_load())   # at once: the Clients pages need only the answers
+    except Exception as exc:
+        print("Network Assessment answers not read:", exc)
     time.sleep(120)   # the router's devices, switches and APs are read first
     while True:
         try:
