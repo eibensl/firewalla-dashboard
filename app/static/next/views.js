@@ -8668,11 +8668,14 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         return list.length === 1 ? F.esc(list[0][0]) : list.sort((a, b) => b[1] - a[1]).map(([m, n]) => `${F.esc(m)} ${F.count(n)}`).join(", ");
     };
     const ptShortDay = t => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}${d.getFullYear() !== new Date().getFullYear() ? "/" + d.getFullYear() : ""}`; };
-    const ptReplaceButton = (gid, on) => btn(on ? "pl-act" : "pl-act blue", "pt-replace", JSON.stringify([gid, !on]), on ? "Turn Off" : "Turn On",
-        on ? "Back to this group's internet patterns only; nothing in Firewalla changes" : "Open the steps that give this group its own allow list in place of Device Active Protect");
+    // A slider that shows the state (owner, 28 Nov 2026: a Turn Off button beside "On" read as the state).
+    const ptReplaceSwitch = (gid, on) => `<button type="button" class="pl-switch pt-switch${on ? " on" : ""}" role="switch" aria-checked="${on}" aria-label="Replace DAP"
+        data-view-action="pt-replace" data-value="${F.esc(JSON.stringify([gid, !on]))}" data-tip="${on ? "Turn it off: back to this group's internet patterns only. Nothing in Firewalla changes" : "Turn it on: the steps that give this group its own allow list in place of Device Active Protect"}">
+        <span class="pl-switch-track"><span class="pl-switch-knob"></span></span><span class="pl-switch-label">${on ? "On" : "Off"}</span></button>`;
     const PT_CHECK = { true: ["✓", "good"], false: ["!", "warn"], null: ["·", "muted"] };
     function ptReplaceBox(r, g) {
-        const head = `<div class="st-head"><h2>Replace DAP <span class="small muted">· ${r.on ? `On${r.default ? " by default (DAP protects none of its clients)" : r.since ? ` since ${F.dateTime(r.since)}` : ""}` : "Off"}</span></h2>${ptReplaceButton(g.id, r.on)}</div>`;
+        const note = r.default ? (r.on ? "on by default: DAP protects none of its clients" : "off by default: DAP protects some of its clients") : r.on && r.since ? `on since ${F.dateTime(r.since)}` : "";
+        const head = `<div class="st-head"><h2>Replace DAP${note ? ` <span class="small muted">· ${note}</span>` : ""}</h2>${ptReplaceSwitch(g.id, r.on)}</div>`;
         if (!r.on) return `<section class="st-box">${head}<ul class="small muted pt-notes">
             <li>Turn it on for the steps that give ${F.esc(g.name)} its own allow list, with the rest of the internet blocked, in place of DAP.</li>
             <li>Nothing changes in Firewalla until you do the steps.</li></ul></section>`;
