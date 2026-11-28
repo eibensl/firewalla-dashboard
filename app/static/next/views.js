@@ -3350,12 +3350,17 @@
                 list.map(x => `<tr><td>${F.esc(x.from)}</td><td>${F.esc(x.country || "--")}</td><td>${F.esc(x.port)}${x.service ? ` <span class="muted">${F.esc(x.service)}</span>` : ""}</td>
                     <td>${x.outcome === "allowed" ? `<span class="good">Allowed</span>` : `<span class="muted">Blocked</span>`}</td><td data-sort="${x.connections}">${F.count(x.connections)}</td>
                     <td data-sort="${x.bytes}">${F.bytes ? F.bytes(x.bytes) : F.count(x.bytes)}</td><td data-sort="${x.last || 0}">${F.dateTime(x.last)}</td></tr>`), "No traffic to it in this time.");
-            exp("pfForwards", ["Name", "Internet Port", "To", "State", "Last Used", "Connections", "Blocked", "Countries"],
-                page.forwards.map(x => [x.name, `${x.proto} ${x.port}`, `${x.to} port ${x.to_port}`, x.enabled ? "On" : "Off", F.dateTime(x.last_used), x.connections, x.blocked, x.countries.join(", ")]));
+            // Blocked Ahead of Time (D-1147): your Block rules that stop the forward, for all of the internet or a part of it.
+            const pfBlockedWords = x => (x.blocked_by || []).map(b => `from ${b.from} by #${b.pid}`).join("; ");
+            exp("pfForwards", ["Name", "Internet Port", "To", "State", "Blocked By Your Rules", "Last Used", "Connections", "Blocked", "Countries"],
+                page.forwards.map(x => [x.name, `${x.proto} ${x.port}`, `${x.to} port ${x.to_port}`, x.enabled ? "On" : "Off", pfBlockedWords(x), F.dateTime(x.last_used), x.connections, x.blocked, x.countries.join(", ")]));
+            const pfBlocked = x => !(x.blocked_by || []).length ? "" : `<div class="small">${x.blocked_by.some(b => b.full)
+                    ? `<span class="pl-tag bad" data-tip="A Block rule wins over a port forward: nobody on the internet can reach it (Network Assessment says what to do)">BLOCKED</span> `
+                    : ""}${x.blocked_by.map(b => `<span class="${b.full ? "bad" : "muted"}">Blocked from ${F.esc(b.from)} by <a href="#" data-rule="${F.esc(b.pid)}">#${F.esc(b.pid)}</a></span>`).join("<br>")}</div>`;
             const fwdRows = page.forwards.map(x => `<tr class="${picked?.key === x.key ? "on" : ""}">
                 <td><a href="${F.href(F.target("portforwards", { pick: picked?.key === x.key ? undefined : x.key }))}" data-tip="${picked?.key === x.key ? "Hide its connections" : "Show its connections below"}"><b>${F.esc(x.name || "(no name)")}</b></a></td>
                 <td>${F.esc(x.proto)} ${F.esc(x.port)}</td><td>${F.esc(x.to)}${x.to_ip ? ` <span class="muted">${F.esc(x.to_ip)}</span>` : ""} port ${F.esc(x.to_port)}</td>
-                <td>${x.enabled ? `<span class="warn">On</span>` : `<span class="muted">Off</span>`}</td><td data-sort="${x.last_used || 0}">${x.last_used ? F.dateTime(x.last_used) : `<span class="muted">not in 30 days</span>`}</td>
+                <td>${x.enabled ? `<span class="warn">On</span>` : `<span class="muted">Off</span>`}${pfBlocked(x)}</td><td data-sort="${x.last_used || 0}">${x.last_used ? F.dateTime(x.last_used) : `<span class="muted">not in 30 days</span>`}</td>
                 <td data-sort="${x.connections}">${F.count(x.connections)}</td><td data-sort="${x.blocked}">${F.count(x.blocked)}</td><td>${F.esc(x.countries.join(", ") || "--")}</td>
                 <td>${btn("plain ai", "pf-ask", "f|" + x.key, "Ask Claude")}</td></tr>`);
             exp("pfUpnp", ["Network", "UPnP / NAT-PMP"], page.upnp.map(u => [u.network, u.on ? "On" : "Off"]));
@@ -3603,7 +3608,7 @@
             // Findings (D-1072, the ones that need no traffic history; owner, 25 Nov 2026: right after
             // Questions): one box per job, as List Check's (D-1062), with Decline (D-1063).
             // List Check's own findings: one line each, done on Target Lists.
-            const AS_KIND = { gear_partial: "NON-FIREWALLA GEAR", gear_hidden: "BEHIND ANOTHER ROUTER", unenforceable: "RULE CAN'T WORK",
+            const AS_KIND = { gear_partial: "NON-FIREWALLA GEAR", gear_hidden: "BEHIND ANOTHER ROUTER", unenforceable: "RULE CAN'T WORK", forward_blocked: "FORWARD BLOCKED",
                 never_same_network: "NEVER WORKS", never_partial: "SHARED GEAR", overridden: "OVERRIDDEN", contradiction: "ALLOW AGAINST BLOCK",
                 duplicate: "DUPLICATE", group_to_group: "NOT SUPPORTED", unused: "UNUSED", keeps_blocked: "KEEPS GETTING BLOCKED" };
             const finds = a.findings || [], fToDo = finds.filter(x => !x.declined), fNo = finds.filter(x => x.declined), lcs = a.list_check || [], ous = a.open_unused || [];

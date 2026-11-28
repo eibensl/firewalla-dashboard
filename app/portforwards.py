@@ -28,7 +28,7 @@ from fastapi import Body
 from core import Fields, INTERFACE_METADATA, app, policy_read_json, router_ready, state
 from router import feature_settings
 from flows import flush_internet_traffic, internet_traffic_connection, recent_flow_device_name
-from access import access_sides, open_unused_load
+from access import access_covers, access_rule_text, access_sides, open_unused_load
 from traffic import inbound_service
 
 PF_FILE = os.environ.get("FIREWALLA_PORT_FORWARDS_FILE", "/data/port_forwards.json")
@@ -76,6 +76,60 @@ def pf_target(m, sides=None):
     sides = sides if sides is not None else access_sides()[0]
     name = (sides.get(m["to_mac"]) or {}).get("name") if m.get("to_mac") else None
     return name or m.get("to_ip") or "unknown client"
+
+
+# Blocked Ahead of Time (to-do item 20, owner, 27 Nov 2026, D-1147): on
+# Firewalla an inbound Block beats a port forward (help center: inbound block
+# rules such as a region block win over port forwarding), except its own
+# default inbound firewall (Ingress Firewall, purpose "firewall": forwards get
+# through it by design). So a Block rule of yours that covers a forward's
+# client, protocol and port stops it for the internet it names: a country,
+# a list, an address, or "All traffic" (then nobody can reach it).
+PF_LOCAL_KINDS = {"device", "group", "network", "local_networks", "peer", "all_devices"}
+
+
+def pf_port_in(spec, port):
+    """Is the port inside a rule's port text ("22", "80,443", "1000-2000")? No text = every port."""
+    if not spec:
+        return True
+    try:
+        p = int(str(port).split("-")[0])
+    except ValueError:
+        return True
+    for part in str(spec).replace(" ", "").split(","):
+        low, _, high = part.partition("-")
+        if low.isdigit() and (not high or high.isdigit()) and int(low) <= p <= int(high or low):
+            return True
+    return False
+
+
+def pf_blocked_by(m, sides, rules=None):
+    """The Block rules that stop a forward (m: a port_forward_maps entry):
+    [{pid, text, from, full}]; full = for all of the internet."""
+    side = sides.get(m.get("to_mac") or "") or next((s for s in sides.values() if m.get("to_ip") and s.get("ip") == m["to_ip"]), None)
+    if not side:
+        return []
+    out = []
+    for r in rules if rules is not None else (state.get("policy_rules") or {}).get("rules") or []:
+        if r.get("action") != "block" or r.get("disabled") or r.get("purpose") == "firewall":
+            continue
+        if (r.get("direction") or "bidirection") not in ("inbound", "bidirection"):
+            continue
+        match = r.get("matching") or {}
+        full = match.get("kind") == "device_control"
+        if not full and match.get("kind") in PF_LOCAL_KINDS:
+            continue   # a rule between your own clients, not the internet
+        # "All traffic for" one client names it twice; for a group it says TAG (the group itself).
+        if not access_covers(r.get("applies_on"), side) or (full and match.get("id") != "TAG" and not access_covers(match.get("object"), side)):
+            continue
+        proto = str(r.get("protocol") or "").lower()
+        if proto and m["proto"] not in proto.replace(" ", "").split(","):
+            continue
+        if not pf_port_in(r.get("local_port"), m.get("to_port") or m["port"]):
+            continue
+        out.append({"pid": str(r.get("pid")), "text": access_rule_text(r), "from": "all of the internet" if full else match.get("label") or "part of the internet",
+                    "full": full})
+    return sorted(out, key=lambda x: (not x["full"], x["pid"]))
 
 
 def pf_words(m, sides=None):
@@ -199,6 +253,7 @@ def api_port_forwards_page():
                          "to_port": m.get("to_port") or m["port"], "enabled": bool(m.get("enabled")), "last_used": last,
                          "connections": sum(x["connections"] for x in allowed), "blocked": sum(x["connections"] for x in mine if x["outcome"] != "allowed"),
                          "bytes": sum(x["bytes"] for x in allowed), "countries": sorted({x["country"] for x in allowed if x["country"]}),
+                         "blocked_by": pf_blocked_by(m, sides),
                          "traffic": sorted(mine, key=lambda x: -(x["last"] or 0))[:200]})
     upnp_on = set((snap or {}).get("upnp") or [])
     upnp = [{"network": name, "on": bool({uuid, intf} & upnp_on)} for name, uuid, intf in pf_lans()]
@@ -259,4 +314,5 @@ def pf_facts(ref):
     f = next((x for x in page["forwards"] if x["key"] == key), {})
     return {**base, "forward": pf_words(m), "last_used": when(f.get("last_used")), f"connections_{PF_DAYS}_days": f.get("connections"),
             "blocked_tries": f.get("blocked"), "countries": f.get("countries"),
+            "your_block_rules_stopping_it": [f"#{b['pid']} {b['text']}: blocks it from {b['from']}" for b in f.get("blocked_by") or []],
             "traffic": [{**x, "last": when(x["last"])} for x in (f.get("traffic") or [])[:40]]}

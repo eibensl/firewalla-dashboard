@@ -53,6 +53,7 @@ from fastapi.responses import FileResponse, Response
 
 from core import Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, state
 from flows import local_history_fetch
+from router import feature_settings
 
 ASSESSMENT_FILE = os.environ.get("FIREWALLA_ASSESSMENT_FILE", "/data/assessment.json")
 ASSESSMENT_EVERY = 60                  # seconds between looks
@@ -423,6 +424,26 @@ def assessment_findings(st, clients, now):
                 f"{r.get('pid')}:{','.join(hit)}")
     for f in rule_findings(rules, groups, sides, clients, now):
         add(f["id"], f["kind"], f["tone"], f["title"], f["facts"], f["steps"], f["sig"])
+    # A port forward one of your Block rules stops for all of the internet
+    # (D-1147): nobody can reach it, so the forward is an open door to nothing
+    # or the Block is wider than meant. Part blocks (a country, a list) are
+    # only listed on Port Forwards: they are usually meant.
+    from portforwards import pf_blocked_by, pf_words
+    for m in (feature_settings.get("box") or {}).get("port_forward_maps") or []:
+        if not m.get("enabled"):
+            continue
+        full = [b for b in pf_blocked_by(m, sides, rules) if b["full"]]
+        if full:
+            add(f"forward|{m['proto']}|{m['port']}", "forward_blocked", "warn", f"Port forward {m['proto'].upper()} {m['port']} can't be reached",
+                [["Forward", pf_words(m, sides)],
+                 ["Blocked By", "; ".join(f"#{b['pid']} {b['text']}" for b in full)],
+                 ["Why It Matters", "On Firewalla a Block rule on traffic coming in wins over a port forward: this rule blocks all internet traffic to that client, so nobody can use the forward."],
+                 ["What To Do", "If the forward is still needed, narrow the Block (outbound only, or only some countries); if not, delete the forward."]],
+                ["Decide whether the forward is still needed: Port Forwards shows when it was last used",
+                 "If it is: in the Firewalla app, open the Block rule and set its direction to outbound only, or limit it to the countries or lists you mean to block",
+                 "If it isn't: in the Firewalla app, delete the port forward (Network Manager › Port Forwarding)",
+                 "Check this page again: this goes once the forward can be reached or is gone"],
+                f"{m['to_mac'] or m['to_ip']}:{m.get('to_port') or m['port']}:{','.join(b['pid'] for b in full)}")
     # The 7-day tier (trafficcheck.py, D-1088): only once a full week of traffic is recorded.
     # A week of rows is read every 10 minutes, not at every look.
     # A failed read keeps the last result and waits the same 10 minutes: the
@@ -448,7 +469,7 @@ def assessment_findings(st, clients, now):
     st["traffic"] = {"ready": found is not None, "days": assessment_traffic["days"], "at": assessment_traffic["at"]}
     for f in found or []:
         add(f["id"], f["kind"], f["tone"], f["title"], f["facts"], f["steps"], f["sig"])
-    kinds = ("gear_hidden", "gear_partial", "unenforceable", "contradiction", "overridden", "never_same_network",
+    kinds = ("gear_hidden", "gear_partial", "unenforceable", "forward_blocked", "contradiction", "overridden", "never_same_network",
              "group_to_group", "never_partial", "duplicate", *TRAFFIC_ORDER, "unused")
     out.sort(key=lambda x: (x["declined"] is not None, kinds.index(x["kind"]), x["title"]))
     # A finding that goes keeps its first-seen time for a day: one that comes
