@@ -8722,7 +8722,9 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ${(r.checks || []).map(c => `<tr><td class="${PT_CHECK[c.ok][1]}">${PT_CHECK[c.ok][0]}</td><td class="nowrap"><b>${F.esc(c.title)}</b></td><td class="pt-ready-text">${F.esc(c.text)}</td></tr>`).join("")}
             </tbody></table>`;
         const listed = ["list_in", "watching"].includes(r.stage);
-        const warn = (r.warnings || []).map(w => `<div class="small bad">! ${F.esc(w.text)}. Its clients may be cut off until it is fixed.</div>`).join("");
+        const warn = (r.warnings || []).map(w => `<div class="small bad">! ${F.esc(w.text)}. Its clients may be cut off until it is fixed.</div>`).join("")
+            // Lines a wider *. line already covers (D-1173): optional, never a Needs You.
+            + (r.tidy || []).map(x => `<div class="small muted">Not needed on ${F.esc(x.list)}: ${x.lines.map(l => `<code>${F.esc(l)}</code>`).join(", ")}. A <code>*.</code> line on it already covers ${x.lines.length === 1 ? "it" : "them"}; taking ${x.lines.length === 1 ? "it" : "them"} out is optional.</div>`).join("");
         if (!listed) return `<section class="st-box">${head}${ptStepper(r.stage)}${warn}
             <div class="small">${r.stage !== "learning" ? "" : r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
             ${checks}${ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f, true)}
