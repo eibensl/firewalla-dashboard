@@ -4272,7 +4272,13 @@ def patterns_build(gid, view):
     marked or changed: a build reads a year of daily totals (up to a second
     for All Devices)."""
     st = patterns_refresh()
-    key = (gid, view, json.dumps(st["period"], sort_keys=True), st["changed"])
+    # Also when your lists or rules change (28 Nov 2026: a page built just
+    # after a start, before the lists were read, asked for a list that was
+    # there, for a minute). The rules are read every few seconds: what they
+    # say counts, not when they were read.
+    rules = (state.get("policy_rules") or {}).get("rules") or []
+    key = (gid, view, json.dumps(st["period"], sort_keys=True), st["changed"], msp.get("lists_at"),
+           hash(tuple((r.get("pid"), r.get("disabled"), r.get("updated_at")) for r in rules)))
     kept = patterns_built.get(key)
     if kept and time.time() - kept[0] < 60:
         return kept[1]
