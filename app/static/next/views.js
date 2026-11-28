@@ -8661,13 +8661,21 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     // Replace DAP (owner, 28 Nov 2026, D-1161). DAP is switched on per
     // network and Firewalla picks the clients it protects, so a group gets
     // a count, not a yes or no.
-    const ptDapWords = d => d.covered ? `DAP protects ${F.count(d.covered)} of ${F.count(d.of)}` : "Not protected by DAP";
+    // The banner's makers: one name alone, else each with its count (owner, 28 Nov 2026).
+    const ptMakers = (makers, total) => {
+        const list = Object.entries(makers || {}), unknown = total - list.reduce((t, [, n]) => t + n, 0);
+        if (unknown > 0) list.push(["Unknown", unknown]);
+        return list.length === 1 ? F.esc(list[0][0]) : list.sort((a, b) => b[1] - a[1]).map(([m, n]) => `${F.esc(m)} ${F.count(n)}`).join(", ");
+    };
+    const ptShortDay = t => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}${d.getFullYear() !== new Date().getFullYear() ? "/" + d.getFullYear() : ""}`; };
     const ptReplaceButton = (gid, on) => btn(on ? "pl-act" : "pl-act blue", "pt-replace", JSON.stringify([gid, !on]), on ? "Turn Off" : "Turn On",
         on ? "Back to this group's internet patterns only; nothing in Firewalla changes" : "Open the steps that give this group its own allow list in place of Device Active Protect");
     const PT_CHECK = { true: ["✓", "good"], false: ["!", "warn"], null: ["·", "muted"] };
     function ptReplaceBox(r, g) {
         const head = `<div class="st-head"><h2>Replace DAP <span class="small muted">· ${r.on ? `On${r.default ? " by default (DAP protects none of its clients)" : r.since ? ` since ${F.dateTime(r.since)}` : ""}` : "Off"}</span></h2>${ptReplaceButton(g.id, r.on)}</div>`;
-        if (!r.on) return `<section class="st-box">${head}<div class="small muted">Turn it on to give ${F.esc(g.name)} its own allow list and a block on the rest of the internet, in place of Device Active Protect. Nothing changes in Firewalla until you do the steps.</div></section>`;
+        if (!r.on) return `<section class="st-box">${head}<ul class="small muted pt-notes">
+            <li>Turn it on for the steps that give ${F.esc(g.name)} its own allow list, with the rest of the internet blocked, in place of DAP.</li>
+            <li>Nothing changes in Firewalla until you do the steps.</li></ul></section>`;
         const left = (r.checks || []).filter(c => c.ok === false).length;
         return `<section class="st-box">${head}
             <div class="small"><b>Stage: Learning.</b> ${r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
@@ -8865,7 +8873,6 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 ${rows.length ? `<div class="pt-table"><table class="cl-table pt-rows${one ? " pt-one" : ""}">${head}<tbody>${rows.map(row).join("")}</tbody></table></div>` : ""}${under}</section>` : "";
             const levels = one ? box("All Destinations", "every destination of this group in one table · sort on any column, Shift+click for more", live)
                 : PT_LEVELS.map(([id, title, note]) => box(title, note, live.filter(r => r.level === id))).join("");
-            const makers = Object.entries(s.makers || {}).map(([m, n]) => `${F.esc(m)} ${F.count(n)}`).join(" · ");
             // The group's changes: its marks of each kind, each with one Show Me How.
             const plan = s.plan || [];
             const ownKind = blocked ? "allow" : "block", otherKind = blocked ? "block" : "allow";
@@ -8879,12 +8886,21 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             return `<div class="status-view patterns-view">
                 <section class="st-verdict info"><div class="st-verdict-main">
                     <div class="st-headline">${F.esc(g.name)}: ${F.count(live.length)} Destination${live.length === 1 ? "" : "s"} ${blocked ? "Blocked" : "Allowed"}</div>
-                    <div class="st-summary">${F.count(g.devices)} client${g.devices === 1 ? "" : "s"}${makers ? ` (${makers})` : ""} · ${F.count(s.days)} day${s.days === 1 ? "" : "s"} with traffic, ${F.dateTime(period.start)} to ${period.kind === "custom" ? F.dateTime(period.end) : "now"}${s.recorded_since && s.recorded_since > period.start ? ` · recorded since ${F.dateTime(s.recorded_since)}` : ""}${s.replace ? ` · ${ptDapWords(s.replace.dap)}` : ""}</div>
+                    <ul class="st-summary pt-facts">
+                        <li>${F.count(g.devices)} Client${g.devices === 1 ? "" : "s"} (Mfgr(s): ${ptMakers(s.makers, g.devices)})</li>
+                        ${s.replace ? `<li>DAP protects: ${F.count(s.replace.dap.covered)} of ${F.count(s.replace.dap.of)}</li>` : ""}
+                        <li>Destinations collected between: ${ptShortDay(Math.max(period.start, s.recorded_since || 0))} - ${ptShortDay(period.kind === "custom" ? period.end - 1 : Date.now() / 1000)}</li>
+                    </ul>
                 </div></section>
                 ${s.replace ? ptReplaceBox(s.replace, g) : ""}
                 <section class="st-box">${controls}
-                    <div class="small muted lt-note">Each destination is listed once, with the clients that share it. ${blocked ? "Blocked By" : "Allowed By"} is the rule the router credited: <strong>DAP</strong> = Device Active Protect, <strong>Admin</strong> = a rule of yours${blocked ? ", <strong>Firewalla</strong> = block lists and Firewalla's features" : ", <strong>No Rule</strong> = nothing stopped it"}. Days = the days it was seen on, of the days recorded. <strong>Mark</strong> a row ${blocked ? "To Be Allowed" : "To Be Blocked"}, or keep it as it is: either way it moves to the foot of the page. This group's ${blocked ? "To Be Allowed" : "To Be Blocked"} rows are one change, with its Show Me How under them.</div>
-                    ${s.dap?.since ? `<div class="small muted lt-note"><strong>DAP</strong> blocks leave no flow record: they are read from each client's Device Active Protect rule, whose hit counter the dashboard reads (counted since ${F.dateTime(s.dap.since)}; several blocks between two reads are all put at the last one). This period: ${F.count(s.dap.blocks)} block${s.dap.blocks === 1 ? "" : "s"} on ${F.count(s.dap.clients)} client${s.dap.clients === 1 ? "" : "s"}.</div>` : ""}</section>
+                    <ul class="small muted pt-notes">
+                        <li>One row per destination, with the clients that share it.</li>
+                        <li><strong>${blocked ? "Blocked By" : "Allowed By"}:</strong> <strong>DAP</strong> (Device Active Protect) · <strong>Admin</strong> (a rule of yours) · ${blocked ? "<strong>Firewalla</strong> (block lists and Firewalla's features)" : "<strong>No Rule</strong> (nothing stopped it)"}</li>
+                        <li><strong>Days:</strong> the days it was seen, of the days recorded.</li>
+                        <li><strong>Mark:</strong> ${blocked ? "To Be Allowed" : "To Be Blocked"} or Keep moves a row to the foot of the page. The marked rows are one change, with its Show Me How.</li>
+                        ${s.dap?.since ? `<li><strong>DAP blocks:</strong> ${F.count(s.dap.blocks)} this period, on ${F.count(s.dap.clients)} client${s.dap.clients === 1 ? "" : "s"}. Counted from each client's DAP rule since ${F.dateTime(s.dap.since)} (they leave no flow record).</li>` : ""}
+                    </ul></section>
                 ${levels || `<section class="st-box"><div class="muted lt-empty">${blocked ? "Nothing blocked for this group with this choice." : "Nothing recorded for this group with this choice."}</div></section>`}
                 ${blocked ? box("Now Allowed", "every client has reached it since its last block · leaves 7 days after that block", now) : ""}
                 ${changes}
