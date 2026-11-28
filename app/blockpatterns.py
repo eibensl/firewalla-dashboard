@@ -124,7 +124,13 @@ def bp_add_card(p, c, now):
                                            "dst_name": c["dst"]["name"], "port": c["port"], "cur": 0, "total": 0,
                                            "first": c["first_seen"], "last": 0, "added": now})
     cur = c["blocked_flows"] or 0
-    if cur > rec["cur"]:
+    if rec["last"] and (c["first_seen"] or 0) > rec["last"]:
+        # Every try now on record is newer than the last one counted: the old
+        # ones have left the 7 days, so all of these are new (28 Nov 2026: only
+        # a rise over the last count was added, so the same tries coming back
+        # after a week added nothing and a failed fix went unnoticed).
+        rec["total"] += cur
+    elif cur > rec["cur"]:
         rec["total"] += cur - rec["cur"]
     rec["cur"] = cur
     rec["last"] = max(rec["last"] or 0, c["last_seen"] or 0)

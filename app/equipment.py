@@ -3130,6 +3130,12 @@ def eh_ack_apply(c, uid, unit, now):
     a = acks.get(uid)
     if not a:
         return
+    if not a.get("keys") and keys and v["state"] == "look":
+        # An acknowledgement saved from 24 to 28 Nov 2026 covers no check (see
+        # eh_verdict's "look"): it takes the checks failing now, which are the
+        # ones it was pressed for unless something else has gone wrong since.
+        a["keys"] = keys
+        eh_meta(c, "look_acks", acks)
     if v["state"] != "look":
         # Cleared by itself only when none of the checks it covered still fail:
         # after a restart every unit reads Healthy for its first 30 s (the
@@ -4001,7 +4007,9 @@ def eh_verdict(c, kind, uid, raw, norm, now, devices):
         since = unit["verdict"]["since"] if before == state_ and unit.get("verdict") else now
         word = "Needs a Look"
     unit["verdict"] = {"state": state_, "word": word, "sentence": sentence, "since": since, "buckets": buckets,
-                       "checks": [{k: ch[k] for k in ("key", "name", "ok", "value")} for ch in checks]}
+                       # "look" marks the checks that make it Needs a Look: eh_ack_apply reads it
+                       # (28 Nov 2026: it wasn't kept, so an acknowledgement covered no check at all).
+                       "checks": [{**{k: ch[k] for k in ("key", "name", "ok", "value")}, "look": bool(ch.get("look"))} for ch in checks]}
     eh_ack_apply(c, uid, unit, now)
     eh_planned_apply(c, uid, unit, now)
     # An outage our checks found while Firewalla says Healthy is an incident too.

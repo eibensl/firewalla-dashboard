@@ -2728,15 +2728,18 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
                 # giving every port stayed).
                 ips = {ip for t in decided[pid] for ip in (t.get("ips") or [t.get("ip")]) + howto_reserved(t["mac"]) if ip}
                 new_text = dict(howto_lines_without(tl.get("targets"), ips, port[0], asked)[1])
-                lines = [str(new_text.get(t, t)) for t in tl.get("targets") or [] if new_text.get(t, t) is not None]
-                if not lines:
+                copied = [str(new_text.get(t, t)) for t in tl.get("targets") or [] if new_text.get(t, t) is not None]
+                if not copied:
                     skipped.append(f"#{pid} {text} (it only gave what you asked to take away)")
                     continue
             else:
-                lines = [str(t) for t in tl.get("targets") or [] if str(t).strip()]
+                copied = [str(t) for t in tl.get("targets") or [] if str(t).strip()]
+            # (28 Nov 2026: these were kept under "lines", the name that holds what
+            # you asked for, so the new Allow list below was written with the lines
+            # of the last list copied here.)
             lname = howto_fit([tl.get("name") or "List", srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ")
-            steps += howto_list_copy_steps(r, lname, lines, new_name)
-            copy = {**copy, "sim_targets": lines}
+            steps += howto_list_copy_steps(r, lname, copied, new_name)
+            copy = {**copy, "sim_targets": copied}
         elif pid in deciding:
             skipped.append(f"#{pid} {text} (it is what allows what you asked to take away)")
             continue
@@ -2894,7 +2897,8 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
             extended += 1
             users = howto_list_users((old_rule.get("matching") or {}).get("id"))
             # A list named after its old port only: worth renaming.
-            named = re.findall(r"\d{2,5}", old_list.get("name") or "")
+            # (Not the list's own number: "T08 NAS" read as "mentions only port 08", 28 Nov 2026.)
+            named = re.findall(r"\d{2,5}", re.sub(r"^\s*[A-Za-z]{1,4}\d{1,4}\b", "", old_list.get("name") or ""))
             rename = (f" Its name mentions only port {', '.join(named)}: you may want to rename it to include {words}."
                       if why == "devices" and named and not any(n in suffix for n in named) else "")
             step, new_targets = howto_list_edit_step(
@@ -2921,7 +2925,8 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                               "app": {"note": "Target lists can only be edited on the MSP website."},
                               "note": "It already holds exactly these clients and no rule uses it, so it is reused instead of making a new list. Then Save & Apply.",
                               "picture": "msp-targetlist-edit.jpg", "undo": f"Put back its old lines: {'; '.join(old)}",
-                              "watch": {"kind": "list", "id": str(list_id), "name": name, "lines": lines}})
+                              "watch": {"kind": "list", "id": str(list_id), "name": name, "lines": lines,
+                                        "not": [o for o in old if not howto_line_covered(lines, o)]}})
         else:
             made += 1
             name = howto_own_list_name(u, dst_picked, dsts, taken, groups, list_prefix)
@@ -3094,7 +3099,7 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                                            "lines": new_lines, "old": [o for o, _ in changed]},
                                    "app": {"note": "Target lists can only be edited on the MSP website."}, "note": "Edit each line to the new text, then Save & Apply.",
                                    "picture": "msp-targetlist-edit.jpg", "undo": "Put the lines back as they were: " + "; ".join(o for o, _ in changed) + ".",
-                                   "watch": {"kind": "list", "id": tl_id, "name": tl.get("name"), "lines": new_lines}})
+                                   "watch": {"kind": "list", "id": tl_id, "name": tl.get("name"), "lines": new_lines, "not": [o for o, _ in changed]}})
                 # (An edited line needs no step of its own to go: one list, one step each.)
                 if gone:
                     steps_.append({"title": f"Remove these lines from \"{tl.get('name')}\"",
@@ -4003,8 +4008,12 @@ def howto_seen(watch):
         want = {norm(l) for l in watch["lines"]}
         if kind == "list":
             # Every line's address, protocol and ports are in the list, however
-            # they are written there (D-1126).
-            return any(all(howto_line_covered(tl.get("targets") or [], l) for l in watch["lines"]) for tl in named)
+            # they are written there (D-1126). A step that takes ports off a line
+            # names the lines as they were ("not"): none of them may still be held
+            # whole (28 Nov 2026: the wider line of today held the narrower one the
+            # step asks for, so the step was seen before anything was done).
+            return any(all(howto_line_covered(tl.get("targets") or [], l) for l in watch["lines"])
+                       and not any(howto_line_covered(tl.get("targets") or [], o) for o in watch.get("not") or []) for tl in named)
         return any(not (want & {norm(t) for t in tl.get("targets") or []}) for tl in named)
     if kind == "rule":
         return howto_rule_pid(watch) is not None
@@ -4221,7 +4230,9 @@ def howto_request(payload):
     fields = Fields(payload)
     text = lambda k, n: fields.text(k, n, strip=False)
     return {"act": "block" if payload.get("act") == "block" else "allow", "a": text("a", 30000), "b": text("b", 30000),
-            "proto": text("proto", 10), "port": text("port", 40), "both": bool(payload.get("both")), "let": text("let", 60000)}
+            # The whole port list, as the page's plan takes it (28 Nov 2026: cut at 40
+            # characters, so a long list was saved as other ports than the plan showed).
+            "proto": text("proto", 10), "port": text("port", 4000), "both": bool(payload.get("both")), "let": text("let", 60000)}
 
 
 def howto_request_steps(req, chosen):

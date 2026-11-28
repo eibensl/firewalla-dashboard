@@ -67,6 +67,23 @@ def rulecheck_key(rule):
             str(rule.get("remote_port") or ""), str(rule.get("local_port") or ""))
 
 
+def rulecheck_when(rule):
+    """When a rule runs: its schedule (cron and length) and its end, or None
+    for a rule that is on all the time."""
+    sch = rule.get("schedule") or {}
+    when = (sch.get("cron"), sch.get("duration"), rule.get("ends_at"))
+    return when if any(when) else None
+
+
+def rulecheck_same_time(a, b):
+    """Two rules are only set against each other (the same rule, one covering
+    the other, one winning over the other) when they run at the same times
+    (28 Nov 2026, D-1146: a weekday Block and a weekend Block read as "the
+    same rule, delete one"; an always-on Block as "never applies" beside an
+    Allow that runs on Saturdays)."""
+    return rulecheck_when(a) == rulecheck_when(b)
+
+
 def rulecheck_rank(rule):
     """Tier, then level: a lower pair comes first in Firewalla's order."""
     return (rule.get("seq") if rule.get("seq") is not None else 2, access_rule_level(rule))
@@ -238,7 +255,7 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
             continue
         wide, between = {}, {}
         for m in covered:
-            w = min((o for o in by_client[m] if o is not r and o.get("action") == r.get("action")
+            w = min((o for o in by_client[m] if o is not r and o.get("action") == r.get("action") and rulecheck_same_time(o, r)
                      and rulecheck_rank(o)[0] == rulecheck_rank(r)[0] and rulecheck_rank(o) > rulecheck_rank(r)
                      and rulecheck_target_covers(o, r) and rulecheck_direction_covers(o, r)), key=rulecheck_rank, default=None)
             if w is None:
@@ -271,7 +288,7 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
         covered = on[r.get("pid")]
         first = {}
         for m in covered:
-            winner = min((o for o in by_client[m] if o is not r and rulecheck_rank(o) < rulecheck_rank(r)
+            winner = min((o for o in by_client[m] if o is not r and rulecheck_rank(o) < rulecheck_rank(r) and rulecheck_same_time(o, r)
                           and rulecheck_target_covers(o, r) and rulecheck_direction_covers(o, r)),
                          key=lambda o: (rulecheck_rank(o), 0 if o.get("action") == "allow" else 1), default=None)
             if winner is None:
@@ -304,8 +321,8 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
     for key, group in same_key.items():
         allows = [r for r in group if r.get("action") == "allow"]
         for b in (r for r in group if r.get("action") == "block"):
-            a = next((x for x in allows if rulecheck_direction_covers(x, b)), None)
-            part = None if a or (b.get("direction") or "bidirection") != "bidirection" else next(iter(allows), None)
+            a = next((x for x in allows if rulecheck_direction_covers(x, b) and rulecheck_same_time(x, b)), None)
+            part = None if a or (b.get("direction") or "bidirection") != "bidirection" else next((x for x in allows if rulecheck_same_time(x, b)), None)
             if not a and not part:
                 continue
             a = a or part
@@ -322,17 +339,19 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
                 f"{b.get('pid')}:{a.get('pid')}")
         for action in ("allow", "block"):
             for way in ("bidirection", "outbound", "inbound"):
-                twins = sorted((r for r in group if r.get("action") == action and (r.get("direction") or "bidirection") == way),
-                               key=lambda r: int(r["pid"]) if str(r.get("pid")).isdigit() else 0)
-                if len(twins) < 2:
-                    continue
-                spare = twins[1:]
-                add(f"twin|{twins[0].get('pid')}", "duplicate",
-                    f"Rules {' and '.join('#' + str(r.get('pid')) for r in twins)} are the same rule",
-                    [["Rules", "; ".join(rulecheck_label(r) for r in twins[:RULECHECK_NAMES_MAX])],
-                     ["Why It Matters", "Same clients, same target, same action and direction: one of them is enough."],
-                     ["What To Do", f"Keep #{twins[0].get('pid')} and delete the other{'s' if len(spare) > 1 else ''}."]],
-                    [s for r in spare for s in rulecheck_remove_steps(r)], ",".join(str(r.get("pid")) for r in twins))
+                for when in {rulecheck_when(r) for r in group}:
+                    twins = sorted((r for r in group if r.get("action") == action and (r.get("direction") or "bidirection") == way
+                                    and rulecheck_when(r) == when),
+                                   key=lambda r: int(r["pid"]) if str(r.get("pid")).isdigit() else 0)
+                    if len(twins) < 2:
+                        continue
+                    spare = twins[1:]
+                    add(f"twin|{twins[0].get('pid')}", "duplicate",
+                        f"Rules {' and '.join('#' + str(r.get('pid')) for r in twins)} are the same rule",
+                        [["Rules", "; ".join(rulecheck_label(r) for r in twins[:RULECHECK_NAMES_MAX])],
+                         ["Why It Matters", "Same clients, same target, same action and direction: one of them is enough."],
+                         ["What To Do", f"Keep #{twins[0].get('pid')} and delete the other{'s' if len(spare) > 1 else ''}."]],
+                        [s for r in spare for s in rulecheck_remove_steps(r)], ",".join(str(r.get("pid")) for r in twins))
 
     # ---- 6. A rule from one group to another ----
     for r in live:

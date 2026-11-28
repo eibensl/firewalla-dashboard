@@ -2067,7 +2067,9 @@
                 if (!window.confirm("Remove this row, with its Sources, Targets and ports?")) return null;
                 return ctRowsChange(s, needId, rows => { rows.splice(rows.findIndex(r => r.id === rowId), 1); });
             }
-            if (action === "ct-row-action") return ctRowsChange(s, needId, rows => { row(rows).action = rest[0]; });
+            // The dropdown's own value ends in a bar and the engine adds "|" and the choice: the choice is the last part
+            // (28 Nov 2026: the part before it, always empty, was sent, so every change was refused).
+            if (action === "ct-row-action") return ctRowsChange(s, needId, rows => { row(rows).action = rest[rest.length - 1]; });
             if (action === "ct-side-add") {
                 const [which, key] = [rest[0], rest.slice(1).join("|")];
                 if (!key) return null;

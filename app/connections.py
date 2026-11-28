@@ -824,8 +824,10 @@ def need_line_check(line, need, src, dst, groups, rules, isolated, seen):
         text = "Allowed today, in use" if used else "Allowed today, not used in a year"
     elif not allowed:
         today, text = "blocked", "Blocked today by " + (blocked[0]["deciding"].get("text") or "a rule")
-        # Your rules say blocked, yet the router let it through this year.
-        if any((x["mac"], y["mac"], key) in seen for x, y, r in results):
+        # Your rules say blocked, yet the router let it through this year. Not for
+        # a Block row: the traffic from before your change is why you block it
+        # (28 Nov 2026: it kept the row from ever reading set up).
+        if need.get("action") != "block" and any((x["mac"], y["mac"], key) in seen for x, y, r in results):
             today, text = "partly", text + ", yet allowed traffic on it was recorded: check on the Access Test"
     else:
         today, text = "partly", f"Allowed for {len(allowed)} of {len(results)} ways ({len(blocked)} blocked by {blocked[0]['deciding'].get('text') or 'a rule'})"
@@ -894,7 +896,7 @@ def connections_needs(details, rows, sides, groups, devices):
             for line in row["lines"]:
                 each = []
                 for x in need_line_ports(line):
-                    c = need_line_check(x, {**need, "src": row["src"], "dst": row["dst"]}, rsrc, rdst, groups, rules, isolated, seen)
+                    c = need_line_check(x, {**need, "src": row["src"], "dst": row["dst"], "action": row["action"]}, rsrc, rdst, groups, rules, isolated, seen)
                     each.append({**x, "key": need_port(x)[0] + "|" + x["direction"], "label": need_port(x)[1], "check": c,
                                  "state": "set_up" if c["today"] in good else "waiting", "row": row["id"]})
                 lines.append({**line, "label": ", ".join(p["label"] for p in each), "ports_each": each,
@@ -1295,7 +1297,7 @@ def api_connections_need(payload: dict = Body(default={})):
                     extra = {"kind": "keep", "keep": f.choice("keep", ("allowed", "blocked")) or "blocked",
                              "for_item": f.text("for_item", 200), "for_text": f.text("for_text", 300), "cause": f.text("cause", 300),
                              "for_request": {"act": r.choice("act", ("allow", "block")) or "allow", "a": r.text("a", 3000),
-                                             "b": r.text("b", 3000), "proto": r.text("proto", 10), "port": r.text("port", 40),
+                                             "b": r.text("b", 3000), "proto": r.text("proto", 10), "port": r.text("port", 4000),
                                              "both": r.flag("both")}}
                     if not extra["for_request"]["a"] or not extra["for_request"]["b"]:
                         return {"ok": False, "error": "Which change is this pair kept from?"}
