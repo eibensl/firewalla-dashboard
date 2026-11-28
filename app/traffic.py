@@ -3886,7 +3886,7 @@ def patterns_seen(watch):
                    and str(r.get("target") or "").lower().lstrip("*.") == str(watch["domain"]).lower()
                    for r in (state.get("policy_rules") or {}).get("rules") or [])
     if kind == "dap-off":
-        return str((access_device_protect.get(str(watch.get("mac") or "").upper()) or {}).get("state") or "").lower() not in ("active", "optimizing")
+        return not patterns_dap_cover([str(watch.get("mac") or "").upper()])[0]
     if kind == "group_no_internet":
         return patterns_blocks_internet(watch["group"])
     if kind == "dap-net-off":
@@ -4560,11 +4560,23 @@ def patterns_needs_worker():
         time.sleep(60)
 
 
+def patterns_dap_off_by_you():
+    """Clients whose own DAP rule you turned off (Turn Off DAP on This Device).
+    Firewalla then pauses the client's DAP Block rule but leaves its DAP state
+    "active" (owner, 28 Nov 2026: all 31 of G14 turned off in the app and on
+    the MSP; the state still said active, the rules said disabled)."""
+    rules = [r for r in (state.get("policy_rules") or {}).get("rules") or [] if r.get("purpose") == "dap" and r.get("action") == "block"]
+    on = {str(r.get("target") or "").upper() for r in rules if r.get("disabled") is not True}
+    return {str(r.get("target") or "").upper() for r in rules if r.get("disabled") is True} - on
+
+
 def patterns_dap_cover(macs):
     """The clients Device Active Protect protects now, and every client's
     DAP state counted. DAP is switched on per network; per client it can
-    only be turned off, and Firewalla decides which clients it takes."""
-    state_of = {m: str((access_device_protect.get(m) or {}).get("state") or "").lower() or "unknown" for m in macs}
+    only be turned off, and Firewalla decides which clients it takes. A
+    client whose DAP rule you turned off counts as "off", whatever its state."""
+    off = patterns_dap_off_by_you()
+    state_of = {m: "off" if m in off else str((access_device_protect.get(m) or {}).get("state") or "").lower() or "unknown" for m in macs}
     return [m for m in macs if state_of[m] in PATTERNS_DAP_COVERED], Counter(state_of.values())
 
 
