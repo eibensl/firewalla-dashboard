@@ -3868,6 +3868,7 @@ def patterns_state():
     st.setdefault("tried_keep", {})   # group id -> {dest: {at}}: blocked by its own block, and to stay so (Keep Blocked)
     st.setdefault("acks", {})      # group id -> {key: at}: Needs You items you acknowledged
     st.setdefault("list_in", {})   # group id -> when its allow list and block were first seen in place
+    st.setdefault("dap_from", {})  # group id -> the clients DAP protected then: Turn DAP Off ticks each as it goes off
     st.setdefault("claude", {})    # group id -> {asked_at, status, error, at, answers: {dest: {...}}}: Claude's view (part 5)
     st.setdefault("changed", 0)
     return st
@@ -3946,7 +3947,10 @@ def patterns_plan_args(st, group):
     if group.get("pseudo") or not patterns_replace_switch(st, group["id"], covered)["on"]:
         return {}, []
     stage = patterns_stage(st, group["id"], True, len(covered))
-    return st["retain"].get(str(group["id"])) or {}, covered if stage == "list_in" else []
+    # Turn DAP Off lists every client DAP protected when its list went in, so
+    # each is ticked as it goes off instead of dropping out (owner, 28 Nov 2026).
+    dap_clients = sorted(set(st["dap_from"].get(str(group["id"])) or []) | set(covered)) if stage == "list_in" else []
+    return st["retain"].get(str(group["id"])) or {}, dap_clients
 
 
 def patterns_progress(st, now):
@@ -4137,20 +4141,23 @@ def patterns_ways(group, kind, items):
         by_net = {}
         for i in clients:
             by_net.setdefault(patterns_network_of(i["mac"]), []).append(i)
+        off = sum(1 for i in clients if patterns_seen({"kind": "dap-off", "mac": i["mac"]}))
         per = {"id": "dap-clients", "recommended": True,
                "title": f"Turn Device Active Protect off on {len(clients)} client{'s' if len(clients) != 1 else ''}, one by one",
-               "summary": ", ".join(i["dest"] for i in clients[:4]) + (f" and {len(clients) - 4} more" if len(clients) > 4 else ""),
-               "impact": ["good", "Only these clients: DAP stays on for every other client on their network"],
+               "summary": f"{off} of {len(clients)} done: each is ticked once the router says DAP is off on it",
+               "impact": None,
                "steps": [{"title": f"Turn Device Active Protect off on {i['dest']}", "msp": {"path": [], "fields": []},
                           "app": {"path": ["Home", "Protect", "Device Active Protect", "Protected Devices", i["dest"]],
                                   "fields": [["Button", "Turn Off DAP on This Device", None]]},
                           "note": "In the Firewalla app only: Protect › Device Active Protect › Protected Devices › the client › Turn Off DAP on This Device. "
                                   "Its group's own list and block keep it in check.",
-                          "undo": f"Turn DAP on again on {i['dest']} (it learns again).", "watch": {"kind": "dap-off", "device": i["dest"], "mac": i["mac"]}}
+                          "undo": f"Turn DAP on again on {i['dest']} (it learns again).", "watch": {"kind": "dap-off", "device": i["dest"], "mac": i["mac"]},
+                          "seen": patterns_seen({"kind": "dap-off", "mac": i["mac"]})}
                          for i in clients]}
-        free = [net for net, members in by_net.items() if not patterns_net_others(net, {i["mac"] for i in members})]
+        free = [net for net, members in by_net.items() if not patterns_net_others(net, {i["mac"] for i in members})
+                and any(not patterns_seen({"kind": "dap-off", "mac": i["mac"]}) for i in members)]
         out = [per]
-        if free and len(free) == len(by_net):
+        if free:
             out.append({"id": "dap-network", "recommended": False,
                         "title": f"Take {', '.join(free)} out of Device Active Protect",
                         "summary": "Every client DAP protects there is in a group with its own allow list",
@@ -4505,8 +4512,13 @@ def patterns_needs_publish(now=None):
             stage = patterns_stage(st, gid, patterns_replace_switch(st, gid, covered)["on"], len(covered))
             if stage in ("list_in", "watching") and gid not in st["list_in"]:
                 st["list_in"][gid], changed = now, True
+            if stage == "list_in":
+                had = set(st["dap_from"].get(gid) or [])
+                if not set(covered) <= had:
+                    st["dap_from"][gid], changed = sorted(had | set(covered)), True
             elif stage not in ("list_in", "watching") and gid in st["list_in"]:
                 del st["list_in"][gid]
+                st["dap_from"].pop(gid, None)
                 changed = True
         if changed:
             patterns_save(st)

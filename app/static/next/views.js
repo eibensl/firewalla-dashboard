@@ -8884,7 +8884,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const d = change.doing;
             return `<div class="pt-smh">${head}
                 <div class="pt-way on"><div><div><b>${F.esc(d.title)}</b></div>
-                    <div class="small pt-impact ${F.esc(d.impact[0])}">${F.esc(d.impact[1])}</div>
+                    ${d.impact ? `<div class="small pt-impact ${F.esc(d.impact[0])}">${F.esc(d.impact[1])}</div>` : ""}
                     <div class="small">${d.steps.map((s, i) => `<div class="${s.seen ? "good" : "muted"}">${s.seen ? "✓" : "○"} ${i + 1} · ${F.esc(s.title)}${s.seen ? " · seen" : ""}</div>`).join("")}</div>
                     <div class="small muted">Watched since ${F.dateTime(d.at)}: it is Done by itself once every step is seen in your rules and target lists (read every few minutes).</div>
                     ${steps(d)}
@@ -8898,7 +8898,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 <button type="button" class="pt-tick${on ? " on" : ""}" data-view-action="pt-way" data-value="${F.esc(JSON.stringify([key, w.id]))}" aria-label="Use way ${i + 1}" title="Use this way">${on ? "☑" : "☐"}</button>
                 <div><div><b>${i + 1} · ${F.esc(w.title)}</b>${w.recommended ? ` <span class="pl-pill good">Recommended</span>` : ""}</div>
                     <div class="small muted">${F.esc(w.summary || "")}</div>
-                    <div class="small pt-impact ${F.esc(w.impact[0])}">${F.esc(w.impact[1])}</div>
+                    ${w.impact ? `<div class="small pt-impact ${F.esc(w.impact[0])}">${F.esc(w.impact[1])}</div>` : ""}
+                    ${on && w.steps.some(s => "seen" in s) ? `<div class="small">${w.steps.map((s, i) => `<div class="${s.seen ? "good" : "muted"}">${s.seen ? "✓" : "○"} ${i + 1} · ${F.esc(s.title)}${s.seen ? " · done" : ""}</div>`).join("")}</div>` : ""}
                     ${on ? steps(w) + (w.steps.length ? `<div class="pl-acts">${btn("pl-act blue", "pt-doing", JSON.stringify([group.id, change.kind, w.id]), "☑ I'm Doing This", "You are making this change in Firewalla this way: the dashboard then watches for each step, and the change is Done once all are seen")}</div>` : "") : ""}</div></div>`;
         };
         return `<div class="pt-smh">${head}
