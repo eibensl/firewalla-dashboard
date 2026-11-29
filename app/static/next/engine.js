@@ -1340,7 +1340,16 @@
     // Pages marked "hidden" are reached by links only. Settings sits in the
     // foot, always on screen with the collapse arrow.
     let navPopOpen = null;   // the heading whose pop-out is open
+    let navShownPage = null; // the page the menu's own list was last drawn for
     const navItem = p => `<button class="nav-item${p.id === state.page ? " active" : ""}" data-page="${p.id}" title="${F.esc(p.label)}">${navIcon(p.icon)}<span class="nav-label">${F.esc(p.label)}</span></button>`;
+    // A heading's pages, for its pop-out and for the list in the menu. A heading
+    // with groups (Traffic: Internal, External) lists each group's pages under
+    // its name; pages in no group come last.
+    function navPages(s) {
+        const grouped = new Set((s.groups || []).flatMap(g => g.pages));
+        const groups = (s.groups || []).map(g => [g.label, s.pages.filter(p => g.pages.includes(p.id))]).filter(([, list]) => list.length);
+        return groups.map(([label, list]) => `<div class="nav-pop-sub">${F.esc(label)}</div>${list.map(navItem).join("")}`).join("") + s.pages.filter(p => !grouped.has(p.id)).map(navItem).join("");
+    }
     function renderNav() {
         const sections = menuSections();
         $("nav").innerHTML = sections.map(s => {
@@ -1348,11 +1357,18 @@
             // plain menu item that opens it, no pop-out.
             if (s.direct && s.pages.length === 1) return navItem(s.pages[0]);
             const here = s.pages.find(p => p.id === state.page);
-            return `<button class="nav-item nav-sec${here ? " active" : ""}${navPopOpen === s.id ? " open" : ""}" data-section="${s.id}" title="${F.esc(s.label)}" aria-haspopup="true" aria-expanded="${navPopOpen === s.id}">${navIcon(s.icon)}<span class="nav-label">${F.esc(s.label)}</span><span class="nav-caret" aria-hidden="true">›</span></button>`;
+            // The heading of the page you are on lists its pages in the menu itself
+            // (owner, 28 Nov 2026, D-1189: to go from page to page under one heading
+            // without opening its pop-out each time). With the menu as icons only,
+            // the list is hidden and the pop-out serves.
+            return `<button class="nav-item nav-sec${here ? " active expanded" : ""}${navPopOpen === s.id ? " open" : ""}" data-section="${s.id}" title="${F.esc(s.label)}" aria-haspopup="true" aria-expanded="${!!here || navPopOpen === s.id}">${navIcon(s.icon)}<span class="nav-label">${F.esc(s.label)}</span><span class="nav-caret" aria-hidden="true">›</span></button>`
+                + (here ? `<div class="nav-sub" role="group" aria-label="${F.esc(s.label)}">${navPages(s)}</div>` : "");
         }).join("");
         $("navFoot").innerHTML = menuPages().filter(p => p.id === "settings").map(navItem).join("") + siteLinks();
         renderNavPop();
         navBadges();
+        // The page you went to stays in view when its heading's list is longer than the menu (a short window).
+        if (navShownPage !== state.page) { navShownPage = state.page; document.querySelector("#nav .nav-sub .nav-item.active")?.scrollIntoView({ block: "nearest" }); }
     }
     // Which network this copy watches (FIREWALLA_SITE_NAME and
     // FIREWALLA_SITE_OTHERS in compose.yaml). Each other copy (another
@@ -1383,11 +1399,7 @@
         const s = menuSections().find(x => x.id === navPopOpen);
         const head = s && document.querySelector(`#nav [data-section="${s.id}"]`);
         if (!s || !head) { pop.hidden = true; pop.innerHTML = ""; return; }
-        // A heading with groups (Traffic: Internal, External) lists each
-        // group's pages under its name; pages in no group come last.
-        const grouped = new Set((s.groups || []).flatMap(g => g.pages));
-        const groups = (s.groups || []).map(g => [g.label, s.pages.filter(p => g.pages.includes(p.id))]).filter(([, list]) => list.length);
-        pop.innerHTML = `<div class="nav-pop-head">${F.esc(s.label)}</div>${groups.map(([label, list]) => `<div class="nav-pop-sub">${F.esc(label)}</div>${list.map(navItem).join("")}`).join("")}${s.pages.filter(p => !grouped.has(p.id)).map(navItem).join("")}`;
+        pop.innerHTML = `<div class="nav-pop-head">${F.esc(s.label)}</div>${navPages(s)}`;
         pop.hidden = false;
         // Beside the menu, level with its heading; on a narrow screen (the
         // menu slides over the page) over the menu itself.
@@ -1451,7 +1463,13 @@
         renderNav();
         $("nav").addEventListener("click", e => {
             const head = e.target.closest("[data-section]");
-            if (head) { e.stopPropagation(); navPop(navPopOpen === head.dataset.section ? null : head.dataset.section); return; }
+            if (head) {
+                e.stopPropagation();
+                // Its pages are already listed under it (unless the menu is icons only): no pop-out.
+                if (head.classList.contains("expanded") && !document.body.classList.contains("nav-collapsed")) { if (navPopOpen) navPop(null); return; }
+                navPop(navPopOpen === head.dataset.section ? null : head.dataset.section);
+                return;
+            }
             const page = e.target.closest("[data-page]");
             if (page) { navPop(null); showPage(page.dataset.page); openMenu(false); }
         });
