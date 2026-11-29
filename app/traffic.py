@@ -5307,6 +5307,13 @@ def api_internet_patterns_tried(payload: dict = Body(default={})):
         else:
             (st["tried_keep"].get(gid) or {}).pop(dest, None)
         patterns_save(st)
+    # Its Needs You line goes at once (owner, 29 Nov 2026, D-1199: Keep As Is took two clicks; the list is
+    # rebuilt in the background, which takes a while, and the page drew the old one in between).
+    needs = state.get("replace_dap") or {}
+    if action in ("ack", "keep") and needs.get("items"):
+        left = [i for i in needs["items"] if not (i.get("group") == gid and (i.get("key") == key if action == "ack"
+                                                                             else i.get("kind") == "tried" and i.get("dest") == dest))]
+        state["replace_dap"] = {**needs, "items": left, "needs": max(0, (needs.get("needs") or 0) - (len(needs["items"]) - len(left)))}
     patterns_built.clear()
     threading.Thread(target=patterns_needs_publish, daemon=True).start()
     return {"ok": True}
