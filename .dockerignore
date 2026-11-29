@@ -1,0 +1,9 @@
+# Only app/, start-dashboard.sh, router/ and requirements.txt go into the
+# image: everything else stays out of the build (the manual PDFs are large,
+# and a copy's own files are never built in).
+*
+!app
+!start-dashboard.sh
+!router
+!requirements.txt
+app/**/__pycache__

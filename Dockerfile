@@ -25,9 +25,17 @@ RUN pip install \
     --no-cache-dir \
     -r /tmp/requirements.txt
 
+# The program, the startup script and the router's read-only filter are
+# built in, so the ready-made image (compose.yaml) needs nothing from the
+# folder but this copy's own config, data and logs. compose.build.yaml
+# mounts the folder's copies over them instead, for changing the code.
+# Keep start-dashboard.sh and router/ saved with Unix (LF) line endings.
 COPY app/ /app/
+COPY start-dashboard.sh /start-dashboard.sh
+COPY router/ /router/
 
-# start-dashboard.sh is not built in: compose.yaml mounts it from the NAS
-# folder at /start-dashboard.sh and runs it, so changes to it need only
-# a container restart. Keep it saved with Unix (LF) line endings.
+LABEL org.opencontainers.image.source="https://github.com/eibensl/firewalla-dashboard" \
+      org.opencontainers.image.description="Firewalla Dashboard: a read-only home-network dashboard for a Firewalla router" \
+      org.opencontainers.image.licenses="MIT"
+
 CMD ["/bin/sh", "/start-dashboard.sh"]

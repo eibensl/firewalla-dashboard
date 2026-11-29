@@ -1,15 +1,17 @@
 services:
   dashboard:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    # The ready-made image, built by GitHub for Intel/AMD (amd64) and ARM
+    # (arm64) machines with each release. "latest" is the newest release;
+    # put a version (v1.4) in IMAGE_TAG in .env to stay on one. Every Build
+    # (or "docker compose up") fetches the newest. To build it yourself from
+    # this folder instead, use compose.build.yaml.
+    image: ghcr.io/eibensl/firewalla-dashboard:${IMAGE_TAG:-latest}
+    pull_policy: always
 
     container_name: ${CONTAINER_PREFIX:-firewalla-dashboard}
     restart: unless-stopped
 
-    # The startup script (SSH tunnel + web server) runs straight from this
-    # folder, like the program and the web files: editing it needs only a
-    # container restart, never an image rebuild.
+    # The startup script (SSH tunnel + web server), inside the image.
     command: ["/bin/sh", "/start-dashboard.sh"]
 
     # Fixed for every copy. This network's own settings (router address,
@@ -49,14 +51,10 @@ services:
     pids_limit: 512
     mem_limit: 1g
 
+    # The program, its web page, the startup script and the router's
+    # read-only filter are inside the image; only this copy's own files are
+    # on the NAS.
     volumes:
-      # The whole program folder (the .py files and the web files), read-only.
-      - ./app:/app:ro
-      - ./start-dashboard.sh:/start-dashboard.sh:ro
-      # The read-only filter and its installer, sent to the router by the
-      # guided setup.
-      - ./router:/router:ro
-
       - ./data:/data
       - ./logs:/logs
 
@@ -83,9 +81,8 @@ services:
   # commands, read or write files, browse, or reach the router; nothing it
   # says changes anything by itself. Without a key in config/ it asks nothing.
   claude-worker:
-    build:
-      context: ./claude-worker
-      dockerfile: Dockerfile
+    image: ghcr.io/eibensl/firewalla-dashboard-claude-worker:${IMAGE_TAG:-latest}
+    pull_policy: always
     container_name: ${CONTAINER_PREFIX:-firewalla-dashboard}-claude
     restart: unless-stopped
     depends_on:
@@ -106,5 +103,4 @@ services:
     pids_limit: 256
     mem_limit: 1g
     volumes:
-      - ./claude-worker/worker.py:/worker/worker.py:ro
       - ./config:/run/secrets:ro

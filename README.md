@@ -73,9 +73,11 @@ The folder should now look like this:
 ```
 docker/firewalla-dashboard/
     app/  claude-worker/  router/  config/  data/  logs/
-    compose.yaml  Dockerfile  requirements.txt  start-dashboard.sh
-    settings.env.example  .env.example  README.md  LICENSE
+    compose.yaml  compose.build.yaml  Dockerfile  requirements.txt
+    start-dashboard.sh  settings.env.example  .env.example  README.md  LICENSE
 ```
+
+The dashboard itself comes ready-made from GitHub (for Intel/AMD and ARM machines): the project only needs `compose.yaml` and the three empty folders. The other files are there for anyone who wants to build it themselves.
 
 If you copy the files from another copy of the dashboard instead, **leave out** its folders `config`, `data` and `logs` and its file `.env`: those belong to the other copy.
 
@@ -93,7 +95,7 @@ If you copy the files from another copy of the dashboard instead, **leave out** 
 6. Click **Next**. Leave **Web portal** off and click **Next** again.
 7. Tick **Start the project once it is created** and click **Done**.
 
-The first start builds the dashboard and downloads what it needs: allow **5 to 10 minutes**. When the project shows **Running** with two containers (`firewalla-dashboard` and `firewalla-dashboard-claude`), go on.
+The first start downloads the dashboard's two ready-made images: allow **2 to 5 minutes**. When the project shows **Running** with two containers (`firewalla-dashboard` and `firewalla-dashboard-claude`), go on.
 
 ---
 
@@ -234,12 +236,17 @@ To rename your network, use **Network Name** at the top of the dashboard's **Set
 
 ## Updating to a New Version
 
-1. Download the new version from GitHub (step 2, **Get the Files**).
-2. In **Container Manager › Project**, select **firewalla-dashboard** and click **Stop**.
-3. In **File Station**, replace the dashboard's files with the new ones. **Keep** the folders `config`, `data` and `logs` and the file `.env` (if you made one).
-4. Back in **Project**, select it and choose **Build** (under **Action**), then **Start**.
+Each release is published as ready-made images, so there are no files to copy:
 
-Your settings, keys and history stay.
+1. In **Container Manager › Project**, select **firewalla-dashboard** and click **Stop**.
+2. Choose **Build** (under **Action**): it downloads the newest version.
+3. Click **Start**, then reload the dashboard in your browser.
+
+Your settings, keys and history stay. If a release's notes say `compose.yaml` changed, download the new one (step 2, **Get the Files**) and put it in the folder before step 2, replacing the old one.
+
+**Staying on one version:** copy `.env.example` to `.env` and add `IMAGE_TAG=v1.4` (the version you want). Remove the line to follow the newest again.
+
+**Building it yourself** (to change the code): use `compose.build.yaml` in place of `compose.yaml`, for example `docker compose -f compose.build.yaml up -d --build`. It builds from the folder and reads the program from it, so a code change needs only a restart.
 
 ---
 
@@ -313,13 +320,13 @@ The dashboard runs anywhere Docker runs, so a **Proxmox** server works too: insi
    apt update && apt install -y docker.io docker-compose-plugin
    ```
 4. Copy the dashboard's files into a folder there (for example `/opt/firewalla-dashboard`), the same files as [Step 2](#step-2-put-the-dashboards-files-on-the-nas).
-5. In that folder, start it:
+5. In that folder, start it (this downloads the ready-made images, for Intel/AMD or ARM):
    ```
-   docker compose up -d --build
+   docker compose up -d
    ```
 6. Find the setup code with `docker compose logs dashboard` (or read `config/setup_code.txt`), then open `http://<the container's address>:8180/setup` and follow it, as in [Step 5](#step-5-open-the-setup-page-and-follow-it).
 
-To update: copy the new files over (keeping `config`, `data`, `logs` and `.env`), then run `docker compose up -d --build` again.
+To update: run `docker compose up -d` again in that folder: it downloads the newest release.
 
 ---
 
@@ -328,7 +335,7 @@ To update: copy the new files over (keeping `config`, `data`, `logs` and `.env`)
 | What You See | What To Do |
 |---|---|
 | The page doesn't open at all | Check the project shows **Running** in Container Manager. If the NAS's firewall is on (**Control Panel › Security › Firewall**), allow port **8180** from your local network. |
-| The project won't build or start | Check the NAS can reach the internet (it may be in Firewalla's Quarantine group: see [Before You Start](#before-you-start)), and that `compose.yaml` sits directly in the project's folder. |
+| The project won't build or start | Check the NAS can reach the internet and **ghcr.io** (GitHub's image registry; it may be in Firewalla's Quarantine group: see [Before You Start](#before-you-start)), and that `compose.yaml` sits directly in the project's folder. |
 | "Unknown address for this dashboard" | You opened it by a name with a dot in it. Use the NAS's IP address, or add that name in step 1 under **More**. |
 | "That isn't this start's setup code" | The code changes at every start: take the newest one from the log or `config/setup_code.txt`. |
 | "The router refused the password" | Copy it again from the app. It changes whenever the router restarts. |

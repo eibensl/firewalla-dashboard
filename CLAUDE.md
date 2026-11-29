@@ -51,8 +51,10 @@ owner this needs a manual step on the router rather than working around it.
 ## Layout
 
 ```
-compose.yaml          two containers: dashboard + claude-worker
-Dockerfile            dashboard image (Python, ssh client, packages)
+compose.yaml          two containers from the ready-made images (ghcr.io)
+compose.build.yaml    the same, built from this folder with the program mounted
+.github/workflows/    images.yml: builds both images (amd64 + arm64) on a release
+Dockerfile            dashboard image (Python, ssh client, packages, the program)
 requirements.txt      dashboard Python packages
 start-dashboard.sh    starts the SSH tunnel and the web server; reads
                       config/settings.env (only known names, as text)
@@ -104,8 +106,9 @@ the function that uses it, never at the top (avoids circular imports).
 
 ## How changes take effect
 
-Program files are mounted from the NAS folder (see `compose.yaml` volumes),
-not built into the image:
+The ready-made images (`compose.yaml`) carry the program; a release
+builds them (`.github/workflows/images.yml`). For working on the code, run
+`compose.build.yaml`, which mounts the program files from the folder:
 
 - **Web page files** (`app/static/...`): live at once. Bump the `?v=` number
   for the changed file in `app/static/next/index.html` so browsers fetch the
