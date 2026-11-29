@@ -72,16 +72,27 @@ def route_default_words(d):
 
 
 def route_rule_words(r):
-    """A route rule in a line, from the router's own fields (none were on the
-    router this was written on, so the field names are read loosely)."""
+    """A route rule in a sentence: whose traffic, which traffic, which way
+    out, and what happens when that way is down (D-1192:
+    the router's own fields said nothing to a reader).
+    Who it is on comes from the rule as the dashboard reads every rule (its
+    group, client or network by name); the router's own fields are the
+    fallback."""
     via = r.get("wanUUID") or r.get("wan") or r.get("vpnProfile") or r.get("profileId") or r.get("routeIntf") or r.get("intf") or "?"
     strict = r.get("routeType")
-    who = ", ".join(f"{k}: {r.get(k)}" for k in ("scope", "tag", "intfs", "guids") if r.get(k)) or "everyone"
+    read = next((x for x in (state.get("policy_rules") or {}).get("rules") or [] if str(x.get("pid")) == str(r.get("pid"))), None) or {}
+    on = read.get("applies_on") or {}
+    who = (on.get("name") and f"{ {'group': 'the group', 'device': 'the client', 'network': 'the network'}.get(on.get('kind'), '') } {on['name']}".strip()) or (
+        "every client" if on.get("kind") in ("all", "global") else on.get("label")) or (
+        ", ".join(f"{k}: {r.get(k)}" for k in ("scope", "tag", "intfs", "guids") if r.get(k)) or "every client")
+    target = str(r.get("target") or "")
+    what = "all traffic" if not target or target == "TAG" or r.get("type") == "mac" else f"traffic to {target}"
     # The way out by its name: a connection's interface ("eth1") or its network id (28 Nov 2026: an id was shown as it is).
     known = next((meta for uuid, meta in INTERFACE_METADATA.items() if str(via) in (uuid, meta.get("interface"))), None)
     via_name = route_wan(via) if str(via).startswith("eth") else (known.get("display_name") or via) if known else via
-    return (f"rule #{r.get('pid')}: {r.get('target') or 'all traffic'} for {who} → {via_name}"
-            + (f" ({'blocked if that way is down' if strict == 'hard' else 'falls back if that way is down' if strict == 'soft' else strict})" if strict else ""))
+    return (f"rule #{r.get('pid')}: {what} from {who} goes out through {via_name}"
+            + (f"; if {via_name} is down it is blocked" if strict == "hard" else f"; if {via_name} is down it uses another way out" if strict == "soft"
+               else f" ({strict})" if strict else ""))
 
 
 def routes_now():
@@ -181,7 +192,7 @@ def api_routes_page():
                         "failback": d.get("failback"), "raw": d},
             "wans": [{"interface": k, "provider": w.get("provider") or k, "role": w.get("role"), "in_use": bool(w.get("in_use")), "ready": w.get("ready")}
                      for k, w in sorted(wans.items())],
-            "rules": [{"pid": pid, "words": route_rule_words(r), "text": access_rule_text(rules_now[pid]) if pid in rules_now else None}
+            "rules": [{"pid": pid, "words": route_rule_words(r), "text": (rules_now.get(pid) or {}).get("display_name") or (rules_now.get(pid) or {}).get("name") or None}   # its name, when you gave it one
                       for pid, r in sorted(((snap or {}).get("rules") or {}).items())],
             "vpn_profiles": (snap or {}).get("vpn_profiles") or [],
             "vpn_on": [route_vpn_who(x, sides, groups) for x in (snap or {}).get("vpn_on") or []],

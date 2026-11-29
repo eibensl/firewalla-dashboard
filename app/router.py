@@ -894,8 +894,12 @@ def resolve_rule_matching(
             "kind": "device_control",
             "id": target or None,
             "name": device.get("name"),
+            # On a group the router's target is the word TAG (the group the rule is on): plain
+            # "All traffic", not "All traffic for Device: TAG" (owner, 28 Nov 2026, D-1192).
             "label": (
-                "All traffic for "
+                "All traffic"
+                if target == "TAG"
+                else "All traffic for "
                 + device.get(
                     "label",
                     f"Device: {target}",
