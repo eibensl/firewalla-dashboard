@@ -3960,11 +3960,22 @@ PATTERNS_SHARED_CLOUDS = {"amazonaws.com", "cloudfront.net", "azure-devices.net"
                           "googleapis.com", "google.com", "gstatic.com", "akamai.net", "akamaiedge.net", "akamaihd.net",
                           "edgekey.net", "fastly.net", "cloudflare.com", "cloudflare.net",
                           # Tencent and Alibaba clouds (D-1176: Roborock's buckets are on myqcloud.com)
-                          "myqcloud.com", "aliyuncs.com"}
-# Storage where anyone names their own bucket: a bucket is only ever its exact
-# name, never "*." of what is after it (D-1176: *.s3.amazonaws.com and
-# *.cos.na-ashburn.myqcloud.com are everyone's buckets).
-PATTERNS_BUCKET_HOST = re.compile(r"^(s3|s3-[a-z0-9-]+|s3\.[a-z0-9-]+|cos|oss-[a-z0-9-]+|blob)\.")
+                          "myqcloud.com", "aliyuncs.com",
+                          # More places where anyone can have a name of their own (D-1177): other
+                          # clouds and delivery networks, app hosting, home-address (dynamic DNS) names.
+                          "googleusercontent.com", "appspot.com", "firebaseio.com", "firebaseapp.com", "web.app",
+                          "azureedge.net", "azurefd.net", "trafficmanager.net", "cloudapp.net", "msecnd.net",
+                          "elasticbeanstalk.com", "awsglobalaccelerator.com", "akamaized.net", "edgesuite.net",
+                          "llnwd.net", "b-cdn.net", "cdn77.org", "digitaloceanspaces.com", "ondigitalocean.app",
+                          "linodeobjects.com", "backblazeb2.com", "wasabisys.com", "myhuaweicloud.com",
+                          "r2.dev", "workers.dev", "pages.dev", "netlify.app", "vercel.app", "onrender.com", "fly.dev",
+                          "herokuapp.com", "github.io", "githubusercontent.com", "ngrok.io", "ngrok-free.app",
+                          "duckdns.org", "ddns.net", "dyndns.org", "no-ip.org", "hopto.org", "zapto.org", "sytes.net",
+                          "mooo.com", "synology.me", "myqnapcloud.com", "myfritz.net"}
+# Under a shared cloud a line is only ever a server's exact name, never "*."
+# of any part of it (D-1177: *.s3.amazonaws.com is everyone's buckets,
+# *.compute-1.amazonaws.com every rented server in a region,
+# *.iot.us-east-1.amazonaws.com every AWS customer's device endpoint).
 # (a2z.com is Amazon's own device domain, not a shared cloud: *.a2z.com is fine. Owner, 28 Nov 2026, D-1174.)
 
 
@@ -4030,7 +4041,7 @@ def patterns_list_lines(dests, macs=(), wide=True):
 
 
 def patterns_reached_under(macs, cloud):
-    """The names under a shared cloud the clients reached in a year."""
+    """The names under a domain the clients reached (got through to) in a year."""
     macs = [str(m).upper() for m in macs or []]
     if not macs:
         return []
@@ -4038,25 +4049,11 @@ def patterns_reached_under(macs, cloud):
         flush_internet_traffic()
         with internet_traffic_connection() as connection:
             return sorted({r[0] for t in ("internet_traffic_daily", "internet_traffic_hourly") for r in connection.execute(
-                f"SELECT DISTINCT LOWER(destination) FROM {t} WHERE device_mac IN ({','.join('?' * len(macs))}) AND LOWER(destination) LIKE ?",
+                f"SELECT DISTINCT LOWER(destination) FROM {t} WHERE device_mac IN ({','.join('?' * len(macs))}) AND outcome = 'allowed' AND LOWER(destination) LIKE ?",
                 (*macs, f"%.{cloud}"))})
     except Exception as exc:
         print("Internet Patterns cloud check:", exc)
         return []
-
-
-def patterns_narrower(names, cloud):
-    """The narrowest lines that still cover what the clients used under a
-    shared cloud (D-1174): "*.<the name without its first part>" when that
-    is still inside the cloud (a1kf…-ats.iot.us-east-1.amazonaws.com ->
-    *.iot.us-east-1.amazonaws.com), else the name itself."""
-    out = set()
-    for n in names:
-        rest = n.partition(".")[2]
-        bucket = bool(PATTERNS_BUCKET_HOST.match(rest + ".")) or rest.startswith(("s3.", "s3-", "cos."))
-        out.add(f"*.{rest}" if rest.endswith("." + cloud) and not bucket else n)
-    # A line another one covers is dropped.
-    return sorted(l for l in out if not any(o != l and o.startswith("*.") and l.lstrip("*.").endswith(o[1:]) for o in out))
 
 
 def patterns_line_covers(name, lines):
@@ -4079,7 +4076,7 @@ def patterns_list_tidy(targets):
     """Lines a wider "*." line on the same list already covers (D-1173, 5):
     not needed, taking them out is optional. A plain domain beside its own
     "*." line is kept (whether "*.x" lets x itself through isn't known)."""
-    lines = [str(x).split(",")[0].strip().lower() for x in targets or [] if str(x).strip() and not str(x).startswith("#")]
+    lines = list(dict.fromkeys(str(x).split(",")[0].strip().lower() for x in targets or [] if str(x).strip() and not str(x).startswith("#")))
     wild = [l[2:] for l in lines if l.startswith("*.")]
     return [l for l in lines if any(l.lstrip("*.").endswith("." + w) for w in wild)]
 
@@ -4100,23 +4097,23 @@ def patterns_rule_warnings(gid, gname):
         # 2026, D-1174: T13 had *.amazonaws.com where its clients used only
         # servers under iot.us-east-1.amazonaws.com).
         # Also a "*." part-way down one (D-1176: T22's *.na-ashburn.myqcloud.com
-        # is everyone's buckets in that region): warned when what they used is narrower.
+        # is everyone's buckets in that region; D-1177: any of them is anyone's
+        # servers): the exact names its clients reached go in its place.
         g = next((g for g in (state.get("groups") or {}).get("groups") or [] if str(g.get("id")) == str(gid)), {})
         for w in sorted(h for h in have if h.startswith("*.")):
             under = w[2:]
             cloud = next((c for c in PATTERNS_SHARED_CLOUDS if under == c or under.endswith("." + c)), None)
             if not cloud:
                 continue
-            used = patterns_narrower(patterns_reached_under(g.get("members") or [], under), cloud)
-            if used == [w]:
-                continue   # already as narrow as what they use (*.iot.us-east-1.amazonaws.com)
+            used = patterns_reached_under(g.get("members") or [], under)
             add = [l for l in used if l not in have]
+            said = ", ".join(used[:6]) + (f" and {len(used) - 6} more" if len(used) > 6 else "")
             whole = f"all of {cloud}, anyone's servers and storage there" if under == cloud else f"anyone's servers and storage under {under}"
             out.append({"pid": "", "list": tl.get("name"), "wide": w, "lines": add,
                         "after": "Its clients can reach far more than they need until it is narrowed.",
                         "text": f"{tl.get('name') or lid}: {w} lets its clients reach {whole}"
-                                + (f". They used only {', '.join(used)}: put {'that' if len(add) == 1 else 'those'} in its place on the MSP" if add
-                                   else f". They used only {', '.join(used)}, already on it: take {w} out on the MSP" if used
+                                + (f". They used only {said}: put {'that' if len(add) == 1 else 'those'} in its place on the MSP" if add
+                                   else f". They used only {said}, already on it: take {w} out on the MSP" if used
                                    else f". They used nothing under it: take it out on the MSP")})
         if bare:
             out.append({"pid": "", "list": tl.get("name"), "lines": [f"*.{l}" for l in bare],
@@ -4304,7 +4301,7 @@ def patterns_list_way(group, action, lname, wid, lines, rname=None):
     lid, old = by_name.get(lname) or (None, None)
     steps = []
     if old:
-        have = {str(t).strip().lower() for t in old.get("targets") or []}
+        have = {str(t).split(",")[0].strip().lower() for t in old.get("targets") or [] if not str(t).startswith("#")}
         missing = [l for l in lines if not patterns_line_held(l, have)] if action == "allow" else [l for l in lines if l.lower() not in have]
         if missing:
             steps.append({"title": f"Add {len(missing)} line{'s' if len(missing) != 1 else ''} to your list \"{lname}\"",
@@ -4460,8 +4457,31 @@ def patterns_ways(group, kind, items):
         rule = next((r for r in rules if str(r.get("pid")) == pid), None)
         lid = str(((rule or {}).get("matching") or {}).get("id") or "")
         old = (msp.get("lists") or {}).get(lid)
-        listed = [t for t in (old or {}).get("targets") or [] if str(t).split(",")[0].strip().lower() in {x for d in dests for x in (d.lower(), f"*.{d.lower()}")}]   # its "*." line too (D-1172)
-        if listed:
+        line = lambda t: str(t).split(",")[0].strip().lower()
+        marked = {d.lower() for d in dests}
+        targets = [t for t in (old or {}).get("targets") or [] if str(t).strip() and not str(t).startswith("#")]
+        listed = [t for t in targets if line(t) in marked]
+        # A "*." line lets a marked one through (D-1177): taken out, it stops
+        # every server under it, so the others the group reached go on by name.
+        wild = [t for t in targets if line(t).startswith("*.") and any(patterns_line_covers(d, {line(t)}) for d in marked)]
+        if wild:
+            out_lines = listed + wild
+            stay = {line(t) for t in targets} - {line(t) for t in out_lines}
+            members = group.get("members") or []
+            others = sorted({n for t in wild for n in [*patterns_reached_under(members, line(t)[2:]), *patterns_reached(members, [line(t)[2:]])]
+                             if n not in marked and not patterns_line_covers(n, stay)})
+            ws = ", ".join(line(t) for t in wild)
+            edits.append({"title": f"In your list \"{old['name']}\", take out {ws}" + (f" and put {len(others)} server name{'s' if len(others) != 1 else ''} in its place" if others else ""),
+                          "msp": {"path": ["Target Lists", old["name"]], "fields": [["Targets", "remove these lines", "\n".join(out_lines)]]
+                                  + ([["Targets", "add these lines", "\n".join(others)]] if others else []), "lines": out_lines},
+                          "app": {"note": "Target lists can only be edited on the MSP website."},
+                          "note": f"Rule #{pid} allows through this list. {ws} lets through every server under it, "
+                                  f"{'this one' if len(marked) == 1 else 'these'} too: "
+                                  + (f"the {len(others)} other{'s' if len(others) != 1 else ''} its clients reached go on by name. " if others else "its clients reached no other server under it. ")
+                                  + "A new server under it is then blocked until you add it. Then Save & Apply.",
+                          "picture": "msp-targetlist-edit.jpg",
+                          "undo": f"Add {ws} to \"{old['name']}\" again.", "watch": {"kind": "list_without", "name": old["name"], "lines": out_lines}})
+        elif listed:
             edits.append({"title": f"Take {len(listed)} line{'s' if len(listed) != 1 else ''} out of your list \"{old['name']}\"",
                           "msp": {"path": ["Target Lists", old["name"]], "fields": [["Targets", "remove these lines", "\n".join(listed)]], "lines": listed},
                           "app": {"note": "Target lists can only be edited on the MSP website."},
@@ -4515,11 +4535,14 @@ def patterns_plan(group, marks, doing, retain=None, dap_clients=None):
 patterns_built = {}   # (group, view, period, state change) -> (at, page): a minute, as the page asks again every minute
 
 
-def patterns_build(gid, view):
+def patterns_build(gid, view, period=None):
     """The page for one group and view. Kept for a minute while nothing was
     marked or changed: a build reads a year of daily totals (up to a second
-    for All Devices)."""
+    for All Devices). period: in place of the one picked on the page (Needs
+    You always looks at a year, D-1177)."""
     st = patterns_refresh()
+    if period:
+        st = {**st, "period": period}
     # Also when your lists or rules change (28 Nov 2026: a page built just
     # after a start, before the lists were read, asked for a list that was
     # there, for a minute). The rules are read every few seconds: what they
@@ -4707,7 +4730,7 @@ def patterns_page(gid, view, st):
                             for r in (state.get("policy_rules") or {}).get("rules") or []
                             if r.get("disabled") is not True and r.get("action") == "allow" and (r.get("applies_on") or {}).get("kind") == "group"
                             and str((r.get("applies_on") or {}).get("id")) == gid and (r.get("matching") or {}).get("kind") == "target_list"]
-            rp["tried"] = patterns_tried(gid, rows, remembered, retained, st, name_of, patterns_group_list_lines(gid, group.get("name") or gid))
+            rp["tried"] = patterns_tried(gid, rows, macs, retained, st, name_of, patterns_group_list_lines(gid, group.get("name") or gid))
             rp["list_in_at"] = st["list_in"].get(gid)
         if rp["on"]:
             rp["dap_knew"] = patterns_dap_knew(gid, group.get("name") or "", macs, name_of, retained)
@@ -4756,44 +4779,80 @@ def patterns_dap_knew(gid, gname, macs, name_of, retained):
     return out
 
 
-def patterns_tried(gid, rows, remembered, retained, st, name_of, lines=()):
+def patterns_reached_before(macs):
+    """What the clients got through to, in all the history kept, whatever
+    period the page shows: (names, addresses, {address: the name they
+    reached it by most})."""
+    marks = ",".join("?" * len(macs))
+    names, addresses, best = set(), set(), {}
+    flush_internet_traffic()
+    with internet_traffic_connection() as connection:
+        for name, ip, n in connection.execute(f"""
+                SELECT LOWER(destination), remote_ip, SUM(COALESCE(starts, flows)) FROM (
+                    SELECT destination, remote_ip, starts, flows FROM internet_traffic_daily WHERE device_mac IN ({marks}) AND direction = 'out' AND outcome = 'allowed'
+                    UNION ALL
+                    SELECT destination, remote_ip, starts, flows FROM internet_traffic_hourly WHERE device_mac IN ({marks}) AND direction = 'out' AND outcome = 'allowed')
+                GROUP BY 1, 2""", (*macs, *macs)):
+            names.add(name)
+            if ip:
+                addresses.add(ip)
+                if name != ip and (n or 0) >= best.get(ip, ("", -1))[1]:
+                    best[ip] = (name, n or 0)
+    return names, addresses, {ip: name for ip, (name, _) in best.items()}
+
+
+def patterns_tried(gid, rows, macs, retained, st, name_of, lines=()):
     """Tried But Not Allowed (D-1161 part 3): what the group's clients tried
     that its own block stopped, one row per destination. New: never reached
-    in the period before (not on its Allowed view); several clients trying a
-    new one is often an update moving to new servers. On its list: its own
-    list covers it now (owner, 28 Nov 2026, D-1175: G13's blocked IoT server
-    stayed in Needs You after *.iot.us-east-1.amazonaws.com went on T13);
-    it no longer asks."""
+    before, in all the history kept (D-1177: not only the period the page
+    shows); several clients trying a new one is often an update moving to
+    new servers. On its list: its own list covers it now (D-1175); it no
+    longer asks.
+
+    A try by address (D-1177; a Block rule's hit only ever gives the
+    address) is judged as one: on its list when the address is a line, or
+    when the name the group's own clients reached it by is a line itself
+    (Firewalla looks an exact name's addresses up; 28 Nov 2026: G14's 22
+    blocked reconnects stopped once the server names were back on T14). A
+    "*." line alone doesn't let it through: wild names that line, and it
+    asks until the address or the exact name is added."""
     pids = {f"rule:{p}" for p, _ in patterns_block_rules(gid)}
-    reached, found = set(), {}
+    found = {}
     for mac, dest, ip, protocol, port, outcome, rule, flows, _, first_ts, last_ts, _ in rows:
-        key = remembered.get(dest) if dest_is_address(dest) and remembered.get(dest) else dest
-        if outcome == "allowed":
-            reached.add(key)
-        elif outcome == "blocked" and rule in pids:
-            e = found.setdefault(key, {"dest": key, "ip": ip, "ports": set(), "macs": set(), "tries": 0, "first": first_ts, "last": last_ts})
+        if outcome == "blocked" and rule in pids:
+            e = found.setdefault(dest, {"dest": dest, "ip": ip, "ports": set(), "macs": set(), "tries": 0, "first": first_ts, "last": last_ts})
             e["ports"].add(f"{str(protocol).upper()} {port}".strip())
             e["macs"].add(mac)
             e["tries"] += flows or 0
             e["first"] = min(e["first"] or first_ts or 0, first_ts or 0) or e["first"]
             e["last"] = max(e["last"] or 0, last_ts or 0)
+    names, addresses, name_at = patterns_reached_before(macs) if found else (set(), set(), {})
     keep = st["tried_keep"].get(gid) or {}
     out = []
     for e in found.values():
         who = dest_classify(e["dest"], e["ip"])
-        out.append({"dest": e["dest"], "ip": e["ip"], "address": dest_is_address(e["dest"]), "owner": who.get("owner") or "",
+        address = dest_is_address(e["dest"])
+        seen_as = name_at.get(e["dest"], "") if address else ""
+        if address:
+            listed = e["dest"].lower() in lines or bool(seen_as) and seen_as in lines
+            wild = "" if listed or not seen_as else next((l for l in sorted(lines) if l.startswith("*.") and patterns_line_covers(seen_as, {l})), "")
+            new = e["dest"] not in addresses and e["dest"] not in names
+        else:
+            listed, wild, new = patterns_line_covers(e["dest"], lines), "", e["dest"].lower() not in names
+        out.append({"dest": e["dest"], "ip": e["ip"], "address": address, "owner": who.get("owner") or "",
                     "ports": sorted(e["ports"]), "devices": sorted(({"mac": m, "name": name_of.get(m) or m} for m in e["macs"]), key=lambda d: d["name"].lower()),
-                    "tries": e["tries"], "first": e["first"], "last": e["last"], "new": e["dest"] not in reached,
-                    "kept": e["dest"] in keep, "adding": e["dest"] in retained,
-                    "listed": (e["dest"].lower() in lines) if dest_is_address(e["dest"]) else patterns_line_covers(e["dest"], lines)})
-    out.sort(key=lambda r: (r["listed"], r["kept"] or r["adding"], not r["new"], -(r["last"] or 0)))
+                    "tries": e["tries"], "first": e["first"], "last": e["last"], "new": new, "seen_as": seen_as, "wild": wild,
+                    "kept": e["dest"] in keep, "adding": e["dest"] in retained, "listed": listed})
+    out.sort(key=lambda r: (r["listed"], r["kept"] or r["adding"], not (r["new"] or r["wild"]), -(r["last"] or 0)))
     return out
 
 
 def patterns_needs_publish(now=None):
     """What waits on Replace DAP, for the menu's * and Status's Needs You
     (D-1161 part 4): each new destination a locked-down group's block
-    stopped (not kept blocked, not being added) and each of its clients
+    stopped (not kept blocked, not being added; also one tried by address
+    whose name only a "*." line covers), over a year whatever period the
+    page shows (D-1177), and each of its clients
     that went offline after its block went in (an hour or more; until
     acknowledged). Also notes when each group's list and block were first
     seen in place. Every minute."""
@@ -4831,14 +4890,15 @@ def patterns_needs_publish(now=None):
             continue
         acks = st["acks"].get(gid) or {}
         try:
-            page = patterns_build(gid, "allowed")
+            page = patterns_build(gid, "allowed", {"kind": "1y"})
         except Exception as exc:
             print("Replace DAP needs error:", exc)
             continue
         tried = (page.get("replace") or {}).get("tried") or []
         for r in tried:
-            if r["new"] and not r["kept"] and not r["adding"] and not r.get("listed"):
+            if (r["new"] or r["wild"]) and not r["kept"] and not r["adding"] and not r["listed"]:
                 items.append({"kind": "tried", "group": gid, "group_name": g.get("name"), "dest": r["dest"], "owner": r["owner"],
+                              "seen_as": r["seen_as"], "wild": r["wild"],
                               "devices": [d["name"] for d in r["devices"]], "tries": r["tries"], "at": r["first"] or since})
         for m in g["members"]:
             d = seen.get(str(m).upper()) or {}
