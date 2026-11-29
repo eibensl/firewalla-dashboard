@@ -4973,15 +4973,25 @@ def patterns_replace_list(st, groups):
 def patterns_dap_networks(st, groups):
     """The finish line (D-1161 part 6): per network, the clients DAP
     protects and how many of them are in a group whose own allow list and
-    block are in. When all are, the network can come out of DAP."""
+    block are in. When all are, the network can come out of DAP. groups:
+    the groups those clients are in, each with the clients by name (owner,
+    28 Nov 2026, D-1180: which groups still use DAP on a network), the
+    ones that still depend on DAP first."""
     locked = patterns_resolved_macs(st, groups)
+    group_of = {str(m).upper(): g for g in groups for m in g.get("members") or []}
     nets = {}
     for d in state.get("devices") or []:
         mac = str(d.get("mac") or "").upper()
         if mac and patterns_dap_cover([mac])[0]:
-            n = nets.setdefault(patterns_network_of(mac), {"protected": 0, "listed": 0})
+            n = nets.setdefault(patterns_network_of(mac), {"protected": 0, "listed": 0, "groups": {}})
             n["protected"] += 1
             n["listed"] += mac in locked
+            g = group_of.get(mac)
+            e = n["groups"].setdefault(str(g["id"]) if g else "none", {"id": str(g["id"]) if g else "none",
+                                       "name": (g.get("name") or str(g["id"])) if g else PATTERNS_PSEUDO["none"], "clients": [], "listed": mac in locked})
+            e["clients"].append(d.get("name") or mac)
+    for n in nets.values():
+        n["groups"] = sorted(({**e, "clients": sorted(e["clients"], key=str.lower)} for e in n["groups"].values()), key=lambda e: (e["listed"], e["name"].lower()))
     return [{"network": k, **v, "ready": v["listed"] == v["protected"]} for k, v in sorted(nets.items())]
 
 

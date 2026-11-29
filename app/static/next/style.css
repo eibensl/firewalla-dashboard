@@ -1628,6 +1628,13 @@ a.pl-tag { text-decoration: none; }
 .pt-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 8px; }
 .pt-pick { display: inline-flex; align-items: center; gap: 6px; }
 .pt-period { margin-left: auto; gap: 10px; flex-wrap: wrap; }
+/* CLEAR, right of Period (owner, 28 Nov 2026, D-1180): larger than the other buttons and their text, glowing slightly. */
+.pt-clear { display: inline-flex; align-items: center; padding: 7px 18px; border-radius: 8px; border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--text); font-size: 16px; font-weight: 700; letter-spacing: .08em; text-decoration: none; cursor: pointer;
+    box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent), inset 0 0 6px color-mix(in srgb, var(--accent) 20%, transparent); transition: box-shadow .2s var(--ease), background .2s var(--ease); }
+.pt-clear:hover { background: color-mix(in srgb, var(--accent) 26%, transparent); box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 65%, transparent), inset 0 0 8px color-mix(in srgb, var(--accent) 30%, transparent); }
+.pt-period-clear { display: inline-flex; align-items: center; gap: 12px; }   /* CLEAR stays beside Period when the controls wrap */
+.pt-dapgroup + .pt-dapgroup { margin-top: 6px; }
 .pt-date { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; padding: 3px 6px; font: inherit; color-scheme: dark light; }
 /* The four sections' tables share their column widths, so they line up. */
 .pt-rows { width: 100%; table-layout: fixed; }

@@ -8864,11 +8864,15 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             <ul class="small pt-notes">${items.map(line).join("")}</ul></section>`;
     }
     // The finish line (D-1161 part 6): per network, the clients DAP protects and how many have their group's own list.
-    function ptDapNetworks(nets) {
+    // Groups Using DAP (owner, 28 Nov 2026, D-1180): the groups those clients are in, with the clients by name; the group opens its page.
+    function ptDapNetworks(nets, f = {}) {
         if (!nets?.length) return "";
+        const groupsCell = n => (n.groups || []).map(g => `<div class="pt-dapgroup">${F.go(g.name, F.target("patterns", { ...f, g: g.id, v: undefined }))} · ${F.count(g.clients.length)}${g.listed ? ` <span class="small muted" data-tip="Its own list and block are in, or it is set to N/A: these clients no longer depend on DAP">· own list or N/A</span>` : ""}
+            <div class="small muted">${g.clients.map(F.esc).join(", ")}</div></div>`).join("");
         return `<section class="st-box"><div class="st-head"><h2>DAP By Network <span class="small muted">· DAP is switched on per network: a network comes out once every client it protects has its group's own list or is in an N/A group</span></h2></div>
-            <div class="pt-table"><table class="cl-table"><thead><tr><th>Network</th><th class="num">DAP Protects</th><th class="num" data-tip="In a group whose own list and block are in, or set to N/A (DAP not appropriate)">Own List Or N/A</th><th>Next Step</th></tr></thead><tbody>
+            <div class="pt-table"><table class="cl-table"><thead><tr><th>Network</th><th class="num">DAP Protects</th><th class="num" data-tip="In a group whose own list and block are in, or set to N/A (DAP not appropriate)">Own List Or N/A</th><th data-tip="The groups the protected clients are in, with the clients. Click a group to open it">Groups Using DAP</th><th>Next Step</th></tr></thead><tbody>
             ${nets.map(n => `<tr><td>${F.esc(n.network)}</td><td class="num" data-sort="${n.protected}">${F.count(n.protected)}</td><td class="num" data-sort="${n.listed}">${F.count(n.listed)}</td>
+                <td class="pt-dapgroups" data-sort="${(n.groups || []).length}">${groupsCell(n)}</td>
                 <td>${n.ready ? `<span class="good">Ready: take it out of DAP (Protect › Device Active Protect › Apply To) or turn DAP off per client</span>` : `<span class="muted">${F.count(n.protected - n.listed)} still depend on DAP</span>`}</td></tr>`).join("")}
             </tbody></table></div></section>`;
     }
@@ -9034,11 +9038,13 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const pickTip = "One of your groups, or All Devices / Clients In No Group (read only). The page remembers your last group in this browser";
             const byTip = `Which rule the router credited: DAP = Device Active Protect (its blocks leave no flow record: they are read from each client's DAP rule${s.dap?.since ? `, counted since ${F.dateTime(s.dap.since)}: ${F.count(s.dap.blocks)} this period` : ""}), Admin = a rule of yours, ${blocked ? "Firewalla = block lists and Firewalla's features" : "No Rule = nothing stopped it"}`;
             const periodTip = "The traffic the page shows; nothing is deleted. In the tables, Days = the days a destination was seen, of the days recorded";
-            const controls = `<div class="pt-controls">${tabs}<span data-tip="${F.esc(pickTip)}">${picker}</span><span data-tip="${F.esc(byTip)}">${byPick}</span>${layout}<span data-tip="${F.esc(periodTip)}">${when}</span></div>`;
+            // CLEAR (owner, 28 Nov 2026, D-1180): back to no group picked, right of Period; larger than the other buttons, with a slight glow.
+            const clear = gid ? `<a class="pt-clear" href="${F.href(F.target("patterns", { g: "-" }))}" data-tip="Clear the group: back to the overview of every group (Replace DAP and DAP By Network)">CLEAR</a>` : "";
+            const controls = `<div class="pt-controls">${tabs}<span data-tip="${F.esc(pickTip)}">${picker}</span><span data-tip="${F.esc(byTip)}">${byPick}</span>${layout}<span class="pt-period-clear"><span data-tip="${F.esc(periodTip)}">${when}</span>${clear}</span></div>`;
             const g = s.group;
             if (!g) return `<div class="status-view patterns-view"><section class="st-box">${controls}
                 <div class="muted lt-empty">Pick a group to see what its clients ${blocked ? "are blocked from" : "reach"} on the internet.</div></section>
-                ${ptNeeds(s.needs, f, "")}${ptReplaceList(s.replace_groups || [], f, s.needs)}${ptDapNetworks(s.dap_networks)}</div>`;
+                ${ptNeeds(s.needs, f, "")}${ptReplaceList(s.replace_groups || [], f, s.needs)}${ptDapNetworks(s.dap_networks, f)}</div>`;
             // A row can have parts allowed (or blocked) by different kinds of rule (D-962): it shows when any part matches.
             const parts = r => r.by_parts || [{ by: r.by }];
             const shown = (s.rows || []).filter(r => by === "all" || (by ? parts(r).some(x => x.by === by) : !blocked || parts(r).some(x => x.by !== "firewalla")));
