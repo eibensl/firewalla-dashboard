@@ -5676,14 +5676,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         return `<svg class="fx-bars" viewBox="0 0 280 46" preserveAspectRatio="none" role="img" aria-label="Speed tests, oldest first"><path d="M0 45h280" stroke="#3fb8ff" stroke-width="1"/>${values.map((v, k) =>
             `<rect class="fx-bar" x="${(k * step + 2).toFixed(1)}" y="${(45 - 40 * v / max).toFixed(1)}" width="${Math.max(2, step - 5).toFixed(1)}" height="${(40 * v / max).toFixed(1)}" rx="2" fill="url(#${warn && k === values.length - 1 ? "fxBarWarn" : "fxBarGood"})" filter="url(#fxGlow)" data-tip="${F.esc(tips[k] || "")}"/>`).join("")}</svg>`;
     }
-    function inetWan(w, live) {
+    function inetWan(w, live, share) {
         const u = w.uptime || {}, tests = w.tests || [], last = tests[tests.length - 1];
         const plan = w.plan?.down ? `plan ${F.count(w.plan.down)} / ${F.count(w.plan.up)} Mb/s` : "";
         const down = Number(live?.rx_mbps ?? w.rx_mbps) || 0, up = Number(live?.tx_mbps ?? w.tx_mbps) || 0;
         const upPct = u.up_percent === null || u.up_percent === undefined ? null : u.up_percent;
         const state = !w.ready ? ["Down", "bad"] : w.active ? ["Active", "good"] : ["Standby", ""];
         // In Load Balance, the share of the load this connection is set to carry, under its state (owner, 28 Nov 2026, D-1190).
-        const share = live?.load_share ?? w.load_share;
         const shareLine = share === null || share === undefined ? "" : `<span class="fx-share" data-tip="Dual-WAN is in Load Balance: this connection is set to carry ${F.count(share)}% of the traffic (the weights in the Firewalla app)">${F.count(share)}% of load</span>`;
         return `<section class="fx-pane fx-wan">
             <div class="fx-head"><span class="fx-name">${F.esc(w.name)} <span class="fx-t">${F.esc(w.key)}</span></span><span class="fx-state-box"><span class="fx-state ${state[1]}">● ${state[0]}</span>${shareLine}</span></div>
@@ -5924,6 +5923,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const liveW = data.internet?.wans || {};
             const isReady = w => liveW[w.key] ? liveW[w.key].ready !== false && !!liveW[w.key].carrier : w.ready;
             const active = wans.find(w => liveW[w.key] ? liveW[w.key].in_use : w.active), standby = wans.filter(w => w !== active && isReady(w));
+            const shared = wans.filter(w => liveW[w.key]?.load_share !== null && liveW[w.key]?.load_share !== undefined && isReady(w));
             // The banner (owner, 22 Nov 2026): the connections judged exactly as
             // on Status (the same list, the router's live status every few
             // seconds), plus this page's inbound items; each cause named and linked.
@@ -5942,8 +5942,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const causeList = causes.length > 1 ? `<ol class="st-causes">${causes.map(c => `<li><a href="${F.href(c[2])}" class="st-cause ${F.esc(c[0])}" data-tip="${F.esc(c[1])}">${F.esc(short(c))}</a></li>`).join("")}</ol>`
                 : causes.length === 1 && causes[0][2] && causes[0][2] !== "internet" ? `<div class="small">${F.go("Open where to look →", causes[0][2])}</div>` : "";
             const summary = [
-                active ? `${active.name} active` : "No WAN active",
-                standby.length ? `${standby.map(w => w.name).join(", ")} on standby, ready to take over` : "",
+                // In Load Balance every connection carries traffic: each with its share, none "on standby" (D-1190).
+                ...(shared.length ? [`Load Balance: ${shared.map(w => `${w.name} ${F.count(liveW[w.key].load_share)}%`).join(", ")}`]
+                    : [active ? `${active.name} active` : "No WAN active", standby.length ? `${standby.map(w => w.name).join(", ")} on standby, ready to take over` : ""]),
                 n.inbound_allowed ? `${F.count(n.inbound_allowed)} connection${n.inbound_allowed === 1 ? "" : "s"} from the internet got in during the last 24 hours` : "nothing from the internet got in during the last 24 hours",
                 n.spikes.length ? `inbound spike at ${n.spikes.join(", ")}` : "",
                 n.slow_tests.length ? `slow speed test on ${n.slow_tests.join(", ")}` : "",
@@ -5972,7 +5973,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     ${fxRing("Inbound Blocked, 24 h", F.count(n.inbound_blocked), n.inbound_blocked ? 1 : 0, n.spikes.length ? "warn" : "", "inbound", n.spikes.length ? "spike" : "no spike")}
                     ${fxRing("Inbound Allowed, 24 h", F.count(n.inbound_allowed), n.inbound_allowed ? 1 : 0, n.inbound_unexplained ? "warn" : n.inbound_allowed ? "tx" : "good", "inallowed", n.inbound_allowed ? `${n.inbound_unexplained} without an allow rule` : "nothing got in")}
                 </div>
-                <div class="fx-wans">${wans.map(w => inetWan(w, live[w.key])).join("")}</div>
+                <div class="fx-wans">${wans.map(w => inetWan(w, live[w.key], liveW[w.key]?.load_share)).join("")}</div>
                 <div class="fx-t fx-section">Max Speed Test · Fastest Speed-Test Result</div>
                 <div class="fx-wans">${wans.map(w => fxSkyline(w, w.test_peaks, "Max Speed Test", "fastest speed test", "No speed tests yet.")).join("")}</div>
                 <div class="fx-t fx-section">Peak Throughput · Top Download And Upload · Real Traffic, Not Speed Tests</div>
