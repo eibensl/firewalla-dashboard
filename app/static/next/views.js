@@ -8644,7 +8644,12 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     // maker's devices, a collection, or one device. Filter: g = the group,
     // v = blocked (else allowed), by = what allowed or blocked it.
     const PT_GROUP = "firewallaPatternsGroup";
-    const ptGroup = f => { try { if (f.g) localStorage.setItem(PT_GROUP, f.g); return f.g || localStorage.getItem(PT_GROUP) || ""; } catch (e) { return f.g || ""; } };
+    // The group last picked is remembered for coming back to the page; "Pick a group…" (g = "-")
+    // clears it (owner, 28 Nov 2026, D-1179: picking it went back to the last group).
+    const ptGroup = f => {
+        const none = f.g === "-";
+        try { if (none) localStorage.removeItem(PT_GROUP); else if (f.g) localStorage.setItem(PT_GROUP, f.g); return none ? "" : f.g || localStorage.getItem(PT_GROUP) || ""; } catch (e) { return none ? "" : f.g || ""; }
+    };
     const PT_BY = { dap: ["DAP", "warn", "Device Active Protect: the client's own learned list"], admin: ["Admin", "good", "A rule of yours"],
         none: ["No Rule", "muted", "No rule: it went out because nothing stopped it"],
         firewalla: ["Firewalla", "muted", "A block list or one of Firewalla's features (Family Protect, Region Blocking, threat filtering)"] };
@@ -9004,7 +9009,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const blocked = f.v === "blocked";
             const gid = ptGroup(f);
             const picker = `<label class="pt-pick"><span class="small muted">Group</span> <select data-view-search="g" aria-label="Group">
-                <option value="">Pick a group…</option>${s.groups.map(g => { const n = (s.needs?.items || []).filter(x => x.group === g.id).length;
+                <option value="-">Pick a group…</option>${s.groups.map(g => { const n = (s.needs?.items || []).filter(x => x.group === g.id).length;
                     return `<option value="${F.esc(g.id)}"${g.id === gid ? " selected" : ""}>${F.esc(g.name)} · ${F.count(g.devices)}${n ? ` · ! ${n} waiting` : ""}</option>`; }).join("")}</select></label>`;
             const period = s.period || { kind: "1y" };
             const custom = ptPanel.custom || period.kind === "custom";
