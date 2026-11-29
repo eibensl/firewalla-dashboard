@@ -2892,8 +2892,8 @@
         // happened, ask Claude. A heading's pages show in the order given here.
         { id: "s-equipment", label: "Network", icon: "router-signal", pages: ["internet", "routes", "network", "equipment", "radios", "netmanager", "vpn"] },
         { id: "s-devices", label: "Clients", icon: "devices", pages: ["devices", "wifi", "wired", "activity", "onboarding", "offboarding"] },
-        { id: "s-review", label: "Review", icon: "scale", pages: ["policy", "violations", "outbound", "alarms", "blockedpatterns", "decided"] },
-        { id: "s-local", label: "Rules & Access", icon: "two-way", pages: ["assessment", "groups", "rules", "targetlists", "patterns", "portforwards", "planned", "allowed", "openunused"] },
+        { id: "s-review", label: "Review", icon: "scale", pages: ["policy", "violations", "outbound", "alarms", "blockedpatterns", "openunused", "decided"] },   // Unused Openings is work to go through (D-1196)
+        { id: "s-local", label: "Rules & Access", icon: "two-way", pages: ["assessment", "groups", "rules", "targetlists", "patterns", "portforwards", "planned", "allowed"] },
         { id: "s-tools", label: "Troubleshoot", icon: "lightbulb", pages: ["howto", "trafficpath", "sitetest", "rulepriority"] },
         { id: "s-traffic", label: "Traffic", icon: "globe", pages: ["flows", "internal", "localblocked", "inbound", "inallowed"] },
         { id: "s-claude", label: "Claude", icon: "sparkles", pages: ["questions", "knowledge"] }
