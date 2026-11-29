@@ -2812,7 +2812,7 @@
         // Network Assessment (owner, 25 Nov 2026, D-1072): part 1, Learn: where every client connects and how far Firewalla can enforce rules for it.
         { id: "assessment", label: "Network Assessment", icon: "net-search", view: "assessment", subtitle: "Where every client connects and how far Firewalla can enforce rules for it · questions about what the dashboard can't see · read only" },
         { id: "howto", label: "Show Me How", icon: "lightbulb", view: "howto", subtitle: "Test communications against your rules: whether they make your test conditions true, what keeps them from being true, every pair, and the exact Firewalla steps to make them true · read only" },
-        { id: "sitetest", label: "Test a Website", icon: "flask", view: "sitetest", subtitle: "Use a site on one client and see what it was blocked from, and by which rule · works on phones and tablets · read only" },
+        { id: "sitetest", label: "Test Internet Access", icon: "flask", view: "sitetest", subtitle: "Record one client while it is used and see what it was blocked from, and by which rule · a website, one domain, or everything in the test period · works on phones and tablets · read only" },
         // Pages of their own since the 20 Nov 2026 page walk.
         { id: "inbound", label: "Inbound Blocked", icon: "shield-in", view: "inbound", subtitle: "What the internet tried at your WANs and the router stopped · ports aimed at, countries, sources · 24 hours and the 30-day trend · read only" },
         { id: "netmanager", label: "Networks", icon: "sitemap", view: "netmanager", subtitle: "Your LANs, VPNs and WANs as the router has them · read only" },
@@ -2921,7 +2921,7 @@
             "Groups, Rules and Target Lists show what you have set up, and what to tidy."],
             easy: ["Rules lists what your Firewalla allows and blocks."] },
         { title: "Troubleshoot", targets: ['#nav [data-section="s-tools"]'], lines: ["Why does, or doesn't, something work?",
-            "Show Me How gives the steps for any change, to do in the Firewalla app.", "Test a Website shows what is blocked for one client."] },
+            "Show Me How gives the steps for any change, to do in the Firewalla app.", "Test Internet Access records one client and shows what it was blocked from."] },
         { title: "Traffic", targets: ['#nav [data-section="s-traffic"]'], lines: ["What your clients talk to on the internet, and to each other.", "And what the internet tries at your network."],
             easy: ["What your clients talk to on the internet."] },
         { title: "Claude", targets: ['#nav [data-section="s-claude"]'], lines: ["Ask a question about your network in plain words.", "Answers worth keeping go to the Knowledge Base."],

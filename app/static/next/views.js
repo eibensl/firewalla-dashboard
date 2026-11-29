@@ -504,7 +504,7 @@
     const CL_CHOICE = { keep_allowing: "Allow", keep_blocking: "Block", start_blocking: "Block",
         start_allowing: "Allow", go_with_rules: "Go with Rules", show_me_how: "Show Me How", false_alarm: "Keep As Your Rules Say", discard: "Delete", investigate: "Investigate",
         dismiss: "Dismiss", mark_normal: "Mark Normal", keep_watching: "Keep Watching", act_in_app: "Change Something in the Firewalla App",
-        nothing_needed: "Nothing Needed", allow_a_domain: "Allow One Domain", test_the_site: "Test a Website", look_further: "Look Further",
+        nothing_needed: "Nothing Needed", allow_a_domain: "Allow One Domain", test_the_site: "Test Internet Access", look_further: "Look Further",
         normal: "Normal", needs_attention: "Needs Attention", carry_on: "Carry On", look_again: "Look Again" };
     // Without a working Anthropic API key (setup step 6) Claude answers nothing: every waiting
     // message says so instead of "waiting" (the page data's ask_off, core.py claude_running).
@@ -621,7 +621,7 @@
             ${aiAskRow(to, box, "Ask Claude another question…", `${kbSend(to)}<span class="small muted">Claude gets the whole conversation · it stays with this item</span>`)}</div>`;
     }
     // On a page's item (Alarms, Outbound, Device Activity, Equipment Health,
-    // Test a Website, the Access Test, Planned Changes): its answer and its
+    // Test Internet Access, the Access Test, Planned Changes): its answer and its
     // conversation, or nothing while nothing was asked.
     function aiItem(cl, kind, ref, reasonLabel) {
         const v = aiConvo(cl, [ref], aiThreadsFor(kind, ref));
@@ -6444,7 +6444,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         }
     };
 
-    // Test a Website: record what one device is blocked from while a site
+    // Test Internet Access: record what one device is blocked from while a site
     // or app is used on it (at most 10 minutes), and which rule did it.
     // Filters: mac = the device (default: the one this browser is on),
     // site = the website typed, test = an earlier test to show, allow = the
@@ -6545,21 +6545,26 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         <div class="sw-name">${dev ? `<a href="#" data-client="${F.esc(dev.mac)}">${F.esc(t ? t.name : dev.name)}</a>` : "No client found"}</div>
                         <span class="small muted">${t && !running ? `test of ${F.dateTime(t.start)}` : dev ? `picked by you${s.groups.length ? " · group " + s.groups.map(g => F.esc(g.name)).join(", ") : ""}` : "pick the client you're using"}</span></div>
                     ${running ? "" : `<label class="sw-field"><span class="small muted">Client</span>${pick}</label>`}
-                    <label class="sw-field sw-site"><span class="small muted">Website or app (optional, sorts out the noise)</span>
-                        ${running ? `<div class="sw-name">${F.esc(t.site || "any")}</div>` : `<input data-view-search="site" aria-label="Website" placeholder="e.g. foxnews.com" value="${F.esc(filter.site || "")}" autocapitalize="off" autocorrect="off" spellcheck="false">`}</label>
+                    <label class="sw-field sw-site"><span class="small muted">Website or domain (optional: empty shows everything blocked)</span>
+                        ${running ? `<div class="sw-name">${F.esc(t.site || "any")}</div>` : `<input data-view-search="site" aria-label="Website or domain" placeholder="e.g. foxnews.com or adsrvr.org" value="${F.esc(filter.site || "")}" autocapitalize="off" autocorrect="off" spellcheck="false">`}</label>
                     <div class="sw-go" data-busy-scope>
                         ${running ? `<span class="sw-rec">● RECORDING · ${swMinutes(elapsed)}</span>
                             <button type="button" class="btn sw-stop" data-view-action="stop" data-value="${F.esc(t.id)}">Stop Test</button>`
                             : `<button type="button" class="btn primary sw-start" data-view-action="start" data-value="${F.esc(filter.site || "")}"${dev ? "" : " disabled"}>${t ? "Test Again" : "Start Test"}</button>${t ? " " + btn("plain ai", "ask-claude", t.id, "Ask Claude") : ""}`}
                     </div>${t && !running ? aiItem(null, "sitetest", t.id) : ""}
                     <div class="sw-tip small muted">${running
-                        ? `Now use the site on ${F.esc(t.name)} (a <b>private window</b> is best) and do what fails: open pages, start a video, sign in. ${swDevice === "android" || swDevice === "apple" ? "Switch to the browser or app and come back here: recording keeps going. " : ""}Stops by itself after ${s.max_seconds / 60} minutes. Site looks fine but misbehaves? ${flush}`
-                        : `<b>For Accurate Results:</b><ul class="sw-steps"><li>Check the client name above.</li><li>Close other busy tabs and apps on it.</li><li>Open the site in a <b>private window</b>.</li><li>Run 30 to 60 seconds, reloading once or twice and doing what fails.</li><li>After Stop, wait about a minute (until Earlier Tests stops saying saving…).</li></ul>Nothing at Firewalla changes.`}</div>
+                        ? `Now use ${t.site ? "the site or app" : "the client"} on ${F.esc(t.name)} (for a website, a <b>private window</b> is best) and do what fails: open pages, start a video, sign in. ${swDevice === "android" || swDevice === "apple" ? "Switch to the browser or app and come back here: recording keeps going. " : ""}Stops by itself after ${s.max_seconds / 60} minutes. Site looks fine but misbehaves? ${flush}`
+                        : `<div class="sw-ways">
+                            <div class="sw-way"><b>Test a Website</b><ol class="sw-steps"><li>Pick the client and type the site (<code>foxnews.com</code>).</li><li>Press <b>Start Test</b>.</li><li>On that client, open the site in a <b>private window</b> and do what fails.</li><li>Press <b>Stop Test</b> after 30 to 60 seconds.</li></ol></div>
+                            <div class="sw-way"><b>Test Access to One Domain</b><ol class="sw-steps"><li>Pick the client and type the domain (<code>adsrvr.org</code>).</li><li>Press <b>Start Test</b>.</li><li>On that client, use the app or feature that needs it: the client itself must try to reach it.</li><li>Press <b>Stop Test</b>. The first line of the results says whether it got through, was blocked, or wasn't tried.</li></ol></div>
+                            <div class="sw-way"><b>See Everything Blocked</b><ol class="sw-steps"><li>Pick the client and leave the box empty.</li><li>Press <b>Start Test</b>.</li><li>Use the client as you normally would (play the film, open the app).</li><li>Press <b>Stop Test</b>: every block of the test period is listed, with what blocked it.</li></ol></div>
+                        </div>
+                        <b>For Accurate Results:</b> check the client name above · close other busy tabs and apps on it · after Stop, wait about a minute (until Earlier Tests stops saying saving…). A test stops by itself after ${s.max_seconds / 60} minutes. Nothing at Firewalla changes.`}</div>
                     ${check}
                 </section>`;
             let body;
             if (!t) {
-                body = `<section class="st-box"><div class="muted lt-empty">No test yet${dev ? ` for ${F.esc(dev.name)}` : ""}. Type the website (optional) and press Start Test.</div></section>`;
+                body = `<section class="st-box"><div class="muted lt-empty">No test yet${dev ? ` for ${F.esc(dev.name)}` : ""}. Type a website or a domain, or leave the box empty, and press Start Test.</div></section>`;
             } else if (!res || res.error) {
                 body = `<section class="st-box"><div class="bad">Results couldn't be read: ${F.esc(res?.error || "no data")}</div></section>`;
             } else {
@@ -6576,11 +6581,21 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <div class="sw-count">${x.hits ? `${F.count(x.hits)} hit${x.hits === 1 ? "" : "s"} during the test` : `<span class="muted">no new hits counted</span>`}${x.hits && x.everyone ? `<div class="small muted">rule for all clients: another client may have caused some</div>` : ""}</div></div>`).join("")}
                         <div class="small muted lt-note">Firewalla blocks these without sending a record for each connection, so the dashboard sees them two ways: the rule's hit counter went up during the test, or Firewalla put a domain of the test in the category the rule blocks. The router updates its counters up to a minute late, so this box can fill in after you press Stop. Its first visit can get through while Firewalla is still looking the domain up (it then shows under Loaded Fine too).</div>
                     </section>` : "";
+                // What was typed (owner, 29 Nov 2026, D-1200): did it get through, was it blocked, or wasn't it tried?
+                const under = d => d === t.site || d.endsWith("." + t.site);
+                const ownBlocked = !t.site ? [] : [...blockedFor, ...(res.background || [])].filter(b => b.site || under(b.domain));
+                const ownFine = !t.site ? [] : (res.fine || []).filter(x => under(x.domain));
+                const names = list => `${F.count(list.length)} name${list.length === 1 ? "" : "s"}`;
+                const verdict = !t.site ? "" : `<div class="sw-verdict ${ownBlocked.length ? "bad" : ownFine.length ? "good" : "muted"}"><b>${F.esc(t.site)}:</b> ${
+                    ownBlocked.length && ownFine.length ? `partly blocked. ${names(ownBlocked)} under it ${ownBlocked.length === 1 ? "was" : "were"} blocked, ${names(ownFine)} got through.`
+                    : ownBlocked.length ? `blocked. ${names(ownBlocked)} under it ${ownBlocked.length === 1 ? "was" : "were"} blocked, nothing of it got through.`
+                    : ownFine.length ? `got through. ${names(ownFine)} under it loaded, nothing of it was blocked.`
+                    : running ? `not tried yet. Use the app or feature that needs it on ${F.esc(t.name)}.` : `not tried by ${F.esc(t.name)} during the test, so there is no answer. The client itself must try to reach it while the test runs.`}</div>`;
                 body = silentBox + `<section class="st-box" id="sw-blocked">
-                        <div class="st-head"><h2>Blocked, Probably for This Site <span class="small muted">· new since the test began${t.site ? ", or part of " + F.esc(t.site) : ""}</span></h2>
+                        <div class="st-head"><h2>${t.site ? "Blocked, Probably for This Site" : "Blocked During the Test"} <span class="small muted">· new since the test began${t.site ? ", or part of " + F.esc(t.site) : ""}</span></h2>
                             <span class="small ${blockedFor.length ? "bad" : "good"}"><strong>${blockedFor.length} domain${blockedFor.length === 1 ? "" : "s"} · ${res.rule_count} rule${res.rule_count === 1 ? "" : "s"}</strong></span></div>
-                        ${blockedFor.length ? `<div class="sw-list"><div class="sw-row sw-th"><div>Domain</div><div>Usually</div><div>Blocked</div><div>First At</div><div>Blocked By</div><div></div></div>${swBlockedRows(blockedFor)}</div>`
-                            : `<div class="muted lt-empty">${running ? "Nothing blocked yet. Keep using the site." : "Nothing was blocked for this site: if it still fails, the problem is likely not a Firewalla rule."}</div>`}
+                        ${verdict}${blockedFor.length ? `<div class="sw-list"><div class="sw-row sw-th"><div>Domain</div><div>Usually</div><div>Blocked</div><div>First At</div><div>Blocked By</div><div></div></div>${swBlockedRows(blockedFor)}</div>`
+                            : `<div class="muted lt-empty">${running ? "Nothing blocked yet. Keep going." : t.site ? "Nothing was blocked for this site: if it still fails, the problem is likely not a Firewalla rule." : "Nothing new was blocked during the test."}</div>`}
                         <div class="small muted lt-note">"Usually" is the dashboard's read of what a domain does. The ones in <span class="warn">yellow</span> (video players, sign-ins, robot checks, tag managers) are the usual suspects when a video, login or checkout breaks; ads and analytics rarely are. DNS: the name was refused; connection: the address was blocked.${t.settling ? " Collecting the last records and rule counters (about a minute after Stop)…" : ""}</div>
                     </section>
                     <section class="st-box">
@@ -8620,7 +8635,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ${kbNotes(a)}`;
     }
     // The ask box for an item (an Ask Claude button on Policy, Alarms,
-    // Outbound, Device Activity, Equipment Health, Test a Website, Can A
+    // Outbound, Device Activity, Equipment Health, Test Internet Access, Can A
     // Reach B?): your own question, or blank for the item's usual one.
     function askAbout(kind, ref, label) {
         const dlg = document.getElementById("infoDialog");

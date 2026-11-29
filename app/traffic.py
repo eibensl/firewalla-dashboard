@@ -1,4 +1,4 @@
-# Internet pages: Outbound, Internet, Firewalla MSP, Alarms, Test A Website,
+# Internet pages: Outbound, Internet, Firewalla MSP, Alarms, Test Internet Access,
 # Destinations, Traffic and Device Activity.
 
 import hashlib
@@ -1951,7 +1951,7 @@ def site_test_finish(st, now):
             try:
                 t["results"] = site_test_results(t, now)
             except Exception as exc:
-                t["results"] = {"error": public_error("Test a Website", exc)}
+                t["results"] = {"error": public_error("Test Internet Access", exc)}
             changed = True
     return changed
 
@@ -1977,7 +1977,7 @@ def site_test_groups(mac):
 
 @app.get("/api/site-test-page")
 def api_site_test_page(test: str = None, mac: str = None):
-    """The Test a Website page: the device list, the running or chosen test
+    """The Test Internet Access page: the device list, the running or chosen test
     with its results, earlier tests. The client is always picked: every
     browser reaches the NAS through Docker's own address, so the one it is
     on can't be found (owner, 23 Nov 2026, D-979)."""
@@ -1999,7 +1999,7 @@ def api_site_test_page(test: str = None, mac: str = None):
         try:
             current["results"] = chosen.get("results") or site_test_results(chosen, now)
         except Exception as exc:
-            current["results"] = {"error": public_error("Test a Website", exc)}
+            current["results"] = {"error": public_error("Test Internet Access", exc)}
         current["settling"] = bool(chosen.get("end")) and "results" not in chosen
     device_mac = (current or {}).get("mac") or pick
     devices = sorted(({"mac": str(d.get("mac") or "").upper(), "name": d.get("name") or d.get("mac"), "online": d.get("online"),
@@ -2420,7 +2420,7 @@ def dest_flow_facts(connection, names, where, params):
 # Companions: which sites load together, learned from every device every
 #   10 minutes (a site opened after 10 s of quiet, and what starts within
 #   8 s of it). Shown as "usually loaded by" in Related, in the domain
-#   popup and by Test a Website. Half-life 14 days (/data/traffic_companions.json).
+#   popup and by Test Internet Access. Half-life 14 days (/data/traffic_companions.json).
 # The router sees no page addresses (HTTPS hides them), so "loaded with"
 # and "opened after" are read from timing: an educated guess, said so.
 # ============================================================
@@ -2429,7 +2429,7 @@ def dest_flow_facts(connection, names, where, params):
 # client in its groups, still counted in the totals and the chart. Their
 # alarms come in as Hidden and their Outbound To Triage items are filed as
 # Normal (Critical alarms and threat-list hits still ask); Device Activity,
-# Test a Website and Claude still see them. Exact names only. Kept for good:
+# Test Internet Access and Claude still see them. Exact names only. Kept for good:
 # no Unhide yet.
 TRAFFIC_HIDDEN_MAX = 10000   # 15 Nov 2026: 1,000 was reached; 10,000 adds ~0.1 s per Traffic query
 TRAFFIC_HIDDEN_FILE = os.environ.get("FIREWALLA_TRAFFIC_HIDDEN_FILE", "/data/traffic_hidden.json")

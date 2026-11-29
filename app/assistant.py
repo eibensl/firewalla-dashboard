@@ -1191,14 +1191,14 @@ CLAUDE_CHOICE_WORDS = {"keep_allowing": "Allow", "keep_blocking": "Block", "star
                        "start_allowing": "Allow", "go_with_rules": "Go with Rules", "show_me_how": "Show Me How",
                        "false_alarm": "Keep As Your Rules Say", "discard": "Delete", "investigate": "Investigate", "dismiss": "Dismiss",
                        "mark_normal": "Mark Normal", "keep_watching": "Keep Watching", "act_in_app": "Change Something in the Firewalla App",
-                       "nothing_needed": "Nothing Needed", "allow_a_domain": "Allow One Domain", "test_the_site": "Test a Website",
+                       "nothing_needed": "Nothing Needed", "allow_a_domain": "Allow One Domain", "test_the_site": "Test Internet Access",
                        "look_further": "Look Further", "normal": "Normal", "needs_attention": "Needs Attention",
                        "carry_on": "Carry On", "look_again": "Look Again", "return_to_new": "Return to New",
                        "keep_my_rule": "Keep My Rule", "make_my_rule_work": "Make My Rule Work", "change_my_rule": "Change My Rule",
                        "undo": "Show Me How to Undo"}
 QUESTIONS_DATABASE = os.environ.get("FIREWALLA_QUESTIONS_DB", "/data/questions.db")
 QUESTION_PAGES = {"policy": "Policy", "alarm": "Alarms", "outbound": "Outbound", "traffic": "Device Activity",
-                  "equipment": "Equipment Health", "sitetest": "Test a Website", "reach": "Access Test",
+                  "equipment": "Equipment Health", "sitetest": "Test Internet Access", "reach": "Access Test",
                   "need": "Planned Changes", "blockpattern": "Blocked Traffic Patterns",
                   "portforward": "Port Forwards", "route": "Routes"}
 questions_lock = threading.Lock()

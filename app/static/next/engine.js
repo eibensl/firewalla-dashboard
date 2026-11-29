@@ -1230,7 +1230,7 @@
         "list-lines": '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4.5" cy="6" r="1.3"/><circle cx="4.5" cy="12" r="1.3"/><circle cx="4.5" cy="18" r="1.3"/>',   // Target Lists
         "user-plus": '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/>',   // Client Onboarding
         "user-minus": '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0M16 11h6"/>',   // Client Offboarding
-        flask: '<path d="M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7.5 15h9"/>',   // Test a Website
+        flask: '<path d="M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7.5 15h9"/>',   // Test Internet Access
         "shield-in": '<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"/><path d="M9 12h6M12.5 9.5 15 12l-2.5 2.5"/>',   // Inbound Blocked
         "shield-check": '<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"/><path d="M9 12l2.2 2.2L15 10"/>',   // Inbound Allowed
         sitemap: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>',   // Network Manager
@@ -1725,7 +1725,7 @@
         const bar = $("filterBar");
         // filterLabel returns null for a choice that isn't a filter (a tab).
         // A page whose choices are all its own controls (view.noFilterBar,
-        // e.g. Test a Website's device and site) has no bar.
+        // e.g. Test Internet Access's device and site) has no bar.
         const parts = currentView()?.noFilterBar ? [] : Object.entries(state.filter).map(([key, value]) => filterLabel(key, value, state.data || {}))
             .filter(Boolean)
             .map(([label, text]) => `<span class="filter-part">${F.esc(label)} <strong>${F.esc(text)}</strong></span>`);

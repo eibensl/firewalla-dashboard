@@ -1856,6 +1856,10 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 .sw-stop { border-color: var(--bad); background: var(--bad-bg); color: var(--bad-text); }
 .sw-rec { color: var(--warn); font-weight: 700; font-size: var(--fs-small); font-variant-numeric: tabular-nums; }
 .sw-tip { flex: 1 1 100%; }
+/* The three ways to use the test, side by side, and the answer for what was typed (D-1200). */
+.sw-ways { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 22px; margin: 2px 0 8px; }
+.sw-way > b { color: var(--text-1); }
+.sw-verdict { margin: 2px 0 10px; font-size: 14px; }
 .sw-check { flex: 1 1 100%; padding: 8px 12px; border-radius: 8px; font-size: var(--fs-small); border: 1px solid var(--line); }
 .sw-check.good { background: var(--good-bg); border-color: var(--good-line); }
 .sw-check.bad { background: var(--bad-bg); border-color: var(--bad-line); color: var(--bad-text); }
