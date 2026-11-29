@@ -13,7 +13,7 @@
 #                    is a client not answering, not a block (D-906; 27 Nov
 #                    2026: a phone -> two cameras on UDP 20002 was
 #                    reported before this, Policy rightly left it out).
-# Ports a rule opens wider than used are not checked here: Open But Unused
+# Ports a rule opens wider than used are not checked here: Unused Openings
 # does that (Partly Used, Narrow It) and the assessment lists its rows
 # (D-1072: it feeds the assessment rather than a second checker).
 from datetime import datetime

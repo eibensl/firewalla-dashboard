@@ -462,11 +462,11 @@
     // Policy buttons: what each one does, shown on hover (owner, 18 Nov
     // 2026; not the Claude buttons). Keyed "action|label".
     const PL_TIPS = {
-        "pl-pick|Allow": "Allow this connection, now: to Decided if your rules already allow it, else to Review. Undo for a minute at the top.",
-        "pl-pick|Block": "Block this connection, now: to Decided if your rules already block it, else to Review. Undo for a minute at the top.",
-        "pl-pick-all|Allow All": "Allow every row, now: those your rules already allow go to Decided, the rest to Review. Undo for a minute at the top.",
-        "pl-pick-all|Block All": "Block every row, now: those your rules already block go to Decided, the rest to Review. Undo for a minute at the top.",
-        "pl-concur|Concur": "You agree with the Router Rule on every row ticked: each is decided as the router does it now and goes to Decided. Undo for a minute at the top.",
+        "pl-pick|Allow": "Allow this connection, now: to Decisions if your rules already allow it, else to Review. Undo for a minute at the top.",
+        "pl-pick|Block": "Block this connection, now: to Decisions if your rules already block it, else to Review. Undo for a minute at the top.",
+        "pl-pick-all|Allow All": "Allow every row, now: those your rules already allow go to Decisions, the rest to Review. Undo for a minute at the top.",
+        "pl-pick-all|Block All": "Block every row, now: those your rules already block go to Decisions, the rest to Review. Undo for a minute at the top.",
+        "pl-concur|Concur": "You agree with the Router Rule on every row ticked: each is decided as the router does it now and goes to Decisions. Undo for a minute at the top.",
         "pl-concur|Non-Concur": "You disagree with the Router Rule on every row ticked: each is decided the opposite way (Allow becomes Block, Block becomes Allow) and goes to Review for Show Me How. Undo for a minute at the top.",
         "pl-return|Return": "Send this row back to New Connections, with its choice.",
         "pl-return|Return to New": "Send every row back to New Connections, with their choices.",
@@ -659,7 +659,7 @@
     const plOpen = new Set();
     const plToggle = id => { if (plOpen.has(id)) plOpen.delete(id); else plOpen.add(id); };
     const PL_TONE = { Allow: "good", Block: "bad", Unclear: "muted" };
-    // (Open But Unused items say what they do: Close, Narrow to …, Take Off.)
+    // (Unused Openings items say what they do: Close, Narrow to …, Take Off.)
     const plPill = word => `<span class="pl-pill ${PL_TONE[word] || (/^Narrow/.test(word) ? "warn" : /^(Close|Take Off)/.test(word) ? "bad" : "muted")}">${F.esc(word)}</span>`;
     const plCounts = r => `<span data-sort="${(r.blocked || 0) + (r.allowed || 0)}">${F.count(r.blocked || 0)} blocked · ${F.count(r.allowed || 0)} allowed</span>`;
     const plDestPort = r => /random/i.test(r.port || "") ? r.port.replace(/ random ports/i, " Random") : r.port;
@@ -797,7 +797,7 @@
     // Delete is on every stage's item (owner, 21 Nov 2026), and on each row
     // in New Connections, Review and Decided.
     const plDelete = f => btn("pl-act", "pl-delete", f.id, "Delete", f.kind === "rule"
-        ? "Take it off Policy: nothing changes, and it shows on the Open But Unused page again." : PL_TIPS["pl-delete|Delete"]);
+        ? "Take it off Policy: nothing changes, and it shows on the Unused Openings page again." : PL_TIPS["pl-delete|Delete"]);
     // 2 Review (owner, 19 Nov 2026): New Action, Return and Delete per row,
     // Return to New, Show Me How, Delete, Ask Claude; the Tried record when a change didn't work.
     function plReviewCard(f) {
@@ -891,7 +891,7 @@
             ${v.rows.filter(r => r.ips_crossed).map(r => `<div class="pl-rw-none"><b>Addresses crossed:</b> the router's record gives ${F.esc(r.src)} the address of ${F.esc(r.dst)} and the other way round (shown here with the device each belongs to). Going by the addresses, ${F.esc(r.dst)} started it, not ${F.esc(r.src)}: which side started it is in doubt.</div>`).join("")}`;
     }
     // A violation card as it was when you chose (owner, 22 Nov 2026): kept
-    // with the decision, shown on Decided and under the pair's next violation.
+    // with the decision, shown on Decisions and under the pair's next violation.
     const PL_EVIDENCE_HOW = { keep: "Kept My Rule", quiet: "Quieted This Pattern", make_work: "Make My Rule Work", change: "Change My Rule" };
     function plEvidence(e) {
         const v = { ...e, rows: e.rows || [], cause: e.cause ? { text: e.cause } : null };
@@ -964,7 +964,7 @@
         } else {
             // An internet item brings its own plan (the site's Block rule); a
             // connection between your devices asks Show Me How for one.
-            // An Open But Unused item, or Make My Rule Work's Allowed Devices,
+            // An Unused Openings item, or Make My Rule Work's Allowed Devices,
             // asks the planner too (D-921): its ways, What Else This Changes, the pictures.
             const h = f.howto;
             const set = plSetOf(f), pf = plSmh.f;
@@ -974,7 +974,7 @@
             const e = set.nodev ? null : f.plan && !h ? { data: { plan: f.plan } } : plPlan(set, pf.let);
             const plan = e?.data?.plan, d = plan?.directions?.[0];
             let inner;
-            if (set.nodev) inner = `<div class="small warn">No client answers at that address, so no Firewalla rule can be made for it, and the router already blocks every try. It moves to Blocked Internal Traffic Patterns by itself within a minute.</div>`;
+            if (set.nodev) inner = `<div class="small warn">No client answers at that address, so no Firewalla rule can be made for it, and the router already blocks every try. It moves to Blocked Traffic Patterns by itself within a minute.</div>`;
             else if (!e.data) inner = e.error ? `<div class="small bad">Couldn't work out the ways.</div>` : `<div class="small muted"><span class="ai-spin"></span> Working out the ways against your rules (a few seconds)…</div>`;
             else if (plan?.error) inner = `<div class="small bad">${F.esc(plan.error)}</div>`;
             else if (!d) inner = `<div class="small bad">Show Me How can't plan this one.</div>`;
@@ -1055,7 +1055,7 @@
                 const [keys, v] = action === "pl-pick" ? [[rest[0]], rest[1]] : [it.rows.map(r => r.key), rest[0]];
                 return plMsg(await post("/api/policy/decide", { item: id, keys, pick: v }));
             }
-            // Concur: the Router Rule is right (your pick = its Allow / Block, so to Decided).
+            // Concur: the Router Rule is right (your pick = its Allow / Block, so to Decisions).
             // Non-Concur: it is wrong (the opposite pick, so to Review). One note, one Undo.
             if (action === "pl-sel-clear") { plSel.clear(); return null; }
             if (action === "pl-concur") {
@@ -1107,7 +1107,7 @@
                 return r;
             }
             if (action === "pl-delete" && item) {
-                const go = await plDialog("Delete This Item?", `Delete ${item.title}?\n${item.kind === "rule" ? "Nothing changes in Firewalla: it shows on the Open But Unused page again." : "It comes back to New Connections only if new traffic is seen."}`, [["yes", "Delete", true], ["no", "Cancel"]]);
+                const go = await plDialog("Delete This Item?", `Delete ${item.title}?\n${item.kind === "rule" ? "Nothing changes in Firewalla: it shows on the Unused Openings page again." : "It comes back to New Connections only if new traffic is seen."}`, [["yes", "Delete", true], ["no", "Cancel"]]);
                 if (go !== "yes") return null;
                 if (plSmh?.id === item.id) plSmh = null;
                 return plMsg(await post("/api/policy/flow", { id: item.id, action: "delete" }));
@@ -1187,7 +1187,7 @@
                         ${leftOut}
                         ${plSection("pl-review", "st-review", "2 · Review", "", items(review.length), review.map(plReviewCard).join(""), "Nothing to review.")}
                         ${plSection("pl-action", "st-action", "3 · Pending Action", "you said you're doing it · waiting to see the change in your Firewalla rules", items(action.length), action.map(plActionCard).join(""), "Nothing pending.")}
-                        ${plSection("pl-confirm", notWorking ? "st-bad" : "st-confirm", "Pending Confirmation", "watched for at least 24 h and 10 connections (rarer traffic: up to 7 days), then Decided on its own · you act only if it's Not Working", items(confirm.length), confirm.map(plConfirmCard).join(""), "Nothing being watched.")}
+                        ${plSection("pl-confirm", notWorking ? "st-bad" : "st-confirm", "Pending Confirmation", "watched for at least 24 h and 10 connections (rarer traffic: up to 7 days), then to Decisions on its own · you act only if it's Not Working", items(confirm.length), confirm.map(plConfirmCard).join(""), "Nothing being watched.")}
                     </div>
                     ${plSmh ? `<div class="pl-right">${plSmhPanel()}</div>` : ""}
                 </div>
@@ -1242,7 +1242,7 @@
         return `<div class="pl-monitor">${slider}${banner}</div>`;
     };
     const plTop = (x, on) => `${plMonitor(x, on)}<div class="pl-top">${x.msgs.map(m => `<div class="pl-msg" role="status">${F.esc(m.text)}${m.undo && Date.now() / 1000 - m.at < 60 ? ` <a href="#" class="pl-undo" data-view-action="pl-undo" data-value="${m.at}">Undo</a>` : ""}<a href="#" data-view-action="pl-msg-close" data-value="${m.at}" aria-label="Dismiss">✕</a></div>`).join("")}
-        ${F.go(`Decided (${F.count(x.page.decided_count || 0)}) →`, "decided", "pl-decided small")}</div>`;
+        ${F.go(`Decisions (${F.count(x.page.decided_count || 0)}) →`, "decided", "pl-decided small")}</div>`;
     // The five tiles (owner, 22 Nov 2026): on New Connections Review,
     // Violations comes last and opens the Violations page; on Violations it
     // comes first and the other four open their sections on New Connections Review.
@@ -1306,7 +1306,7 @@
         }
     };
 
-    // Rule Priority Reference (owner, 22 Nov 2026): how Firewalla decides a
+    // Rule Order (owner, 22 Nov 2026): how Firewalla decides a
     // connection, as three flow charts (between your clients, out to the
     // internet, in from the internet), with what the 22 Nov tests proved and
     // what rests on Firewalla's help articles only. Fixed content, no data.
@@ -1379,7 +1379,7 @@
 
     // Traffic Path (owner, 22 Nov 2026): pick a source and a target client
     // and watch a new connection travel through every setting and rule in
-    // the order the router applies them (the Rule Priority Reference's
+    // the order the router applies them (the Rule Order's
     // "Between Your Own Clients" chart), one gate at a time: Next Gate /
     // Previous Gate (Play runs it). Each gate says what it checks, what it
     // found on your network and the result, in plain words; green = got
@@ -1727,7 +1727,7 @@
             const s = ctx.source;
             const m = tp.pop ? null : (tpModel = s && s.directions ? tpGates(s, tp.dir, (data.policy_rules || {}).rules || data.policy_rules) : null);
             const ready = !!m;
-            const head = `<section class="st-box"><div class="st-head"><h2>Traffic Path</h2><span class="small muted">pick a source and a target: follow a new connection through every setting and rule, in the order the router applies them · ${F.go("Rule Priority Reference", "rulepriority")}</span></div>
+            const head = `<section class="st-box"><div class="st-head"><h2>Traffic Path</h2><span class="small muted">pick a source and a target: follow a new connection through every setting and rule, in the order the router applies them · ${F.go("Rule Order", "rulepriority")}</span></div>
                 <div class="tp-pick">${pick("src", "Source (starts the connection)")}${pick("dst", "Target")}${tp.src || tp.dst ? btn("pl-act", "tp-clear", "", "✕ Clear", "Empty the Source and Target to start a new pair") : ""}${ready ? tpControls(m) : ""}</div>${TP_KEY}</section>`;
             if (!tp.src || !tp.dst) return `<div class="status-view tp-view">${head}<div class="muted lt-empty">Choose a source and a target.</div></div>`;
             if (tp.src === tp.dst) return `<div class="status-view tp-view">${head}<div class="muted lt-empty">Choose two different clients.</div></div>`;
@@ -1821,7 +1821,7 @@
                     + `<tr class="dc-open"${open ? "" : " hidden"}><td colspan="8">${open ? dcDetails(r) : ""}</td></tr>`;
             }).join("");
             const r = s.decided_review;
-            const nightly = r ? `Claude's nightly look at Decided (03:00), ${F.dateTime(r.at)}: ${r.changed ? `${F.count(r.changed)} changed, ${F.count(r.asked)} looked at${r.answered_at ? ` · ${F.count(r.carried_on)} carried on` : r.asked ? " · waiting for Claude" : ""}` : "nothing changed"}${r.to_patterns?.length ? ` · ${F.count(r.to_patterns.length)} at an address no client has, moved to Blocked Internal Traffic Patterns` : ""}` : "Claude's nightly look at Decided (03:00) hasn't run yet.";
+            const nightly = r ? `Claude's nightly look at Decisions (03:00), ${F.dateTime(r.at)}: ${r.changed ? `${F.count(r.changed)} changed, ${F.count(r.asked)} looked at${r.answered_at ? ` · ${F.count(r.carried_on)} carried on` : r.asked ? " · waiting for Claude" : ""}` : "nothing changed"}${r.to_patterns?.length ? ` · ${F.count(r.to_patterns.length)} at an address no client has, moved to Blocked Traffic Patterns` : ""}` : "Claude's nightly look at Decisions (03:00) hasn't run yet.";
             const words = { allow: "Allowed only", block: "Blocked only" }[show];
             // Decisions quiet for 90 days are dropped at night (owner, 20 Nov 2026): the last ones, named.
             const dropped = s.dropped && s.dropped.labels.length ? ` · Dropped ${F.dateTime(s.dropped.at)} (quiet for 90 days): ${s.dropped.labels.map(F.esc).join(", ")}` : "";
@@ -3166,7 +3166,7 @@
         }
     };
 
-    // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): blocked
+    // Blocked Traffic Patterns (owner, 27 Nov 2026, D-1104): blocked
     // tries between your clients that say nothing about your rules, collected
     // as patterns instead of New Connections rows: software searching the
     // network, port scans, clients stuck on an old address. Laid out by the
@@ -3657,7 +3657,7 @@
                     <h3>To Do <span class="small muted">· ${F.count(fToDo.length)}</span></h3>${fToDo.map(findBox).join("")}` : `<div class="small good">Nothing to do: every client is where Firewalla can enforce what it sets for it, and every rule can do what it says.</div>`}
                 ${lcs.length ? `<h3>From List Check <span class="small muted">· ${F.count(lcs.length)} · done on ${F.go("Target Lists", F.target("targetlists", { at: "tl-check" }))}</span></h3>
                     ${lcs.map(x => `<div class="small">${F.go(F.esc(x.list || "List"), F.target("targetlists", { at: "tl-check" }))} · ${F.esc(x.title || "")}</div>`).join("")}` : ""}
-                ${ous.length ? `<h3>From Open But Unused <span class="small muted">· ${F.count(ous.length)} · opened wider than used in 30 days · narrowed on ${F.go("Open But Unused", "openunused")}</span></h3>
+                ${ous.length ? `<h3>From Unused Openings <span class="small muted">· ${F.count(ous.length)} · opened wider than used in 30 days · narrowed on ${F.go("Unused Openings", "openunused")}</span></h3>
                     ${ous.map(x => `<div class="small">${x.pid ? `<a href="#" data-rule="${F.esc(x.pid)}">#${F.esc(x.pid)}</a> ` : ""}${F.esc(x.allowed || x.rule || "")} · opens ${F.esc(x.grants || "--")} · used ${F.esc(x.used || "--")}</div>`).join("")}` : ""}
                 ${fNo.length ? `<details class="lc-declined"><summary>Declined <span class="small muted">· ${F.count(fNo.length)} · not offered again</span></summary>
                     ${fNo.map(x => `<div class="lc-no"><span class="pl-tag muted">${AS_KIND[x.kind] || "FINDING"}</span> <b>${F.esc(x.title)}</b>
@@ -4641,7 +4641,7 @@
         return `<div class="gr-reach"><div class="tip-sub">${F.esc(sub)}</div>${list}</div>`;
     }
 
-    // Open But Unused (owner, 19 Nov 2026; it replaced the Who Talks to Whom
+    // Unused Openings (owner, 19 Nov 2026; it replaced the Who Talks to Whom
     // matrix): two tables, on a page of their own since the 20 Nov 2026 page
     // walk (they were on the Groups page). Ports: rules (and port
     // forwards) granting ports nothing used in 30 days, Close It or Narrow
@@ -4653,8 +4653,8 @@
     const OU_TONE = { Local: "new", Internet: "good", "Port Forward": "bad", Unused: "warn", "Partly Used": "muted", Never: "warn", "Not Lately": "muted" };
     function ouTables() {
         const d = rgFetch("/api/open-unused");
-        if (!d) return `<section class="st-box"><div class="st-head"><h2>Open But Unused</h2></div><div class="small muted"><span class="ai-spin"></span> Looking at what your rules allow and what used it…</div></section>`;
-        if (d.error || d.detail) return `<section class="st-box"><div class="st-head"><h2>Open But Unused</h2></div><div class="small bad">${F.esc(d.error || d.detail)}</div></section>`;
+        if (!d) return `<section class="st-box"><div class="st-head"><h2>Unused Openings</h2></div><div class="small muted"><span class="ai-spin"></span> Looking at what your rules allow and what used it…</div></section>`;
+        if (d.error || d.detail) return `<section class="st-box"><div class="st-head"><h2>Unused Openings</h2></div><div class="small bad">${F.esc(d.error || d.detail)}</div></section>`;
         const tag = t => `<span class="pl-tag ${OU_TONE[t] || "muted"}">${F.esc(t)}</span>`;
         const last = r => r.last ? F.dateTime(r.last) : `<span class="warn">never seen</span>`;
         const tabs = (which, names, list, field) => `<span class="at-seg">${names.map(t => `<button type="button" class="${ouTab[which] === t ? "on" : ""}" data-view-action="ou-tab" data-value="${F.esc(which + "|" + t)}">${t} (${t === "All" ? list.length : list.filter(r => r[field] === t).length})</button>`).join("")}</span>`;
@@ -4685,12 +4685,12 @@
         const short = [days(d.local_since) < d.days ? `between your clients since ${F.dateTime(d.local_since)} (${days(d.local_since)} day${days(d.local_since) === 1 ? "" : "s"})` : "",
             days(d.internet_since) < d.days ? `internet rules and port forwards since ${F.dateTime(d.internet_since)} (${days(d.internet_since)} day${days(d.internet_since) === 1 ? "" : "s"})` : ""].filter(Boolean);
         const early = short.length ? `<div class="small warn">Not yet ${d.days} days recorded: use is known ${short.join(", and ")}. Until then "unused" means not used since then.</div>` : "";
-        return `<section class="st-box" id="ou-ports"><div class="st-head"><h2>Open But Unused · Ports</h2>${tabs("ports", ["All", "Local", "Internet", "Port Forward"], d.ports, "kind")}
+        return `<section class="st-box" id="ou-ports"><div class="st-head"><h2>Unused Openings · Ports</h2>${tabs("ports", ["All", "Local", "Internet", "Port Forward"], d.ports, "kind")}
                 <span class="pl-sec-count small muted">${d.ports.length} rule${d.ports.length === 1 ? "" : "s"} · ${unusedN} unused · ${d.ports.length - unusedN} partly used</span></div>
             <div class="small muted pl-sec-sub">Rules that grant ports nothing has used in ${d.days} days · Unused: close it · Partly Used: narrow it to what is used. Used = traffic the router credited to the rule.${d.same_network ? ` ${d.same_network} rule${d.same_network === 1 ? " isn't" : "s aren't"} checked: their clients share a network, so the router never sees their traffic.` : ""}</div>${early}
             ${t1 ? `<div class="cl-scroll" data-keep-scroll="ou-ports" data-fit-screen="18"><table class="cl-table"><thead><tr><th>Kind</th><th>The Rule</th><th>Allowed</th><th>Grants</th><th>Used</th><th>Never Used</th><th>Last Used</th><th>Action</th></tr></thead><tbody>${t1}</tbody></table></div>` : `<div class="muted lt-empty">Nothing here: every rule's ports are in use.</div>`}
             ${kept("ports")}</section>
-            <section class="st-box" id="ou-clients"><div class="st-head"><h2>Open But Unused · Clients</h2>${tabs("clients", ["All", "Never", "Not Lately"], d.clients, "state")}
+            <section class="st-box" id="ou-clients"><div class="st-head"><h2>Unused Openings · Clients</h2>${tabs("clients", ["All", "Never", "Not Lately"], d.clients, "state")}
                 <span class="pl-sec-count small muted">${d.clients.length} client${d.clients.length === 1 ? "" : "s"} · ${d.clients.filter(r => r.state === "Never").length} never</span></div>
             <div class="small muted pl-sec-sub">Clients a rule gives access to (by name or through a group) that never used it, or not in ${d.days} days. Rules for every client aren't listed here.</div>${early}
             ${t2 ? `<div class="cl-scroll" data-keep-scroll="ou-clients" data-fit-screen="18"><table class="cl-table"><thead><tr><th>Client</th><th>Covered Because</th><th>The Rule</th><th>Grants</th><th>Used By This Client</th><th>Last Used</th><th>Others On This Rule</th><th>Action</th></tr></thead><tbody>${t2}</tbody></table></div>` : `<div class="muted lt-empty">Nothing here: every client uses what its rules give it.</div>`}
@@ -5558,7 +5558,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             ...(wan ? [] : [row("Spanning Tree Protocol", onOff(s.stp), "Spanning Tree Protocol (STP) prevents network loops."),
                 row("Multicast Relay", sub([["mDNS Relay", onOff(s.mdns_relay)], ["SSDP Relay", onOff(s.ssdp_relay)]]), "mDNS and SSDP Relay let clients find each other across networks.")]),
             row("Block ICMP (Ping)", onOff(s.block_ping), "Stops this network from answering ping requests.")]);
-        document.getElementById("infoTitle").textContent = `Network Manager / ${i.display_name || i.name}`;
+        document.getElementById("infoTitle").textContent = `Networks / ${i.display_name || i.name}`;
         document.getElementById("infoBody").innerHTML = `<div class="nm-pop">${basic}${settings}${advanced}<div class="small muted">Read only: change these in the Firewalla app or MSP.</div></div>`;
         const dialog = document.getElementById("infoDialog");
         if (!dialog.open) dialog.showModal();
@@ -5615,7 +5615,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 (data.interfaces || []).find(i => i.name === w.interface)?.target)).join("");
             const part = (title, n, body) => `<div class="nm-part"><div class="small muted nm-title">${title} (${n})</div>${body || `<div class="muted small">None.</div>`}</div>`;
             return `<div class="status-view network-view"><section class="st-box nm-box">
-                <div class="st-head"><h2>Network Manager</h2><span class="small muted">read only: change networks in the Firewalla app or MSP</span></div>
+                <div class="st-head"><h2>Networks</h2><span class="small muted">read only: change networks in the Firewalla app or MSP</span></div>
                 ${part("LANs", lans.length, lanStrips)}
                 ${part("VPNs", Object.keys(vpnByUuid).length, `<div class="nm-vpns">${vpnStrips}</div>`)}
                 ${part("WANs", wans.length, wanStrips)}
@@ -5798,7 +5798,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         return `<div><div class="small muted">${title}${rest?.values ? ` · top ${(items || []).length} of ${F.count((items || []).length + rest.values)}` : ""}</div>${rows ? `<ul class="in-ranked small">${rows}</ul>` : `<div class="small muted">None.</div>`}</div>`;
     }
 
-    // Inbound Attempts Blocked (its own page since 20 Nov 2026; before, a
+    // Inbound Blocked (its own page since 20 Nov 2026; before, a
     // section of the Internet page): what the internet tried at each WAN in
     // 24 hours, the ports aimed at, countries and sources, and the daily trend.
     function inetBlocked(s) {
@@ -5881,7 +5881,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const n = s.counts;
             return `<div class="status-view internet-view">
                 <section class="st-verdict ${n.spikes.length ? "warn" : "good"}">
-                    <div class="st-verdict-main"><div class="st-headline">${F.count(n.inbound_blocked)} Inbound Attempts Blocked, 24 Hours</div>
+                    <div class="st-verdict-main"><div class="st-headline">${F.count(n.inbound_blocked)} Inbound Blocked, 24 Hours</div>
                         <div class="st-summary">What the internet tried at your WANs and the router stopped${n.spikes.length ? ` · spike at ${F.esc(n.spikes.join(", "))}` : " · no spike"} · connections that got in are on ${F.go("Inbound Allowed", "inallowed")}.</div></div>
                 </section>
                 ${inetBlocked(s)}
@@ -5905,7 +5905,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <td>${a.rule ? `<a href="#" data-rule="${F.esc(a.rule.pid)}">${F.esc(a.rule.text)}</a>` : `<span class="warn">no allow rule</span>`}</td>
                     <td data-sort="${a.flows || 0}">${F.count(a.flows)} <span class="muted">· ${F.bytes((a.bytes_up || 0) + (a.bytes_down || 0))}</span></td>
                     <td class="muted" data-sort="${a.last_at || 0}">${F.dateTime(a.last_at)}</td></tr>`).join("");
-            // Unsolicited Inbound (owner, 23 Nov 2026, D-971): one banner line,
+            // Inbound Allowed (owner, 23 Nov 2026, D-971): one banner line,
             // green when nothing from the internet got in, red when anything did.
             const breach = (s.inbound_allowed || []).length > 0;
             return `<div class="status-view internet-view">
@@ -6063,7 +6063,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     }
 
     // Blocked Between Devices (its own page since 20 Nov 2026): every pair
-    // of your devices with blocked tries, as Internal Traffic shows them.
+    // of your devices with blocked tries, as Client-to-Client Traffic shows them.
     views.localblocked = {
         noFilterBar: true,
         source() {
@@ -6834,14 +6834,14 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         } else {
             side.push(tfSide("Quick Views", "one click sets the filters", [
                 tfLi(F.go("Blocked Only", tfGo({ ...f, kind: "blocked" })), "every blocked attempt", F.count(t.blocked_count)),
-                tfLi(F.go("Internet Scans of Your WANs", tfGo({ ...f, mechanism: "WAN / ingress" })), `blocked inbound (${F.go("Inbound Attempts Blocked", "inbound")} has the detail)`, F.count(t.wan_scans)),
+                tfLi(F.go("Internet Scans of Your WANs", tfGo({ ...f, mechanism: "WAN / ingress" })), `blocked inbound (${F.go("Inbound Blocked", "inbound")} has the detail)`, F.count(t.wan_scans)),
                 tfLi(F.go("Biggest Uploads", tfGo({ ...f, s: "up" })), "top list sorted by uploaded", F.bytes(t.upload_bytes)),
                 tfLi(F.go("Last Hour", tfGo({ ...f, h: "1", from: undefined, to: undefined })), "time range 1 hour", "")
             ]));
         }
         side.push(tfSide("What's Kept", "", [
             tfLi("Every flow, 24 hours", "this page; older flows drop off", "24 h"),
-            tfLi(F.go("Internal traffic, 7 days", F.target("internal", { mac: f.mac })), "client to client: the Internal Traffic page", "7 d")
+            tfLi(F.go("Internal traffic, 7 days", F.target("internal", { mac: f.mac })), "client to client: the Client-to-Client Traffic page", "7 d")
         ]));
         return `<div class="status-view traffic-view">
             ${chips.length ? `<section class="tf-showing"><span class="small">Showing</span>${chips.join("")}<span class="tf-fill"></span>
@@ -6938,7 +6938,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         return `<table class="cl-table tf-table tl-lines"><thead><tr>${DA_DOT_TH}<th>Who Starts</th><th>Port · Service</th><th class="num">Allowed</th><th class="num">Blocked</th><th>Over Time</th><th class="num">Sent / Received</th><th>Last Allowed</th><th>Last Blocked</th><th>Allowed or Blocked By</th></tr></thead><tbody>${rows}</tbody></table>`;
     }
     // Traffic between your own devices. own: the page drawing it, "internal"
-    // (Internal Traffic; a page of its own since 20 Nov 2026, it was
+    // (Client-to-Client Traffic; a page of its own since 20 Nov 2026, it was
     // Traffic's Local tab) or "localblocked" (Blocked Between Devices:
     // blocked only, no All / Allowed / Blocked).
     function tfLocal(p, f, data, own) {
@@ -6957,7 +6957,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         if (partner && !withList.some(([m]) => m === partner.mac)) withList.unshift([partner.mac, partner.name]);
         const both = who && partner;
         // Blocked Between Clients lists only pairs with a real block (D-949);
-        // pairs whose tries only went unanswered open on Internal Traffic.
+        // pairs whose tries only went unanswered open on Client-to-Client Traffic.
         const shown = blockedOnly ? (p.rows || []).filter(r => r.blocked) : (p.rows || []);
         const quiet = (p.rows || []).length - shown.length;
         const rows = shown.map(r => {
@@ -6972,7 +6972,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <td data-sort="${r.last || 0}">${r.last ? tfClock(r.last) : "--"}</td></tr>`;
             return head + (open ? `<tr class="tl-open"><td colspan="7">${tlLines(r, p)}</td></tr>` : "");
         }).join("");
-        const title = both ? `${F.esc(who.name)} ⇄ ${F.esc(partner.name)}` : who ? `${F.esc(who.name)} · ${blockedOnly ? "Blocked" : "Internal"}` : blockedOnly ? "Blocked Between Clients" : "Internal Traffic";
+        const title = both ? `${F.esc(who.name)} ⇄ ${F.esc(partner.name)}` : who ? `${F.esc(who.name)} · ${blockedOnly ? "Blocked" : "Internal"}` : blockedOnly ? "Blocked Between Clients" : "Client-to-Client Traffic";
         const tools = both ? `<div class="dg-buttons">${F.go("Show Me How", F.howtoPair(who.mac, partner.mac), "card-button small pl-btn dim")}${F.go("Open on New Connections Review", "policy", "card-button small pl-btn dim")}${F.go("Allowed Connections", "allowed", "card-button small pl-btn dim")}${F.go(`${F.esc(who.name)}'s Internet Traffic`, tfGo({ mac: who.mac }), "card-button small pl-btn dim")}</div>` : "";
         return `<div class="status-view traffic-view">
             <section class="st-verdict tf-verdict">
@@ -7000,7 +7000,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <span class="small muted tf-legend"><span><span class="tl-port good">→ port</span> started by the Client</span><span><span class="tl-port good">← port</span> started by the With client</span><span><span class="tl-port good">all allowed</span><span class="tl-port warn">some blocked</span><span class="tl-port bad">all blocked</span></span></span></div>
                 <div class="ob-table tl-wrap"><table class="cl-table tf-table tl-table"><thead><tr>${DA_DOT_TH}<th>Client ⇄ With</th><th>Ports Used</th><th class="num">Allowed</th><th class="num">Blocked</th><th class="num">Data</th><th>Last Seen</th></tr></thead>
                 <tbody>${rows || `<tr><td colspan="7" class="muted">No internal traffic in this period${f.kind ? " with this result" : ""}.</td></tr>`}</tbody></table></div>
-                ${quiet ? `<div class="small muted">${F.count(quiet)} more pair${quiet === 1 ? "" : "s"} with only tries that went unanswered: ${F.go("open them on Internal Traffic", F.target("internal", { mac: f.mac, with: f.with, h: f.h }))}</div>` : ""}
+                ${quiet ? `<div class="small muted">${F.count(quiet)} more pair${quiet === 1 ? "" : "s"} with only tries that went unanswered: ${F.go("open them on Client-to-Client Traffic", F.target("internal", { mac: f.mac, with: f.with, h: f.h }))}</div>` : ""}
                 ${p.more ? `<div class="small muted">The first 300 of ${F.count(p.rows.length + p.more)} pairs: pick a Client to narrow it.</div>` : ""}</section>
         </div>`;
     }
@@ -7045,7 +7045,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             return tfMain(s, f, data);
         }
     };
-    // Internal Traffic: traffic between your own devices, across your
+    // Client-to-Client Traffic: traffic between your own devices, across your
     // networks (hourly totals, 7 days). Filters: mac (Device), with, h, kind.
     views.internal = {
         noFilterBar: true,

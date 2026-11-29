@@ -184,7 +184,7 @@ def connections_decisions():
     a rule change; and the connections you deleted there (key: when)."""
     data = policy_data()
     st = policy_state_load()
-    # Every decision in the decision store, as the Decided page lists them
+    # Every decision in the decision store, as the Decisions page lists them
     # (D-915): not only those with traffic in Policy's 7 days, since this page
     # shows a year (a decision gone quiet for a week isn't undecided).
     decided = {key: (d.get("intent"), d.get("at") or 0) for key, d in st["decisions"].items() if d.get("status") == "decided"}

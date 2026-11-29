@@ -66,7 +66,7 @@ CLAUDE_POLICY_SYSTEM = """You help the owner of a home network read their Firewa
 
 You get the facts about ONE item on the dashboard's Policy page, as JSON. You have no tools and no other source: use only these facts and general knowledge of devices and protocols. Never invent numbers, devices or rules. Say so when the facts can't settle something.
 
-What the Policy page does: for traffic between the owner's OWN devices (grouped into Firewalla groups), it compares three things: what the owner wants (their decision on the page), what their Firewalla rules and group settings say ("rules"), and what the router actually did ("reality"). Its stages: New Connections (the owner clicks Allow or Block per connection, or Allow All / Block All: a click that matches the rules goes straight to Decided, one that doesn't goes to Review), Review (what needs a rule change), Pending Action (the owner is making the change), Pending Confirmation (the dashboard watches that the change works), Violations (the router did the opposite of the rules), Decided. Terms:
+What the Policy page does: for traffic between the owner's OWN devices (grouped into Firewalla groups), it compares three things: what the owner wants (their decision on the page), what their Firewalla rules and group settings say ("rules"), and what the router actually did ("reality"). Its stages: New Connections (the owner clicks Allow or Block per connection, or Allow All / Block All: a click that matches the rules goes straight to Decisions, one that doesn't goes to Review), Review (what needs a rule change), Pending Action (the owner is making the change), Pending Confirmation (the dashboard watches that the change works), Violations (the router did the opposite of the rules), Decided. Terms:
 - connection (a card): one device -> another device, protocol and port. "random ports" = ports 32768 and up, counted as one. Every decision is for one connection. A connection group is the same two devices on several ports, a row per port.
 - VqLAN: a group setting that keeps its devices from talking to other groups, except groups or devices on its "allowed list". Isolation: keeps devices in a group from each other.
 - "got blocked" violation: the rules allow it but the router blocked some of it. "got through": the rules block it but the router let some through.
@@ -77,7 +77,7 @@ What the Policy page does: for traffic between the owner's OWN devices (grouped 
 - "why" (or "why_might" for a group) is the dashboard's own reading of likely causes, from the rules, the router's records, the features on for the devices ("also_on") and how the tries spread: Known, Possible, Ruled Out. Confirm, correct or rank it with what you know; don't just repeat it. Put the ranked causes in "more".
 
 The owner's choices for this item are listed in "choices" (only pick one of those):
-- keep_allowing / keep_blocking: the owner presses Allow / Block, the same as the router does now (it goes to Decided).
+- keep_allowing / keep_blocking: the owner presses Allow / Block, the same as the router does now (it goes to Decisions).
 - start_blocking / start_allowing: the owner presses Block / Allow, the opposite of what the router does now (it becomes a Review item, and the page then lists the exact Firewalla app steps).
 - show_me_how: the item needs a rule change: follow Show Me How's exact steps in the Firewalla app.
 - return_to_new: the choice should be made again in New Connections.
@@ -188,7 +188,7 @@ def claude_policy_facts(ref):
         macs = {m for r in f["rows"] for m in (r["src"].get("mac"), r["dst"].get("mac")) if m}
         return {"item": f["title"], "stage": stage, "kind": {"chose": "the owner's Allow / Block choice", "make_work": "make an existing rule work (a violation)",
                                                               "internet": "a device and a site in a blocked country",
-                                                              "rule": "closing access that nothing used in 30 days (Open But Unused)"}.get(f["kind"], f["kind"]),
+                                                              "rule": "closing access that nothing used in 30 days (Unused Openings)"}.get(f["kind"], f["kind"]),
                 "rows": [row_facts(r) for r in f["rows"][:40]], "why_might": f.get("why"), "likely_cause": (f.get("cause") or {}).get("text"),
                 "way_chosen": (f.get("way") or {}).get("title"),
                 "tried_and_did_not_work": [{"when": stamp(t["at"]), "way": t["way"], "went_wrong": t.get("wrong")} for t in f.get("tried") or []],
@@ -710,7 +710,7 @@ def claude_batch_store(st, q, text, meta):
 
 
 def claude_policy_fresh_start():
-    """Once (owner, 18 Nov 2026): Claude's Policy answers stay only on Decided
+    """Once (owner, 18 Nov 2026): Claude's Policy answers stay only on Decisions
     cards; New Connections, Review and Pending Action cards start clean.
     Waits until the Policy page has cards (the router's groups arrived)."""
     data = policy_data()
@@ -1199,7 +1199,7 @@ CLAUDE_CHOICE_WORDS = {"keep_allowing": "Allow", "keep_blocking": "Block", "star
 QUESTIONS_DATABASE = os.environ.get("FIREWALLA_QUESTIONS_DB", "/data/questions.db")
 QUESTION_PAGES = {"policy": "Policy", "alarm": "Alarms", "outbound": "Outbound", "traffic": "Device Activity",
                   "equipment": "Equipment Health", "sitetest": "Test a Website", "reach": "Access Test",
-                  "need": "Planned Changes", "blockpattern": "Blocked Internal Traffic Patterns",
+                  "need": "Planned Changes", "blockpattern": "Blocked Traffic Patterns",
                   "portforward": "Port Forwards", "route": "Routes"}
 questions_lock = threading.Lock()
 
@@ -2639,7 +2639,7 @@ ALERT_KINDS = {
     "equipment": ("AP or Switch Outage", "an access point or switch in Outage for 2 minutes, and back"),
     "client_offline": ("Client Offline", "a client offline longer than its Warn After time (Offline Email Warnings, below), and back online"),
     "assessment": ("Network Assessment Findings", "one email when the Network Assessment's findings are ready, one when its 7-day findings are, and one for each new 7-day finding"),
-    "blockpattern": ("Blocked Pattern Fix Failed", "a Blocked Internal Traffic Pattern you marked Resolved - Monitor is tried again (or comes back after it was resolved)"),
+    "blockpattern": ("Blocked Pattern Fix Failed", "a Blocked Traffic Pattern you marked Resolved - Monitor is tried again (or comes back after it was resolved)"),
     "portforward": ("Port Forward Changed", "a port forward added, removed or changed, or UPnP / NAT-PMP switched on or off for a network"),
     "route": ("Route Changed", "how traffic leaves changed (dual-WAN mode, primary, Failback), or a route rule, VPN client or other route added, removed or changed"),
 }
@@ -2936,7 +2936,7 @@ def alert_critical(st, now):
 
 
 def alert_blockpatterns(st, now):
-    """One email each time a Blocked Internal Traffic Pattern's fix fails
+    """One email each time a Blocked Traffic Pattern's fix fails
     (D-1104): a try after Resolved - Monitor, or after it was resolved.
     bp_mailed remembers each failure (pattern and when it failed)."""
     if not alert_can_mail(st, now):
@@ -2949,7 +2949,7 @@ def alert_blockpatterns(st, now):
         fix = f" since your fix at {alert_clock(p['fix_at'])}" if p.get("fix_at") else ""
         alert_event(st, "blockpattern", f"Fix failed: {p['title']}",
                     f"{p['since_fix'] or 'New'} tr{'y' if p['since_fix'] == 1 else 'ies'}{fix}, the last at {alert_clock(p['last_seen'])}. "
-                    "It is marked Fix Failed on Blocked Internal Traffic Patterns, with Ask Claude.", now, mark=key)
+                    "It is marked Fix Failed on Blocked Traffic Patterns, with Ask Claude.", now, mark=key)
 
 
 def alert_portforwards(st, now):

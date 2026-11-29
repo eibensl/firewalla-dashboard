@@ -7,7 +7,7 @@
 #   status.py     Status page: outages, ping test, WAN uptime, own health
 #   access.py     the Access Test, Show Me How, change history
 #   policy.py     Policy page
-#   blockpatterns.py Blocked Internal Traffic Patterns (fed by policy.py)
+#   blockpatterns.py Blocked Traffic Patterns (fed by policy.py)
 #   connections.py Allowed Connections and Planned Changes pages
 #   traffic.py    Outbound, Internet, Alarms, Destinations, Traffic pages
 #   portforwards.py Port Forwards page and its change watch

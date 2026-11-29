@@ -328,7 +328,7 @@ def assessment_build(st):
     # List Check's open findings, one line each: they are done on Target Lists (owner, 25 Nov 2026).
     lc = [{"list": x.get("list"), "kind": x.get("kind"), "title": x.get("title") or x.get("text")}
           for x in (state.get("list_check") or {}).get("items") or [] if not x.get("declined")]
-    # Open But Unused's Partly Used rules, one line each: narrowed there (D-1088).
+    # Unused Openings's Partly Used rules, one line each: narrowed there (D-1088).
     ou = assessment_partly_used(now)
     return {"at": now, "clients": clients, "counts": counts, "gear": gear, "links": links,
             "asks": sorted(asks.values(), key=lambda q: (q["answer"] is not None, q["title"])),
@@ -355,7 +355,7 @@ def assessment_rules_say(rows, sides, groups):
 
 
 def assessment_partly_used(now):
-    """Open But Unused's Partly Used rows (a rule or port forward opening more
+    """Unused Openings's Partly Used rows (a rule or port forward opening more
     ports than were used in 30 days, Keep Open ones left out), each as one
     line for the Findings box; read with the 7-day tier, every 10 minutes."""
     from access import open_unused_page
@@ -367,7 +367,7 @@ def assessment_partly_used(now):
                                          "used": ", ".join(x.get("used") or []), "grants": x.get("grants")}
                                         for x in rows if x.get("state") == "Partly Used"]
         except Exception as exc:
-            print("Assessment Open But Unused error:", exc)
+            print("Assessment Unused Openings error:", exc)
     return assessment_traffic.get("ou") or []
 
 

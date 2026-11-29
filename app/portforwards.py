@@ -6,7 +6,7 @@
 #               The first look after a start of a new install only records
 #               what is there (no change is reported for it).
 #   Forwards    each forward: internet port → client and port, on or off,
-#               when it was last used (Open But Unused keeps that), and the
+#               when it was last used (Unused Openings keeps that), and the
 #               inbound traffic to it in PF_DAYS days: connections, data,
 #               countries and sources, allowed and blocked.
 #   UPnP        per network, whether UPnP or NAT-PMP is on: apps can then

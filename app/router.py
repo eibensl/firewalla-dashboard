@@ -1824,7 +1824,7 @@ def publish_settings(system_data, now):
             "doh_servers": [str(s) for s in doh_config.get("selectedServers") or []],
             "dap_mode": (box.get("dapAdmin") or {}).get("mode") if isinstance(box.get("dapAdmin"), dict) else None,
             "port_forwards": len(((extension.get("portforward") or {}).get("maps")) or []) if isinstance(extension.get("portforward"), dict) else 0,
-            # Each forward, for Open But Unused (owner, 19 Nov 2026). The keys are the
+            # Each forward, for Unused Openings (owner, 19 Nov 2026). The keys are the
             # router's own, seen on a real forward the owner made as a test (28 Nov
             # 2026, D-1156): description, protocol, dport, toPort, toIP, toMac, ts,
             # and enabled / state / active, all true (the Firewalla app has no off

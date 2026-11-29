@@ -1214,7 +1214,7 @@
         scale: '<path d="M12 3.5v17M7.5 20.5h9M5 7h14"/><path d="M5 7l-3 6.5a3 3 0 0 0 6 0zM19 7l-3 6.5a3 3 0 0 0 6 0z"/>',   // Policy
         warning: '<path d="M12 3.5L21.5 20h-19z"/><path d="M12 9.5v5M12 17.2v.3"/>',   // Violations (owner, 22 Nov 2026)
         route: '<circle cx="6" cy="4.5" r="2"/><circle cx="18" cy="19.5" r="2"/><path d="M6 6.5v4a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v1"/><path d="M15 9.5h4M17 7.5v4"/>',   // Traffic Path (owner, 22 Nov 2026)
-        flowchart: '<rect x="8.5" y="2.5" width="7" height="4" rx="1"/><path d="M12 6.5v2.5M12 9l4 3-4 3-4-3z"/><path d="M12 15v2.5"/><rect x="8.5" y="17.5" width="7" height="4" rx="1"/><path d="M16 12h4v7.5h-4.5"/>',   // Rule Priority Reference (owner, 22 Nov 2026)
+        flowchart: '<rect x="8.5" y="2.5" width="7" height="4" rx="1"/><path d="M12 6.5v2.5M12 9l4 3-4 3-4-3z"/><path d="M12 15v2.5"/><rect x="8.5" y="17.5" width="7" height="4" rx="1"/><path d="M16 12h4v7.5h-4.5"/>',   // Rule Order (owner, 22 Nov 2026)
         bell: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',   // Alarms
         "upload-cloud": '<path d="M7 18a4.5 4.5 0 0 1-.5-9 6 6 0 0 1 11.5 1.5A3.75 3.75 0 0 1 17.5 18"/><path d="M12 20.5v-8M8.5 15.5L12 12l3.5 3.5"/>',   // Outbound
         cloud: '<path d="M7 19a5 5 0 0 1-.6-9.96A6.5 6.5 0 0 1 19 10.5 4.25 4.25 0 0 1 18 19z"/>',   // Internet
@@ -1231,17 +1231,17 @@
         "user-plus": '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0M19 8v6M16 11h6"/>',   // Client Onboarding
         "user-minus": '<circle cx="10" cy="8" r="3.5"/><path d="M3.5 20a6.5 6.5 0 0 1 13 0M16 11h6"/>',   // Client Offboarding
         flask: '<path d="M9 3h6M10 3v6l-5.5 9.5A1.7 1.7 0 0 0 6 21h12a1.7 1.7 0 0 0 1.5-2.5L14 9V3"/><path d="M7.5 15h9"/>',   // Test a Website
-        "shield-in": '<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"/><path d="M9 12h6M12.5 9.5 15 12l-2.5 2.5"/>',   // Inbound Attempts Blocked
+        "shield-in": '<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"/><path d="M9 12h6M12.5 9.5 15 12l-2.5 2.5"/>',   // Inbound Blocked
         "shield-check": '<path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z"/><path d="M9 12l2.2 2.2L15 10"/>',   // Inbound Allowed
         sitemap: '<rect x="9" y="3" width="6" height="5" rx="1"/><rect x="3" y="16" width="6" height="5" rx="1"/><rect x="15" y="16" width="6" height="5" rx="1"/><path d="M12 8v4M6 16v-4h12v4"/>',   // Network Manager
         key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l8-8M16 7l3 3M14 9l2 2"/>',   // VPN
         wifi: '<path d="M3 9a13 13 0 0 1 18 0M6 12.5a8.5 8.5 0 0 1 12 0M9 16a4 4 0 0 1 6 0"/><circle cx="12" cy="19" r="1"/>',   // Wi-Fi
         plug: '<path d="M9 3v5M15 3v5M7 8h10v4a5 5 0 0 1-10 0zM12 17v4"/>',   // Wired Clients
-        unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>',   // Open But Unused
+        unlock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V7a4 4 0 0 1 7.6-1.7"/>',   // Unused Openings
         "no-entry": '<circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/>',   // Blocked Between Devices
         "signpost": '<path d="M12 3v18"/><path d="M5 6h11l3 3-3 3H5z"/><path d="M19 14H9l-2 2.5L9 19h10z"/>',   // Routes
         "port-forward": '<circle cx="12" cy="12" r="9"/><path d="M3 12h10M10 9l3 3-3 3"/><path d="M17 8v8"/>',   // Port Forwards
-        "pattern-block": '<circle cx="5" cy="6" r="1.5"/><circle cx="12" cy="6" r="1.5"/><circle cx="19" cy="6" r="1.5"/><circle cx="12" cy="16" r="5"/><path d="M8.5 12.5l7 7"/>',   // Blocked Internal Traffic Patterns
+        "pattern-block": '<circle cx="5" cy="6" r="1.5"/><circle cx="12" cy="6" r="1.5"/><circle cx="19" cy="6" r="1.5"/><circle cx="12" cy="16" r="5"/><path d="M8.5 12.5l7 7"/>',   // Blocked Traffic Patterns
         layers: '<path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',   // Group Internet Access
         car: '<path d="M5.5 12l2-5.5h9l2 5.5"/><rect x="3.5" y="12" width="17" height="5" rx="1"/><circle cx="7.5" cy="19" r="1.5"/><circle cx="16.5" cy="19" r="1.5"/><path d="M7 14.5h.01M17 14.5h.01"/>',   // Traffic
         "phone-pulse": '<rect x="6" y="2.5" width="12" height="19" rx="2"/><path d="M8 12h2l1-2.5 2 5 1-2.5h2M11 18.5h2"/>',   // Device Activity
@@ -1252,7 +1252,7 @@
         clipboard: '<rect x="5" y="4.5" width="14" height="17" rx="1.5"/><path d="M9 4.5v-1a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1M8.5 10h7M8.5 13.5h7M8.5 17h4"/>',   // Planned Changes
         "first-aid": '<rect x="3" y="6.5" width="18" height="14" rx="2"/><path d="M8.5 6.5v-2a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v2M12 10.5v6M9 13.5h6"/>',   // Equipment Health
         "radio-tower": '<path d="M12 10v11M8 21h8"/><circle cx="12" cy="8" r="1.5"/><path class="ni-b1" d="M8.5 4.5a5 5 0 0 0 0 7M15.5 4.5a5 5 0 0 1 0 7"/><path class="ni-b2" d="M5.5 2a9 9 0 0 0 0 12M18.5 2a9 9 0 0 1 0 12"/>',   // Wi-Fi Radios
-        "router-signal": '<rect x="3" y="14" width="18" height="6" rx="1.5"/><path class="ni-blink" d="M7 17h.01M10 17h.01"/><path class="ni-b1" d="M8.5 10.5a5 5 0 0 1 7 0"/><path class="ni-b2" d="M6 8a8.5 8.5 0 0 1 12 0"/>',   // heading: Internet & Equipment
+        "router-signal": '<rect x="3" y="14" width="18" height="6" rx="1.5"/><path class="ni-blink" d="M7 17h.01M10 17h.01"/><path class="ni-b1" d="M8.5 10.5a5 5 0 0 1 7 0"/><path class="ni-b2" d="M6 8a8.5 8.5 0 0 1 12 0"/>',   // heading: Network
         devices: '<rect x="2.5" y="4" width="13" height="9" rx="1"/><path class="ni-scan" d="M5 8.5h8"/><path d="M6 16h6M9 13v3"/><rect x="16.5" y="8" width="5" height="11" rx="1"/><path class="ni-blink" d="M18.5 16.5h1"/>',   // heading: Devices
         "two-way": '<rect x="2.5" y="8" width="6" height="8" rx="1"/><rect x="15.5" y="8" width="6" height="8" rx="1"/><path class="ni-right" d="M9.5 10.5h5M12.5 8.5l2 2-2 2"/><path class="ni-left" d="M14.5 13.5h-5M11.5 15.5l-2-2 2-2"/>',   // heading: Rules & Access
         globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path class="ni-turn" d="M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',   // heading: Internet Traffic
@@ -1969,7 +1969,7 @@
                 row("Local connections", d.local.length ? d.local.map(l => `${F.go(F.esc(l.name), F.target("devices", { mac: l.mac }))} <span class="small muted">${F.count(l.flows)} connection${l.flows === 1 ? "" : "s"}${l.blocked ? " · some blocked" : ""}</span>`).join("<br>") + `<br><span class="small muted">in the last 24 hours</span>` : `<span class="muted">none in the last 24 hours</span>`)])}
             ${box("Flags", [F.easy() ? "" : row("Outbound", d.outbound.length ? d.outbound.map(o => F.go(F.esc(o.title), F.target("outbound", { t: o.status === "needs_attention" ? "attention" : undefined }))).join("<br>") : `<span class="muted">nothing open</span>`),
                 row("Firewalla alarms", d.alarms.length ? d.alarms.slice(0, 5).map(a => `${F.esc(a.kind)} <span class="small muted">${F.dateTime(a.ts)} · ${F.esc(a.status)}</span>`).join("<br>") : `<span class="muted">none in 30 days</span>`)])}
-            ${box("Open", [row("Its traffic", `${F.go("Internet Traffic", F.target("flows", { mac: d.mac }))} · ${F.go("Internal Traffic", F.target("internal", { mac: d.mac }))}`), row("Can it reach…", F.go("Client Access", F.target("devices", { client: d.mac, at: "cl-access" }))),
+            ${box("Open", [row("Its traffic", `${F.go("Internet Traffic", F.target("flows", { mac: d.mac }))} · ${F.go("Client-to-Client Traffic", F.target("internal", { mac: d.mac }))}`), row("Can it reach…", F.go("Client Access", F.target("devices", { client: d.mac, at: "cl-access" }))),
                 row("Changes", `<span class="small muted">name, group or rules: in the Firewalla app</span>`)])}
         </div>`;
         clientMissingWait(d.mac);

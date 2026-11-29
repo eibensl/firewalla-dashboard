@@ -373,7 +373,7 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
     # with a client seen in the last day (not only online this minute: a rule
     # on one laptop would come and go as it sleeps, code review 27 Nov 2026),
     # never Device Active Protect's (learned again) or an Allowed Devices
-    # entry (Open But Unused has those). Hits and the last hit are the
+    # entry (Unused Openings has those). Hits and the last hit are the
     # router's own count.
     for r in live if now else ():
         if r.get("action") != "allow" or r.get("purpose") in ("dap", "ap_allow"):

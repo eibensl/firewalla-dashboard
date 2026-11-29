@@ -90,7 +90,7 @@ POLICY_WATCH_MAX_SECONDS = 7 * 86400
 # "allowed" record. Allowed tries this small (ACCESS_SUMMARY_BYTES each), on
 # a pair with blocked tries, count as blocked tries, never as a violation
 # (owner, 19 Nov 2026); Groups and Show Me How count them the same way.
-POLICY_MESSAGE_SECONDS = 86400  # the page's notes ("... moved to Decided")
+POLICY_MESSAGE_SECONDS = 86400  # the page's notes ("... moved to Decisions")
 policy_lock = threading.RLock()   # held while building and while a choice is saved
 policy_cache = {"at": 0, "data": None}
 policy_internet = {"at": 0, "items": [], "explained": [], "explained_rows": [], "countries": 0, "error": None}
@@ -457,7 +457,7 @@ def local_block_kind(src, dst, protocol, port, blocked_by, nbytes, first, last):
 
 
 def bp_candidate(c):
-    """A connection (no decision yet) that a Blocked Internal Traffic
+    """A connection (no decision yet) that a Blocked Client-to-Client Traffic
     Pattern may collect (D-1104): every try blocked, nothing sent, and
     either no client has the address, it is Firewalla's own gear, or your
     rules block the pair too. One the router allowed, one your rules allow
@@ -472,7 +472,7 @@ def policy_no_client_block(c):
     """A connection to an address no client has, every try blocked and
     nothing sent. A Block decided for it never waits in Review (owner,
     28 Nov 2026, D-1160): no Firewalla rule can be made for it, and Return
-    to New only handed it on, so Blocked Internal Traffic Patterns takes it
+    to New only handed it on, so Blocked Traffic Patterns takes it
     (bp_candidate) once its decision is let go."""
     return bool(c["blocked_flows"]) and not c["allowed_flows"] and not c["bytes"] and local_no_client(c["dst"]["mac"])
 
@@ -524,7 +524,7 @@ def policy_remove(st, key, now):
 
 
 def policy_to_patterns(st, keys, label, now):
-    """Blocks at an address no client has, let go to Blocked Internal Traffic
+    """Blocks at an address no client has, let go to Blocked Client-to-Client Traffic
     Patterns (D-1160): their decisions go, so the next build hands their tries
     to a pattern (bp_candidate)."""
     for k in keys:
@@ -532,7 +532,7 @@ def policy_to_patterns(st, keys, label, now):
         st["row_picks"].pop(k, None)
         st["nc_refs"].pop(k, None)
     policy_message(st, now, f"{label}: no client has that address, so no rule can be made for it: "
-                            "it moved to Blocked Internal Traffic Patterns.")
+                            "it moved to Blocked Traffic Patterns.")
 
 
 def policy_query(connection, since, day_start, where="", args=()):
@@ -862,7 +862,7 @@ def policy_build(now=None):
             decided.append(conn_out(c, decision={k: decision.get(k) for k in ("intent", "at", "kind")}))
         elif now - (c["last_seen"] or 0) <= POLICY_TRIAGE_SECONDS:
             triage.append(conn_out(c, tag="new"))
-    patterned = []   # blocked tries that may be a Blocked Internal Traffic Pattern (D-1104)
+    patterned = []   # blocked tries that may be a Blocked Traffic Pattern (D-1104)
 
     def rule_change(c):
         """(owner, 27 Nov 2026, D-1119) A New Connection whose rules flipped
@@ -1019,7 +1019,7 @@ def policy_build(now=None):
             if rc:
                 c["rule_change"] = rc   # the banner on its New Connections row (D-1119)
             undecided(c)
-    # Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104) take
+    # Blocked Traffic Patterns (owner, 27 Nov 2026, D-1104) take
     # their tries first; the rest go on as any other connection. (Run with
     # none too: it also moves Monitoring on to Resolved.)
     # Every other connection with traffic is shown elsewhere (New Connections,
@@ -1092,7 +1092,7 @@ def policy_build(now=None):
         "not_working": sum(1 for f in page["flow"] if (f.get("watch") or {}).get("bad")),
         "violations": len(page["violations"]),
         # (Read by Status, Overview, the menu and the digest.)
-        # Every decision you made, as the Decided page lists them (D-915), not
+        # Every decision you made, as the Decisions page lists them (D-915), not
         # only the ones with traffic in the recording.
         "triage": sum(len(x["rows"]) for x in page["new"]), "decided": policy_decided_total(st),
         "to_review": stage_n("review"), "rule_changes": stage_n("action") + stage_n("confirm"),
@@ -1374,7 +1374,7 @@ def policy_drop_quiet(st, seen90, now):
     """Decisions quiet for 90 days are dropped (owner, 20 Nov 2026): decided
     at least 90 days ago and no traffic between the two devices on that port
     since. Its next traffic comes to New Connections as new. Internet
-    decisions stay, and so do Open But Unused ("rule|") and internet country
+    decisions stay, and so do Unused Openings ("rule|") and internet country
     ("v|") ones (27 Nov 2026): their traffic isn't in the local totals, so
     they would always look quiet. Returns the
     dropped decisions' labels. seen90 None: the totals don't reach back 90
@@ -1412,7 +1412,7 @@ def policy_review_due(now):
         return
     traffic = policy_review_traffic(now)
     units = policy_review_units(data, now, traffic)
-    # A Block at an address no client has goes to Blocked Internal Traffic
+    # A Block at an address no client has goes to Blocked Client-to-Client Traffic
     # Patterns, not to Claude and Review (D-1160).
     handover = [u for u in units if u["handover"]]
     units = [u for u in units if not u["handover"]]
@@ -1555,7 +1555,7 @@ def policy_howto_done(h):
 
 
 def policy_rule_done(f):
-    """An Open But Unused item (owner, 19 Nov 2026): is the change in your
+    """An Unused Openings item (owner, 19 Nov 2026): is the change in your
     rules yet? The rule (or port forward) gone, paused or edited, or the
     client no longer covered by it; or (D-921) your rules now block what its
     Show Me How request asks, whichever way you did it."""
@@ -1615,7 +1615,7 @@ def policy_rules_judge():
 def policy_flow_step(st, conns, now):
     """Moves the flow on by itself (every build). True when st changed."""
     decisions, changed = st["decisions"], False
-    # Open But Unused items made before D-921 get their Show Me How request.
+    # Unused Openings items made before D-921 get their Show Me How request.
     for f in st["flow"].values():
         if f["kind"] == "rule" and not f.get("howto") and f["stage"] == "review" and str((f.get("rule") or {}).get("id", "")).startswith(("r|", "c|")):
             from access import open_unused_howto_for
@@ -1645,7 +1645,7 @@ def policy_flow_step(st, conns, now):
             f["keys"], changed = keys, True
         # A Block at an address no client has, in Review (reopened, sent
         # back, or from before D-1160): nothing to do here, so it goes to
-        # Blocked Internal Traffic Patterns.
+        # Blocked Traffic Patterns.
         if (f["kind"] == "chose" and f["stage"] == "review" and all(decisions[k]["intent"] == "block" for k in keys)
                 and all(k in conns and policy_no_client_block(conns[k]) for k in keys)):
             policy_to_patterns(st, keys, f["title"], now)
@@ -1747,13 +1747,13 @@ def policy_flow_step(st, conns, now):
             for k in keys:
                 d = decisions[k]
                 decisions[k] = {**policy_done(d, d["intent"], "flow:" + fid, d.get("label") or k, now),
-                                # "inet" / "rule": what an internet or Open But Unused item is about; the
-                                # Decided page has nothing else to show it from (27 Nov 2026).
+                                # "inet" / "rule": what an internet or Unused Openings item is about; the
+                                # Decisions page has nothing else to show it from (27 Nov 2026).
                                 **{x: d[x] for x in ("why", "refs", "picked_at", "inet", "rule") if x in d},
                                 "how": "make_work" if f["kind"] == "make_work" else "changed", "watch": note,
                                 "refs": f["refs"] + ["flow:" + fid], "tried": f["tried"]}
             del st["flow"][fid]
-            policy_message(st, now, f"{f['title']}: {note}. Moved to Decided.")
+            policy_message(st, now, f"{f['title']}: {note}. Moved to Decisions.")
             changed = True
     return changed
 
@@ -2146,7 +2146,7 @@ def api_policy_decide(payload: dict = Body(default={})):
     Non-Concur ({picks: [{item, keys, pick}, ...]}: the rows ticked across
     every card, owner 25 Nov 2026, D-1071): the rows are decided at once
     (owner, 24 Nov 2026, D-1066: Move to Review is gone). Each row is its own
-    decision. A row whose pick your rules already do goes to Decided; a row
+    decision. A row whose pick your rules already do goes to Decisions; a row
     to a no-device address the router blocked every try of, picked Block, is
     Decided as blocked; the rest go to Review: one Review item per source and
     target, joining the one already in Review (an internet item: one Review
@@ -2181,7 +2181,7 @@ def api_policy_decide(payload: dict = Body(default={})):
             return {"ok": False, "error": "That connection is gone (decided or quiet for 7 days)." if len(parts) == 1
                     else "Those connections are gone (decided or quiet for 7 days)."}
         name = names[0] if len(names) == 1 else f"{len(undo)} connections"
-        text = name + ": " + ", ".join(x for x in (f"{decided} to Decided" if decided else "", f"{to_review} to Review" if to_review else "") if x) + "."
+        text = name + ": " + ", ".join(x for x in (f"{decided} to Decisions" if decided else "", f"{to_review} to Review" if to_review else "") if x) + "."
         policy_message(st, now, text, undo=undo)
         policy_state_save(st)
         policy_data(fresh=True)
@@ -2191,7 +2191,7 @@ def api_policy_decide(payload: dict = Body(default={})):
 
 def policy_decide_rows(st, cards, item, rows, pick, now):
     """One New Connections item's rows, all picked the same way (see
-    api_policy_decide). Returns (undo, name, to Decided, to Review), or None
+    api_policy_decide). Returns (undo, name, to Decisions, to Review), or None
     when none of the rows is there any more."""
     undo = {r["key"]: st["nc_refs"].get(r["key"]) or [] for r in rows}
     change, decided = [], 0
@@ -2266,7 +2266,7 @@ def policy_decide_rows(st, cards, item, rows, pick, now):
 def api_policy_undo(payload: dict = Body(default={})):
     """Undo on a New Connections Allow / Block note ({at}: the note's time),
     within POLICY_UNDO_SECONDS: its rows go back to New Connections with no
-    choice, out of Decided or out of their Review item (owner, 24 Nov 2026,
+    choice, out of Decisions or out of their Review item (owner, 24 Nov 2026,
     D-1066). A row that has moved on since (past Review) stays where it is."""
     try:
         at = float(payload.get("at"))
@@ -2277,7 +2277,7 @@ def api_policy_undo(payload: dict = Body(default={})):
         now = time.time()
         m = next((x for x in st["messages"] if x["at"] == at and x.get("undo")), None)
         if not m or now - at > POLICY_UNDO_SECONDS:
-            return {"ok": False, "error": "Too late to undo: Delete it from Decided, or Return it from Review."}
+            return {"ok": False, "error": "Too late to undo: Delete it from Decisions, or Return it from Review."}
         back = 0
         for k, refs in m["undo"].items():
             d = st["decisions"].get(k) or {}
@@ -2339,7 +2339,7 @@ def policy_internet_plan(x):
 
 
 def policy_rule_plan(f):
-    """Show Me How for an Open But Unused item the planner can't work out (an
+    """Show Me How for an Unused Openings item the planner can't work out (an
     internet allow rule, a port forward), in Show Me How's own shape like
     policy_internet_plan, so it shows as a way with its screen (D-921).
     None for one the planner does (it has "howto")."""
@@ -2408,7 +2408,7 @@ def api_policy_flow(payload: dict = Body(default={})):
             if f["stage"] != "review":
                 return {"ok": False, "error": "It isn't in Review."}
             if f["kind"] == "chose" or (f["kind"] == "rule" and f.get("howto")):
-                # An Open But Unused item asks the planner the same way (D-921).
+                # An Unused Openings item asks the planner the same way (D-921).
                 if f["kind"] == "chose" and len(item["sets"]) != 1:
                     return {"ok": False, "error": "Split it first: it needs more than one set of instructions."}
                 s = item["sets"][0] if f["kind"] == "chose" else {**f["howto"], "act": "Allow" if f["howto"]["act"] == "allow" else "Block"}
@@ -2454,7 +2454,7 @@ def api_policy_flow(payload: dict = Body(default={})):
                     from access import api_howto_remove
                     api_howto_remove({"id": f["change"]})
                 del st["flow"][fid]
-            msg = (f"Deleted: {what}. It shows on the Open But Unused page again." if f["kind"] == "rule"
+            msg = (f"Deleted: {what}. It shows on the Unused Openings page again." if f["kind"] == "rule"
                    else f"Deleted: {what}. It comes back to New Connections only if new traffic is seen.")
         elif action == "back":
             # Any item in Pending Confirmation (owner, 23 Nov 2026, D-917):
@@ -2528,7 +2528,7 @@ def api_policy_violation(payload: dict = Body(default={})):
         now = time.time()
         internet = r["kind"] == "internet"
         # The card as it was when you chose (owner, 22 Nov 2026): kept with
-        # the decision (the last 5), shown on Decided and on the same pair's
+        # the decision (the last 5), shown on Decisions and on the same pair's
         # next violation, so a later look has the details.
         dkey = key if internet else r["key"]
         earlier = list((st["decisions"].get(dkey) or {}).get("evidence") or [])
@@ -2715,7 +2715,7 @@ def policy_worker():
             try:
                 open_unused_track(now)   # internet allow rules and port forwards: last used
             except Exception as exc:
-                print("Open But Unused tracking error:", exc)
+                print("Unused Openings tracking error:", exc)
             policy_internet["unused_at"] = now
         try:
             policy_review_due(now)
@@ -2784,7 +2784,7 @@ POLICY_HOW_WORDS = {
 
 
 def policy_decision_words(d):
-    """A decision as the Decided page's Your Decision column says it."""
+    """A decision as the Decisions page's Your Decision column says it."""
     a = "Allowed" if d.get("intent") == "allow" else "Blocked"
     how = d.get("how") or d.get("kind") or "chose"
     return POLICY_HOW_WORDS.get(how, "{a}").format(a=a)
@@ -2796,7 +2796,7 @@ def policy_decided_total(st):
 
 
 def policy_decided_rows(data, st):
-    """Every decision, newest first: the Decided page's rows."""
+    """Every decision, newest first: the Decisions page's rows."""
     live = {c["key"]: c for c in data.get("decided") or []}
     rows = []
     for key, d in st["decisions"].items():
@@ -2808,7 +2808,7 @@ def policy_decided_rows(data, st):
         elif inet:
             src, dst, port = {"mac": inet.get("mac") or "", "name": inet.get("name") or "--"}, {"mac": "", "name": f"{inet.get('dest')} ({inet.get('country')})"}, "--"
         elif rule:
-            # An Open But Unused item: the rule, and what it let in (as on its Review row).
+            # An Unused Openings item: the rule, and what it let in (as on its Review row).
             src, dst, port = {"mac": "", "name": rule.get("rule") or "--"}, {"mac": "", "name": rule.get("what") or "--"}, rule.get("grants") or "--"
         else:
             # No traffic left in the 7-day recording: its saved label.
@@ -2834,9 +2834,9 @@ def policy_decided_rows(data, st):
 
 @app.get("/api/decided-page")
 def api_decided_page():
-    """The Decided page: every decision, with Claude's answers on their
+    """The Decisions page: every decision, with Claude's answers on their
     items (the conversations come from /api/questions/on-items), Claude's
-    nightly look at Decided and the decisions last dropped as quiet for 90
+    nightly look at Decisions and the decisions last dropped as quiet for 90
     days."""
     with claude_lock:
         claude = claude_public(claude_load(), "policy")

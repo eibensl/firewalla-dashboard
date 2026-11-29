@@ -474,7 +474,7 @@
                 knowledge: w(d.knowledge?.waiting, "note from Claude", "to look at (a suggested entry, or one it disagrees with)", d.knowledge?.newest_at || 0),
                 // List Check (23 Nov 2026): target lists out of step with your clients, on the Target Lists page (24 Nov 2026, D-1062).
                 targetlists: w(d.list_check?.open, "target list item", "to check (List Check)", d.list_check?.newest_at || 0),
-                // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): new patterns and failed fixes.
+                // Blocked Traffic Patterns (owner, 27 Nov 2026, D-1104): new patterns and failed fixes.
                 // Port Forwards (owner, 27 Nov 2026, D-1108): forward and UPnP changes to acknowledge.
                 // Routes (owner, 27 Nov 2026, D-1110): routing changes to acknowledge.
                 routes: w(d.routes?.open, "routing change", "to acknowledge (how traffic leaves, a route rule or the VPN client changed)", d.routes?.newest_at || 0),
@@ -530,7 +530,7 @@
                 // A Needs a Look can be acknowledged right here (23 Nov 2026).
                 const v = c[5] ? (data.equipment_verdicts || {})[c[5]] : null;
                 rows.push({ tone: c[0] === "bad" ? "bad" : "open", text: hb.short(c), tip: c[1] + (v?.clears ? ` · It ${v.clears}.` : ""), link: c[2], page: kind === "network" ? "equipment" : kind,
-                            area: "Internet & Equipment", at: c[4] || null, silence: c[0] === "bad" && kind === "internet" ? null : kind,
+                            area: "Network", at: c[4] || null, silence: c[0] === "bad" && kind === "internet" ? null : kind,
                             ack: v?.state === "look" ? { action: "nd-look-ack", value: c[5], tip: "You have seen it: it turns grey on every page and leaves Needs You, and turns yellow again only if another check fails" } : null });
             });
             const toneOf = (page, at) => (at || 0) > (seen[page] || 0) ? "new" : "open";
@@ -549,7 +549,7 @@
             if (data.policy?.stopped && shows("policy") && !F.easyTopic("policy"))
                 rows.push({ tone: "open", text: `Policy monitoring stopped since ${F.dateTime(data.policy.stopped)}: nothing new is checked until you turn it back on`, link: "policy", page: "policy", area: area("policy"), at: null });
             rows.forEach(r => { r.source = label(r.page); });
-            const order = ["Internet & Equipment", ...sections.map(s => s.label).filter(l => l !== "Internet & Equipment"), "The Dashboard", "Other"];
+            const order = ["Network", ...sections.map(s => s.label).filter(l => l !== "Network"), "The Dashboard", "Other"];
             const rank = { bad: 0, new: 1, open: 2 };
             return rows.map((r, i) => [r, i]).sort((x, y) => order.indexOf(x[0].area) - order.indexOf(y[0].area) || rank[x[0].tone] - rank[y[0].tone]
                 || (x[0].at || Infinity) - (y[0].at || Infinity) || x[1] - y[1]).map(x => x[0]);
@@ -2789,12 +2789,12 @@
         { id: "status", label: "Status", icon: "pulse", view: "status", subtitle: "Is anything down? · the internet and equipment, checked every few seconds · every page at a glance (Overview merged in)" },
         { id: "policy", label: "New Connections Review", icon: "scale", view: "policy", subtitle: "What you want, what your rules say, what really happened · decide new traffic, follow each change until it works · last 7 days" },
         // Violations (owner, 22 Nov 2026): its own page, out of the Policy page (now New Connections Review); same data.
-        // Blocked Internal Traffic Patterns (owner, 27 Nov 2026, D-1104): searches, port scans and stale addresses, out of New Connections.
-        { id: "blockedpatterns", label: "Blocked Internal Traffic Patterns", icon: "pattern-block", view: "blockedpatterns", subtitle: "Blocked tries between your clients that say nothing about your rules: software searching the network, port scans, and clients stuck on an old address · watch, fix and monitor each · last 7 days of tries, kept until resolved" },
+        // Blocked Traffic Patterns (owner, 27 Nov 2026, D-1104): searches, port scans and stale addresses, out of New Connections.
+        { id: "blockedpatterns", label: "Blocked Traffic Patterns", icon: "pattern-block", view: "blockedpatterns", subtitle: "Blocked tries between your clients that say nothing about your rules: software searching the network, port scans, and clients stuck on an old address · watch, fix and monitor each · last 7 days of tries, kept until resolved" },
         { id: "trafficpath", label: "Traffic Path", icon: "route", view: "trafficpath", subtitle: "Pick a source and a target client: follow a new connection gate by gate through every setting and rule, in the order the router applies them" },
-        { id: "rulepriority", label: "Rule Priority Reference", icon: "flowchart", view: "rulepriority", subtitle: "How a connection is decided, in the order the checks are applied · between your clients, out to the internet, in from the internet" },
+        { id: "rulepriority", label: "Rule Order", icon: "flowchart", view: "rulepriority", subtitle: "How a connection is decided, in the order the checks are applied · between your clients, out to the internet, in from the internet" },
         { id: "violations", label: "Violations", icon: "warning", view: "violations", subtitle: "Traffic that broke a rule you already have · what the router did and which rule won · last 7 days" },
-        { id: "decided", label: "Decided", icon: "check-list", view: "decided", subtitle: "Every Policy decision, newest first · why it was decided, what was done in Firewalla, the conversation with Claude · never reopened" },
+        { id: "decided", label: "Decisions", icon: "check-list", view: "decided", subtitle: "Every Policy decision, newest first · why it was decided, what was done in Firewalla, the conversation with Claude · never reopened" },
         { id: "allowed", label: "Allowed Connections", icon: "exchange", view: "allowed", subtitle: "Which of your clients really talk to each other, and the router lets through · each pair with its ports and who starts each · from traffic seen, kept a year · for what the rules would allow, see Show Me How" },
         { id: "planned", label: "Planned Changes", icon: "clipboard", view: "planned", subtitle: "What should change · your Needs in your own words, and the changes waiting for your Firewalla rules" },
         { id: "alarms", label: "Alarms", icon: "bell", view: "alarms", subtitle: "Firewalla alarms from your MSP · last 30 days · read only" },
@@ -2814,22 +2814,22 @@
         { id: "howto", label: "Show Me How", icon: "lightbulb", view: "howto", subtitle: "Test communications against your rules: whether they make your test conditions true, what keeps them from being true, every pair, and the exact Firewalla steps to make them true · read only" },
         { id: "sitetest", label: "Test a Website", icon: "flask", view: "sitetest", subtitle: "Use a site on one client and see what it was blocked from, and by which rule · works on phones and tablets · read only" },
         // Pages of their own since the 20 Nov 2026 page walk.
-        { id: "inbound", label: "Inbound Attempts Blocked", icon: "shield-in", view: "inbound", subtitle: "What the internet tried at your WANs and the router stopped · ports aimed at, countries, sources · 24 hours and the 30-day trend · read only" },
-        { id: "netmanager", label: "Network Manager", icon: "sitemap", view: "netmanager", subtitle: "Your LANs, VPNs and WANs as the router has them · read only" },
+        { id: "inbound", label: "Inbound Blocked", icon: "shield-in", view: "inbound", subtitle: "What the internet tried at your WANs and the router stopped · ports aimed at, countries, sources · 24 hours and the 30-day trend · read only" },
+        { id: "netmanager", label: "Networks", icon: "sitemap", view: "netmanager", subtitle: "Your LANs, VPNs and WANs as the router has them · read only" },
         { id: "vpn", label: "VPN", icon: "key", view: "vpn", subtitle: "" },
         { id: "wifi", label: "WiFi Clients", icon: "wifi", view: "wifi", subtitle: "Every Wi-Fi client: signal, link, type and model · weak signals" },
         { id: "radios", label: "Wi-Fi Radios", icon: "radio-tower", view: "radios", subtitle: "" },   // no banner text (owner, 24 Nov 2026, D-1011)
-        { id: "openunused", label: "Open But Unused", icon: "unlock", view: "openunused", subtitle: "Ports your rules open that nothing used in 30 days, and clients a rule covers that never used it · Close It, Narrow It, Take It Off or Keep Open" },
+        { id: "openunused", label: "Unused Openings", icon: "unlock", view: "openunused", subtitle: "Ports your rules open that nothing used in 30 days, and clients a rule covers that never used it · Close It, Narrow It, Take It Off or Keep Open" },
         { id: "wired", label: "Wired Clients", icon: "plug", view: "wired", subtitle: "Every client plugged into a switch: its switch, port, link speed, type and model" },
         { id: "onboarding", label: "Client Onboarding", icon: "user-plus", view: "onboarding", subtitle: "New clients start in Quarantine: set one up step by step · its name, address, group and lists, and what it will reach" },
         { id: "offboarding", label: "Client Offboarding", icon: "user-minus", view: "offboarding", subtitle: "Take a client that is off or gone out of your setup step by step, before you delete it in Firewalla" },
-        { id: "inallowed", label: "Unsolicited Inbound", icon: "shield-check", view: "inallowed", subtitle: "" },
-        // Port Forwards (owner, 27 Nov 2026, D-1108): the ways in from the internet you open yourself (after Unsolicited Inbound in the menu).
+        { id: "inallowed", label: "Inbound Allowed", icon: "shield-check", view: "inallowed", subtitle: "" },
+        // Port Forwards (owner, 27 Nov 2026, D-1108): the ways in from the internet you open yourself (after Inbound Allowed in the menu).
         { id: "portforwards", label: "Port Forwards", icon: "port-forward", view: "portforwards", subtitle: "The ways in from the internet you open yourself: your port forwards and the traffic to them, UPnP / NAT-PMP per network, and anything let in without a forward · a change is flagged and emailed" },
         { id: "localblocked", label: "Blocked Between Clients", icon: "no-entry", view: "localblocked", subtitle: "Every pair of your own clients with blocked tries · ports, tries and what blocked them · read only" },
         { id: "patterns", label: "Group Internet Access", icon: "layers", view: "patterns", subtitle: "What each group's clients reach on the internet, and what is blocked · by whole group, maker, collection and client · Own Allow List: a group may reach only what is on its list" },
         // "flows" keeps its id so links and bookmarks (#flows?mac=…) still work.
-        { id: "internal", label: "Internal Traffic", icon: "two-way", view: "internal", subtitle: "Traffic between your own clients, across your networks · pairs, ports, allowed and blocked · hourly totals, 7 days" },
+        { id: "internal", label: "Client-to-Client Traffic", icon: "two-way", view: "internal", subtitle: "Traffic between your own clients, across your networks · pairs, ports, allowed and blocked · hourly totals, 7 days" },
         { id: "flows", label: "Internet Traffic", icon: "car", view: "traffic", subtitle: "" },
         { id: "activity", label: "Client Activity", icon: "phone-pulse", view: "activity", subtitle: "One client's activities over the day · open one for its flows and Ask Claude · last 24 hours" },
         // "cards" (the old card catalogue) opens Settings (engine PAGE_ALIASES).
@@ -2886,16 +2886,16 @@
     const menuSections = [
         // Status is a menu item of its own, not a heading (owner, 22 Nov 2026).
         { id: "s-status", label: "Status", icon: "pulse", pages: ["status"], direct: true },
-        // The menu the owner settled after the page walk (20 Nov 2026). A
-        // heading's pages show in the order given here; groups (Traffic's
-        // Internal and External) are sub-headings in its pop-out.
-        { id: "s-equipment", label: "Internet & Equipment", icon: "router-signal", pages: ["internet", "routes", "network", "netmanager", "vpn", "equipment", "radios"] },
-        { id: "s-devices", label: "Clients", icon: "devices", pages: ["devices", "wifi", "wired", "groups", "onboarding", "offboarding"] },
-        { id: "s-local", label: "Rules & Access", icon: "two-way", pages: ["assessment", "policy", "blockedpatterns", "violations", "rulepriority", "trafficpath", "decided", "allowed", "planned", "openunused", "rules", "targetlists", "howto"] },
-        { id: "s-traffic", label: "Traffic", icon: "globe",
-            groups: [{ label: "Internal", pages: ["internal", "localblocked"] },
-                { label: "External", pages: ["flows", "outbound", "patterns", "inbound", "inallowed", "portforwards", "alarms", "activity", "sitetest"] }],
-            pages: ["internal", "localblocked", "flows", "outbound", "patterns", "inbound", "inallowed", "portforwards", "alarms", "activity", "sitetest"] },
+        // Eight headings by what you come to do (owner, 28 Nov 2026, D-1195):
+        // look after the network, find a client, work through what waits for
+        // a decision, set up who may reach what, troubleshoot, look at what
+        // happened, ask Claude. A heading's pages show in the order given here.
+        { id: "s-equipment", label: "Network", icon: "router-signal", pages: ["internet", "routes", "network", "equipment", "radios", "netmanager", "vpn"] },
+        { id: "s-devices", label: "Clients", icon: "devices", pages: ["devices", "wifi", "wired", "activity", "onboarding", "offboarding"] },
+        { id: "s-review", label: "Review", icon: "scale", pages: ["policy", "violations", "outbound", "alarms", "blockedpatterns", "decided"] },
+        { id: "s-local", label: "Rules & Access", icon: "two-way", pages: ["assessment", "groups", "rules", "targetlists", "patterns", "portforwards", "planned", "allowed", "openunused"] },
+        { id: "s-tools", label: "Troubleshoot", icon: "lightbulb", pages: ["howto", "trafficpath", "sitetest", "rulepriority"] },
+        { id: "s-traffic", label: "Traffic", icon: "globe", pages: ["flows", "internal", "localblocked", "inbound", "inallowed"] },
         { id: "s-claude", label: "Claude", icon: "sparkles", pages: ["questions", "knowledge"] }
     ];
 
@@ -2910,15 +2910,20 @@
             "It only reads: it never changes the router. Changes are yours to make, with step-by-step help.", "The tour takes about a minute."] },
         { title: "Status", targets: ['#nav [data-page="status"]'], lines: ["Is anything down? The banner at the top answers that.",
             "Needs You is the one list of everything waiting for you."] },
-        { title: "Internet & Equipment", targets: ['#nav [data-section="s-equipment"]'], lines: ["Your internet connections and how they are doing.",
+        { title: "Network", targets: ['#nav [data-section="s-equipment"]'], lines: ["Your internet connections and how they are doing.",
             "Topology shows your equipment and how it is wired."], },
-        { title: "Clients", targets: ['#nav [data-section="s-devices"]'], lines: ["Every client on your network, and your groups.",
+        { title: "Clients", targets: ['#nav [data-section="s-devices"]'], lines: ["Every client on your network, and what each one does.",
             "New clients start in Quarantine and wait in Client Onboarding until you say what they may reach."] },
+        { title: "Review", targets: ['#nav [data-section="s-review"]'], lines: ["Everything that waits for your decision.",
+            "New Connections Review is where you decide what may talk to what.", "Firewalla's alarms are here too."],
+            easy: ["Firewalla's alarms: which ones need you."] },
         { title: "Rules & Access", targets: ['#nav [data-section="s-local"]'], lines: ["Network Assessment comes first: where each client connects and what Firewalla can enforce there.",
-            "New Connections Review is where you decide what may talk to what.", "Show Me How gives the steps for any change, to do in the Firewalla app."],
-            easy: ["Rules lists what your Firewalla allows and blocks.", "Show Me How gives the steps for any change, to do in the Firewalla app."] },
-        { title: "Traffic", targets: ['#nav [data-section="s-traffic"]'], lines: ["What your clients talk to on the internet, and to each other.", "Firewalla's alarms are here too."],
-            easy: ["What your clients talk to on the internet.", "Firewalla's alarms are here too."] },
+            "Groups, Rules and Target Lists show what you have set up, and what to tidy."],
+            easy: ["Rules lists what your Firewalla allows and blocks."] },
+        { title: "Troubleshoot", targets: ['#nav [data-section="s-tools"]'], lines: ["Why does, or doesn't, something work?",
+            "Show Me How gives the steps for any change, to do in the Firewalla app.", "Test a Website shows what is blocked for one client."] },
+        { title: "Traffic", targets: ['#nav [data-section="s-traffic"]'], lines: ["What your clients talk to on the internet, and to each other.", "And what the internet tries at your network."],
+            easy: ["What your clients talk to on the internet."] },
         { title: "Claude", targets: ['#nav [data-section="s-claude"]'], lines: ["Ask a question about your network in plain words.", "Answers worth keeping go to the Knowledge Base."],
             easy: ["Ask a question about your network in plain words."] },
         { title: "Settings", targets: ['#navFoot [data-page="settings"]'], lines: ["The dashboard's own health, email alerts and the daily digest.", "Take the Tour Again is here."] },
