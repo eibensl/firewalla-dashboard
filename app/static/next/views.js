@@ -8785,11 +8785,15 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             </tbody></table></div>${cut.length > top.length ? `<div class="small muted">and ${F.count(cut.length - top.length)} more, all in the tables below</div>` : ""}` : "";
         const cl = r.claude || {};
         const sugg = rows.filter(x => ["needed", "updates"].includes(x.claude?.verdict) && !x.retain).map(x => x.dest);
-        const late = cl.status === "queued" && Date.now() / 1000 - (cl.asked_at || 0) > 1800;
-        const claude = `<li><b>Claude's view:</b> ${cl.status === "queued" && !late ? `asked ${F.dateTime(cl.asked_at)}, waiting for Claude`
-                : cl.status === "answered" ? `answered ${F.dateTime(cl.at)} (the Claude column; hover for why)` : cl.status === "error" ? `<span class="warn">${F.esc(cl.error || "no answer")}</span>`
+        const late = cl.status === "queued" && Date.now() / 1000 - (cl.asked_at || 0) > 3600;
+        // Every destination is asked about, 50 to a question (D-1181): how far it is, how many came back, what was left out.
+        const parts = cl.parts?.of > 1 ? `, part ${F.count(Math.min(cl.parts.of, (cl.parts.back || 0) + 1))} of ${F.count(cl.parts.of)}` : "";
+        const missing = Math.max(0, (cl.asked || 0) - (cl.answered || 0));
+        const claude = `<li><b>Claude's view:</b> ${cl.status === "queued" && !late ? `asked ${F.dateTime(cl.asked_at)}, waiting for Claude${parts}${cl.parts?.back ? ` (${F.count(cl.answered)} of ${F.count(cl.asked)} answered so far)` : ""}`
+                : cl.status === "answered" ? `answered ${F.dateTime(cl.at)}${cl.asked ? `: ${F.count(cl.answered)} of ${F.count(cl.asked)} destinations` : ""} (the Claude column; hover for why)${missing ? ` <span class="warn">${F.count(missing)} got no answer: Ask Again</span>` : ""}${cl.left_out ? ` <span class="muted">· ${F.count(cl.left_out)} least-used not asked about</span>` : ""}`
+                : cl.status === "error" ? `<span class="warn">${F.esc(cl.error || "no answer")}</span>`
                 : late ? `<span class="warn">no answer yet</span>` : "not asked"}
-            · ${btn("plain", "pt-claude", g.id, cl.status === "answered" ? "Ask Again" : "Ask Claude", "Claude looks at this group's destinations and says what each is for: needed, updates, optional or not needed. One Ask Now question; it decides nothing")}
+            · ${btn("plain", "pt-claude", g.id, cl.status === "answered" ? "Ask Again" : "Ask Claude", "Claude looks at every destination of this group (and what DAP allowed) and says what each is for: needed, updates, optional or not needed. Sent 50 at a time, so a long list takes a few minutes; it counts as one Ask Now question and decides nothing")}
             ${sugg.length && !locked ? btn("plain", "pt-retain", JSON.stringify([g.id, sugg, true]), `Use Claude's Suggestions (${F.count(sugg)})`, "Tick every destination Claude calls Needed or Updates; untick any you disagree with") : ""}</li>`;
         return `<div class="pt-allow">${heading ? "<h3>Allow List</h3>" : ""}
             <div class="pt-allow-top"><ul class="small pt-notes">
@@ -8909,7 +8913,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         }
         if (action === "pt-claude") {
             const r = await post("/api/internet-patterns/claude", { group: value });
-            say(r && r.ok === false ? r.error || "Claude couldn't be asked." : "Asked. Claude's view shows in the Claude column in a minute or two.");
+            say(r && r.ok === false ? r.error || "Claude couldn't be asked." : r?.parts > 1 ? `Asked, in ${r.parts} parts: Claude's view fills the Claude column over the next few minutes.` : "Asked. Claude's view shows in the Claude column in a minute or two.");
             return r;
         }
         if (action === "pt-replace") {

@@ -3833,7 +3833,11 @@ PATTERNS_PSEUDO = {"all": "All Devices", "none": "Clients In No Group"}
 # block on the rest of the internet, in place of Device Active Protect.
 PATTERNS_DAP_COVERED = ("active", "learning", "optimizing", "ready")   # DAP's states that protect a client
 PATTERNS_READY_DAYS = 14   # history wanted before a group's list is made: rare sites (updates) are seen
-PATTERNS_CLAUDE_MAX = 100   # destinations in one Ask Claude question (the busiest)
+# Ask Claude (D-1181): every destination of the group, in questions of 50 (a
+# reply for more was cut off part way: G11's 180 came back with 107), at
+# most 12 questions (the busiest 600).
+PATTERNS_CLAUDE_PART = 50
+PATTERNS_CLAUDE_PARTS = 12
 PATTERNS_DONE_KEEP_SECONDS = 30 * 86400
 patterns_lock = threading.RLock()   # (a mark is saved while the page's own build checks the changes in progress)
 
@@ -4735,7 +4739,7 @@ def patterns_page(gid, view, st):
         if rp["on"]:
             rp["dap_knew"] = patterns_dap_knew(gid, group.get("name") or "", macs, name_of, retained)
             c = st["claude"].get(gid) or {}
-            rp["claude"] = {k: c.get(k) for k in ("asked_at", "status", "error", "at")}
+            rp["claude"] = {**{k: c.get(k) for k in ("asked_at", "status", "error", "at", "parts", "asked", "left_out")}, "answered": len(c.get("answers") or {})}
             for r in result:
                 r["claude"] = (c.get("answers") or {}).get(r["dest"])
             for r in (rp.get("tried") or []) + (rp.get("dap_knew") or []):
@@ -5190,15 +5194,16 @@ def api_internet_patterns_retain(payload: dict = Body(default={})):
 @app.post("/api/internet-patterns/claude")
 def api_internet_patterns_claude(payload: dict = Body(default={})):
     """Ask Claude what this group needs to reach (D-1161 part 5): group.
-    One question with its 100 busiest destinations, and what its block
-    stopped when its list is in."""
+    Every destination it reached, what its block stopped when its list is
+    in, and what DAP allowed, in questions of 50 (D-1181); one Ask Now
+    question on the day's count however many parts."""
     gid = Fields(payload).text("group", 40)
     group = patterns_group(gid) if gid else None
     if not group or group.get("pseudo"):
         return {"ok": False, "error": "One of your groups is needed"}
     page = patterns_build(gid, "allowed")
-    rows = sorted(page.get("rows") or [], key=lambda r: -(r.get("flows") or 0))[:PATTERNS_CLAUDE_MAX]
-    tried = [r for r in (page.get("replace") or {}).get("tried") or [] if r["dest"] not in {x["dest"] for x in rows}][:30]
+    rows = sorted(page.get("rows") or [], key=lambda r: -(r.get("flows") or 0))
+    tried = [r for r in (page.get("replace") or {}).get("tried") or [] if r["dest"] not in {x["dest"] for x in rows}]
     if not rows and not tried and not (page.get("replace") or {}).get("dap_knew"):
         return {"ok": False, "error": "Nothing recorded for this group in this period"}
     size = len(group.get("members") or [])
@@ -5206,23 +5211,32 @@ def api_internet_patterns_claude(payload: dict = Body(default={})):
                                "bare_address": bool(r.get("address")), "ports": r.get("ports"), "devices": f"{len(r.get('devices') or [])} of {size}",
                                **({"tried_blocked": r.get("tries")} if blocked else {"days": r.get("days"), "connections": r.get("flows")})}
     seen = {x["dest"] for x in rows + tried}
-    knew = [x for x in (page.get("replace") or {}).get("dap_knew") or [] if x["dest"] not in seen][:80]
-    facts = {"group": group.get("name"), "makers": page.get("makers"), "days_recorded": page.get("days"),
-             "destinations": [item(r, False) for r in rows], "blocked_by_its_list": [item(r, True) for r in tried],
-             "allowed_by_dap": [{"dest": x["dest"], "devices": f"{len(x['devices'])} of {size}",
-                                 "on_its_list": {"on": "yes", "some": "only some names under it", "none": "no"}[x["list"]]} for x in knew]}
-    prompt = (f"The group and its internet destinations (JSON), as of {time.strftime('%Y-%m-%d %H:%M')}:\n"
-              + json.dumps(facts, ensure_ascii=False, default=str))
+    knew = [x for x in (page.get("replace") or {}).get("dap_knew") or [] if x["dest"] not in seen]
+    entries = ([("destinations", item(r, False)) for r in rows] + [("blocked_by_its_list", item(r, True)) for r in tried]
+               + [("allowed_by_dap", {"dest": x["dest"], "devices": f"{len(x['devices'])} of {size}",
+                                      "on_its_list": {"on": "yes", "some": "only some names under it", "none": "no"}[x["list"]]}) for x in knew])
+    most = PATTERNS_CLAUDE_PART * PATTERNS_CLAUDE_PARTS
+    left_out, entries = max(0, len(entries) - most), entries[:most]
+    chunks = [entries[i:i + PATTERNS_CLAUDE_PART] for i in range(0, len(entries), PATTERNS_CLAUDE_PART)]
+    parts = []
+    for n, chunk in enumerate(chunks, 1):
+        facts = {"group": group.get("name"), "makers": page.get("makers"), "days_recorded": page.get("days"),
+                 **({"part": f"{n} of {len(chunks)}"} if len(chunks) > 1 else {}),
+                 **{kind: [x for k, x in chunk if k == kind] for kind in ("destinations", "blocked_by_its_list", "allowed_by_dap")}}
+        parts.append((f"The group and its internet destinations (JSON), as of {time.strftime('%Y-%m-%d %H:%M')}:\n"
+                      + json.dumps(facts, ensure_ascii=False, default=str), [x["dest"] for _, x in chunk]))
     from assistant import claude_allowlist_queue   # (further down the import order)
     now = time.time()
-    ok, error = claude_allowlist_queue(gid, prompt, [x["dest"] for x in facts["destinations"] + facts["blocked_by_its_list"] + facts["allowed_by_dap"]], now)
+    ok, error = claude_allowlist_queue(gid, parts, now)
     if not ok:
         return {"ok": False, "error": error}
     with patterns_lock:
         st = patterns_state()
-        st["claude"][gid] = {**(st["claude"].get(gid) or {}), "asked_at": now, "status": "queued", "error": None}
+        # The view before stays on the page until the first part of this one is back.
+        st["claude"][gid] = {**(st["claude"].get(gid) or {}), "asked_at": now, "status": "queued", "error": None,
+                             "parts": {"of": len(parts), "back": 0}, "asked": len(entries), "left_out": left_out}
         patterns_save(st)
-    return {"ok": True}
+    return {"ok": True, "parts": len(parts), "asked": len(entries), "left_out": left_out}
 
 
 @app.post("/api/internet-patterns/tried")

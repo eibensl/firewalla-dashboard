@@ -790,8 +790,9 @@ Reply with ONLY one JSON object, no other text, no code fence:
 one entry per destination, in the same order."""
 
 
-def claude_allowlist_queue(gid, prompt, dests, now):
-    """Queue Claude's view for one group: (ok, error)."""
+def claude_allowlist_queue(gid, parts, now):
+    """Queue Claude's view for one group, parts = [(prompt, dests)]: one
+    question each (D-1181), one on the day's count: (ok, error)."""
     with claude_lock:
         st = claude_load()
         day = st["usage"].setdefault(claude_today(), {})
@@ -800,14 +801,18 @@ def claude_allowlist_queue(gid, prompt, dests, now):
         if any(q["kind"] == "allowlist" and q["ref"] == gid and q["status"] in ("queued", "working") for q in st["questions"]):
             return False, "Claude is already looking at this group."
         day["asked"] = day.get("asked", 0) + 1
-        st["questions"].append({"id": os.urandom(8).hex(), "kind": "allowlist", "ref": gid, "asked_at": now, "status": "queued",
-                                "tries": 0, "by": "you", "prompt": prompt, "dests": dests})
+        for n, (prompt, dests) in enumerate(parts, 1):
+            st["questions"].append({"id": os.urandom(8).hex(), "kind": "allowlist", "ref": gid, "asked_at": now, "status": "queued",
+                                    "tries": 0, "by": "you", "prompt": prompt, "dests": dests, "part": n, "parts": len(parts)})
         claude_save(st)
     return True, None
 
 
 def claude_allowlist_store(q, text, meta, error=None):
-    """Claude's view on the group's page: how many destinations it answered."""
+    """Claude's view on the group's page: how many destinations this part
+    answered. The parts of one Ask add up (D-1181); the first one back
+    replaces the view before. Answered once every part is back, with what
+    came; an error only when none of them brought anything."""
     answers = {}
     if text:
         t = re.sub(r"^```(?:json)?\s*|\s*```$", "", str(text).strip())
@@ -822,9 +827,19 @@ def claude_allowlist_store(q, text, meta, error=None):
                 answers[str(x["dest"])] = {"verdict": x["verdict"], **{k: str(x.get(k) or "")[:200] for k in ("reason", "breaks", "line")}}
     with patterns_lock:
         st = patterns_state()
-        st["claude"][str(q["ref"])] = {"asked_at": q.get("asked_at"), "at": meta.get("at"), "answers": answers,
-                                       "status": "answered" if answers else "error",
-                                       "error": None if answers else (error or "Claude's reply had no usable answers")}
+        ref = str(q["ref"])
+        cur = st["claude"].get(ref) or {}
+        if cur.get("asked_at") not in (None, q.get("asked_at")):
+            return len(answers)   # a part of an Ask since replaced by a newer one
+        same = cur.get("answers_for") == q.get("asked_at")
+        merged = {**(cur.get("answers") or {}), **answers} if same else answers
+        back = {**((cur.get("parts") or {}).get("results") or {}), str(q.get("part") or 1): bool(answers)} if same else {str(q.get("part") or 1): bool(answers)}
+        of = q.get("parts") or 1
+        done = len(back) >= of
+        st["claude"][ref] = {**{k: cur.get(k) for k in ("asked", "left_out")}, "asked_at": q.get("asked_at"), "at": meta.get("at"),
+                             "answers": merged, "answers_for": q.get("asked_at"), "parts": {"of": of, "back": len(back), "results": back},
+                             "status": "queued" if not done else "answered" if merged else "error",
+                             "error": None if merged or not done else (error or "Claude's reply had no usable answers")}
         patterns_save(st)
     return len(answers)
 
@@ -1009,7 +1024,7 @@ def api_claude_next(request: Request):
         changed = False   # the file is saved only when a question changed, not on every heartbeat
         failed = []       # questions given up on here: their Questions messages are told below
         for q in st["questions"]:
-            limit = CLAUDE_BATCH_WORK_SECONDS if q["kind"] in ("batch", "decided") else CLAUDE_WORK_SECONDS
+            limit = CLAUDE_BATCH_WORK_SECONDS if q["kind"] in ("batch", "decided", "allowlist") else CLAUDE_WORK_SECONDS
             if q["status"] == "working" and now - q.get("taken_at", now) > limit:
                 q.update(status="queued" if q["tries"] < 2 else "error", error="took too long")
                 changed = True
@@ -1047,6 +1062,8 @@ def api_claude_next(request: Request):
             claude_save(st)
     for q in failed:
         questions_failed(q)
+        if q["kind"] == "allowlist":   # a part given up on counts as back, with nothing (D-1181)
+            claude_allowlist_store(q, None, {"at": now}, q.get("error"))
     return job or {"id": None}
 
 
@@ -1090,12 +1107,14 @@ def api_claude_answer(request: Request, payload: dict = Body(default={})):
                 q.update(status="error", error="Claude's reply had no usable answers")
         elif q["kind"] == "allowlist":
             # Replace DAP's view of one group: on its Internet Patterns page.
-            if payload.get("ok") and claude_allowlist_store(q, payload.get("result"), meta):
-                day["answered"] = day.get("answered", 0) + 1
+            # (each part of one Ask is stored once, with or without answers: D-1181)
+            failed = None if payload.get("ok") else str(payload.get("error") or "Claude's reply had no usable answers")[:300]
+            if claude_allowlist_store(q, None if failed else payload.get("result"), meta, failed):
+                if (q.get("part") or 1) == 1:
+                    day["answered"] = day.get("answered", 0) + 1
                 st["questions"] = [x for x in st["questions"] if x["id"] != qid]
             else:
-                q.update(status="error", error=str(payload.get("error") or "Claude's reply had no usable answers")[:300])
-                claude_allowlist_store(q, None, meta, q["error"])
+                q.update(status="error", error=failed or "Claude's reply had no usable answers")
         elif q["kind"] == "question":
             # A Questions message: its answer lives in the questions database.
             if payload.get("ok"):
