@@ -1725,6 +1725,22 @@ feature_settings = {}   # filled by publish_settings (kept out of /api/status: o
 ROUTE_VPN_SAFE_KEYS = ("profileId", "displayName", "name", "type", "state", "status", "server", "serverSubnets", "strictVPN", "overrideDefaultRoute")
 
 
+def wan_load_shares(default):
+    """Each WAN's share of the load, in percent, while the dual-WAN default is
+    Load Balance: {interface: percent}, from its nextHops' weights (owner,
+    28 Nov 2026, D-1190; the router gave {"type": "load_balance", "nextHops":
+    [{"viaIntf": "eth0", "weight": 90}, {"viaIntf": "eth1", "weight": 10}]}).
+    Empty in any other mode."""
+    if not isinstance(default, dict) or default.get("type") != "load_balance":
+        return {}
+    hops = [h for h in default.get("nextHops") or [] if isinstance(h, dict) and h.get("viaIntf")]
+    try:
+        total = sum(float(h.get("weight") or 0) for h in hops)
+        return {h["viaIntf"]: round(100 * float(h.get("weight") or 0) / total) for h in hops} if total > 0 else {}
+    except (TypeError, ValueError):
+        return {}
+
+
 def routes_read(system_data):
     network_config = system_data.get("networkConfig") if isinstance(system_data.get("networkConfig"), dict) else {}
     routing = network_config.get("routing") if isinstance(network_config.get("routing"), dict) else {}
@@ -2434,6 +2450,8 @@ def refresh_hosts():
                         status_record.get("active"),
                     ),
                     "in_use": in_use,
+                    # Its share of the load, in percent, in Load Balance (D-1190); None otherwise.
+                    "load_share": wan_load_shares((feature_settings.get("routes") or {}).get("default")).get(interface_name),
                     "carrier": test.get("carrier"),
                     "ping": test.get("ping"),
                     "dns": test.get("dns"),

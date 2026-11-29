@@ -24,7 +24,7 @@ import time
 from fastapi import Body
 
 from core import Fields, INTERFACE_METADATA, app, policy_read_json, router_ready, state
-from router import feature_settings
+from router import feature_settings, wan_load_shares
 from access import access_rule_text, access_sides
 
 ROUTES_FILE = os.environ.get("FIREWALLA_ROUTES_FILE", "/data/routes.json")
@@ -61,6 +61,11 @@ def route_default_words(d):
     if d.get("type") == "primary_standby":
         return (f"{mode}: {route_wan(d.get('viaIntf'))} first, {route_wan(d.get('viaIntf2'))} standby, "
                 f"Failback {'on' if d.get('failback') else 'off'}")
+    # Load Balance: each connection with its share of the load (D-1190: the words had ended at "Load Balance: ",
+    # as the connections are in nextHops, not viaIntf).
+    shares = wan_load_shares(d)
+    if shares:
+        return f"{mode}: {', '.join(f'{route_wan(i)} {p}%' for i, p in shares.items())}"
     vias = [d.get(k) for k in sorted(d) if k.startswith("viaIntf") and d.get(k)]
     weights = [d.get(k) for k in sorted(d) if k.startswith("weight")]
     return f"{mode}: {', '.join(route_wan(v) for v in vias)}" + (f" (weights {', '.join(str(w) for w in weights)})" if weights else "")

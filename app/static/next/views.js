@@ -5682,8 +5682,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const down = Number(live?.rx_mbps ?? w.rx_mbps) || 0, up = Number(live?.tx_mbps ?? w.tx_mbps) || 0;
         const upPct = u.up_percent === null || u.up_percent === undefined ? null : u.up_percent;
         const state = !w.ready ? ["Down", "bad"] : w.active ? ["Active", "good"] : ["Standby", ""];
+        // In Load Balance, the share of the load this connection is set to carry, under its state (owner, 28 Nov 2026, D-1190).
+        const share = live?.load_share ?? w.load_share;
+        const shareLine = share === null || share === undefined ? "" : `<span class="fx-share" data-tip="Dual-WAN is in Load Balance: this connection is set to carry ${F.count(share)}% of the traffic (the weights in the Firewalla app)">${F.count(share)}% of load</span>`;
         return `<section class="fx-pane fx-wan">
-            <div class="fx-head"><span class="fx-name">${F.esc(w.name)} <span class="fx-t">${F.esc(w.key)}</span></span><span class="fx-state ${state[1]}">● ${state[0]}</span></div>
+            <div class="fx-head"><span class="fx-name">${F.esc(w.name)} <span class="fx-t">${F.esc(w.key)}</span></span><span class="fx-state-box"><span class="fx-state ${state[1]}">● ${state[0]}</span>${shareLine}</span></div>
             <div class="fx-wan-grid">
                 ${fxReactor(w, down, up)}
                 <div>

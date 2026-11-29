@@ -2609,6 +2609,9 @@ a.fx-pane:hover { border-color: rgba(120, 220, 255, .6); }
 .fx-name { font-size: 14px; letter-spacing: .14em; text-transform: uppercase; }
 .fx-state { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: #8fb4ff; animation: fx-blink 1.6s infinite; }
 .fx-state.good { color: #5dffb0; } .fx-state.bad { color: #ff5c7a; }
+/* A connection's share of the load in Load Balance, under its state (D-1190). */
+.fx-state-box { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+.fx-share { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #9fe8ff; }
 .fx-wan-grid { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); gap: 14px; align-items: center; }
 .fx-reactor { width: 100%; display: block; }
 .fx-spin, .fx-sweep { transform-origin: 100px 100px; transform-box: view-box; }
