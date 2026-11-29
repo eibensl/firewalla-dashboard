@@ -4290,6 +4290,12 @@ def patterns_list_name(gname, tail):
             return name
     # Its group's number (owner, 28 Nov 2026: T## = G##, "T14 TP-Link Allow List" for G14).
     pre = howto_group_list_prefix(gname)
+    # A list the owner named his own way is still the group's when it carries the group's number and
+    # ends the same way (owner, 29 Nov 2026, D-1201: renamed to "T05 Printer Canon .7 Allow List" and
+    # "T25 Ambient Wther .20 Allow List", every one was then called another group's list).
+    for name in lists:
+        if pre and name.startswith(pre) and name.endswith(" " + tail):
+            return name
     if pre:
         return howto_fit([howto_short_name(gname)], tail=tail, prefix=pre)
     with patterns_names_lock:
