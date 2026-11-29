@@ -1106,7 +1106,7 @@ def api_claude_answer(request: Request, payload: dict = Body(default={})):
             else:
                 q.update(status="error", error="Claude's reply had no usable answers")
         elif q["kind"] == "allowlist":
-            # Replace DAP's view of one group: on its Internet Patterns page.
+            # Own Allow List's view of one group: on its Group Internet Access page.
             # (each part of one Ask is stored once, with or without answers: D-1181)
             failed = None if payload.get("ok") else str(payload.get("error") or "Claude's reply had no usable answers")[:300]
             if claude_allowlist_store(q, None if failed else payload.get("result"), meta, failed):

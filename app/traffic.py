@@ -3829,7 +3829,8 @@ PATTERNS_NOW_ALLOWED_SECONDS = 7 * 86400
 PATTERNS_FIREWALLA_PURPOSES = ("family", "region_blocking", "advanced_threat_filtering", "firewall")
 PATTERNS_PERIODS = {"24h": 86400, "2d": 2 * 86400, "1w": 7 * 86400, "2w": 14 * 86400, "1m": 30 * 86400, "6m": 182 * 86400, "1y": 366 * 86400}
 PATTERNS_PSEUDO = {"all": "All Devices", "none": "Clients In No Group"}
-# Replace DAP (owner, 28 Nov 2026, D-1161): a group's own allow list and a
+# Own Allow List (called Replace DAP on the page until D-1183; the code keeps
+# "replace"). Owner, 28 Nov 2026, D-1161: a group's own allow list and a
 # block on the rest of the internet, in place of Device Active Protect.
 PATTERNS_DAP_COVERED = ("active", "learning", "optimizing", "ready")   # DAP's states that protect a client
 PATTERNS_READY_DAYS = 14   # history wanted before a group's list is made: rare sites (updates) are seen
@@ -4019,7 +4020,7 @@ def patterns_reached(macs, names):
             return {r[0] for t in ("internet_traffic_daily", "internet_traffic_hourly") for r in connection.execute(
                 f"SELECT DISTINCT LOWER(destination) FROM {t} WHERE device_mac IN ({marks}) AND LOWER(destination) IN ({ask})", (*macs, *names))}
     except Exception as exc:
-        print("Internet Patterns reached check:", exc)
+        print("Group Internet Access reached check:", exc)
         return set(names)   # unsure: keep the plain line (it does no harm)
 
 
@@ -4069,7 +4070,7 @@ def patterns_reached_under(macs, cloud):
                 f"SELECT DISTINCT LOWER(destination) FROM {t} WHERE device_mac IN ({','.join('?' * len(macs))}) AND outcome = 'allowed' AND LOWER(destination) LIKE ?",
                 (*macs, f"%.{cloud}"))})
     except Exception as exc:
-        print("Internet Patterns cloud check:", exc)
+        print("Group Internet Access cloud check:", exc)
         return []
 
 
@@ -4332,7 +4333,7 @@ def patterns_list_way(group, action, lname, wid, lines, rname=None, left_out=())
     else:
         steps.append({"title": "Create the target list", "msp": {"path": ["Target Lists", "Create Target List"], "fields": [
             ["List Name", lname, lname], ["Category", "Private", None],
-            ["Targets", f"{n} line{'s' if n != 1 else ''}", "\n".join([f"#Made by the dashboard's Internet Patterns, {made}"] + lines)],
+            ["Targets", f"{n} line{'s' if n != 1 else ''}", "\n".join([f"#Made by the dashboard's Group Internet Access, {made}"] + lines)],
             ["Notes", "what it's for", None]], "lines": lines},
             "app": {"note": "Target lists can only be made on the MSP website."},
             "note": "Then Create." + skipped, "picture": "msp-targetlist-create.jpg", "undo": f"Delete the list \"{lname}\" (after its rule).",
@@ -4912,7 +4913,7 @@ def patterns_needs_publish(now=None):
         try:
             page = patterns_build(gid, "allowed", {"kind": "1y"})
         except Exception as exc:
-            print("Replace DAP needs error:", exc)
+            print("Own Allow List needs error:", exc)
             continue
         tried = (page.get("replace") or {}).get("tried") or []
         for r in tried:
@@ -4940,7 +4941,7 @@ def patterns_needs_worker():
         try:
             patterns_needs_publish()
         except Exception as exc:
-            print("Replace DAP needs error:", exc)
+            print("Own Allow List needs error:", exc)
         time.sleep(60)
 
 
@@ -5075,7 +5076,7 @@ def dest_is_address(name):
 
 @app.get("/api/internet-patterns")
 def api_internet_patterns(group: str = "", view: str = "allowed"):
-    """The Internet Patterns page: group = a group's id (none: only the
+    """The Group Internet Access page (called Internet Patterns until D-1183): group = a group's id (none: only the
     list of groups), view = allowed | blocked."""
     view = view if view in ("allowed", "blocked") else "allowed"
     try:

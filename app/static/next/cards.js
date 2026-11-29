@@ -469,7 +469,7 @@
                 questions: w(d.questions?.new, "new answer", "not read yet", d.questions?.newest_at || 0),
                 // Replace DAP (D-1161): new destinations a group's own block stopped, clients offline since it went in.
                 // Its link opens the group the newest item is for (28 Nov 2026: it opened the last group viewed).
-                patterns: { ...w(d.replace_dap?.needs, "item", `on Replace DAP${(d.replace_dap?.items || [])[0] ? ` (${d.replace_dap.items[0].group_name}${d.replace_dap.items.length > 1 ? " and more" : ""})` : ""}`, d.replace_dap?.newest_at || 0),
+                patterns: { ...w(d.replace_dap?.needs, "item", `on Group Internet Access${(d.replace_dap?.items || [])[0] ? ` (${d.replace_dap.items[0].group_name}${d.replace_dap.items.length > 1 ? " and more" : ""})` : ""}`, d.replace_dap?.newest_at || 0),
                     link: (d.replace_dap?.items || [])[0] ? F.target("patterns", { g: d.replace_dap.items[0].group }) : undefined },
                 knowledge: w(d.knowledge?.waiting, "note from Claude", "to look at (a suggested entry, or one it disagrees with)", d.knowledge?.newest_at || 0),
                 // List Check (23 Nov 2026): target lists out of step with your clients, on the Target Lists page (24 Nov 2026, D-1062).
@@ -2827,7 +2827,7 @@
         // Port Forwards (owner, 27 Nov 2026, D-1108): the ways in from the internet you open yourself (after Unsolicited Inbound in the menu).
         { id: "portforwards", label: "Port Forwards", icon: "port-forward", view: "portforwards", subtitle: "The ways in from the internet you open yourself: your port forwards and the traffic to them, UPnP / NAT-PMP per network, and anything let in without a forward · a change is flagged and emailed" },
         { id: "localblocked", label: "Blocked Between Clients", icon: "no-entry", view: "localblocked", subtitle: "Every pair of your own clients with blocked tries · ports, tries and what blocked them · read only" },
-        { id: "patterns", label: "Internet Patterns", icon: "layers", view: "patterns", subtitle: "What each group's clients reach on the internet, and what is blocked · by whole group, maker, collection and client · Replace DAP: a group's own allow list in place of Device Active Protect" },
+        { id: "patterns", label: "Group Internet Access", icon: "layers", view: "patterns", subtitle: "What each group's clients reach on the internet, and what is blocked · by whole group, maker, collection and client · Own Allow List: a group may reach only what is on its list" },
         // "flows" keeps its id so links and bookmarks (#flows?mac=…) still work.
         { id: "internal", label: "Internal Traffic", icon: "two-way", view: "internal", subtitle: "Traffic between your own clients, across your networks · pairs, ports, allowed and blocked · hourly totals, 7 days" },
         { id: "flows", label: "Internet Traffic", icon: "car", view: "traffic", subtitle: "" },

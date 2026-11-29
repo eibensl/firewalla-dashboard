@@ -2534,13 +2534,13 @@
                 <td class="ct-tools">${F.go("Open on New Connections Review", F.target("policy", { focus: p.item || p.key }), "card-button small pl-btn dim")}</td>
             </tr>`).join("");
             const internetRows = internetChanges.map(c => { const key = ptKey(c.group.id, c), open = ptPanel.open === key; return `<tr>
-                <td>${c.kind === "block" ? `<span class="bad">Block</span>` : `<span class="good">Allow</span>`} <span class="muted small">from Internet Patterns</span></td>
+                <td>${c.kind === "block" ? `<span class="bad">Block</span>` : `<span class="good">Allow</span>`} <span class="muted small">from Group Internet Access</span></td>
                 <td>${F.go(F.esc(c.group.name), F.target("patterns", { g: c.group.id, v: c.kind === "allow" ? "blocked" : undefined }))}</td><td>Internet</td>
                 <td>${F.count(c.sites.length)} site${c.sites.length === 1 ? "" : "s"}: ${c.sites.slice(0, 3).map(x => F.esc(x.dest)).join(", ")}${c.sites.length > 3 ? ` and ${c.sites.length - 3} more` : ""}
                     <div class="small muted">${c.doing ? `${F.count(c.doing.seen)} of ${F.count(c.doing.of)} step${c.doing.of === 1 ? "" : "s"} seen in your rules and lists` : "marked: pick a way in Show Me How, then I'm Doing This"}</div></td>
                 <td data-sort="${c.at || ""}">${ctLast(c.at)}</td>
                 <td class="ct-tools">${btn("pl-act", "pt-smh", key, open ? "Hide Show Me How" : "Show Me How", "The ways to do it in Firewalla, what else each changes, and the steps")}
-                    ${F.go("Open on Internet Patterns", F.target("patterns", { g: c.group.id, v: c.kind === "allow" ? "blocked" : undefined }), "card-button small pl-btn dim")}</td></tr>
+                    ${F.go("Open on Group Internet Access", F.target("patterns", { g: c.group.id, v: c.kind === "allow" ? "blocked" : undefined }), "card-button small pl-btn dim")}</td></tr>
                 ${open ? `<tr class="ct-assess-row"><td colspan="6">${ptShowMeHow(c, c.group)}</td></tr>` : ""}`; }).join("");
             const others = list.length + internetChanges.length;
             return `<div class="status-view ct-view">
@@ -2572,7 +2572,7 @@
                         <tbody>${awaiting.map((n, i) => needRow(n, i, true)).join("")}</tbody></table></div>
                 </section>` : ""}
                 ${others ? `<section class="st-box">
-                    <div class="st-head"><h2>Other Changes Waiting for Setup</h2><span class="small muted">from New Connections Review and Internet Patterns</span></div>
+                    <div class="st-head"><h2>Other Changes Waiting for Setup</h2><span class="small muted">from New Connections Review and Group Internet Access</span></div>
                     <div class="cl-scroll"><table class="cl-table ct-table">
                         <thead><tr><th>Change</th><th>Source</th><th>Target</th><th>Ports</th><th>Added</th><th></th></tr></thead>
                         <tbody>${policyRows}${internetRows}</tbody></table></div>
@@ -8638,7 +8638,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         return null;
     }
 
-    // Internet Patterns (owner, 20 Nov 2026): what a group's devices reach
+    // Group Internet Access (called Internet Patterns until 28 Nov 2026, D-1183; the page id stays "patterns").
+    // Owner, 20 Nov 2026: what a group's devices reach
     // on the internet (Allowed) and what is stopped (Blocked), each
     // destination with the devices that share it: the whole group, one
     // maker's devices, a collection, or one device. Filter: g = the group,
@@ -8680,7 +8681,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     };
     const ptProgress = c => c.doing ? `<span class="pl-tag new" title="You said you're doing it: the dashboard watches your rules and target lists for each step">Waiting for Setup</span> <span class="small muted">${F.count(c.doing.seen)} of ${F.count(c.doing.of)} step${c.doing.of === 1 ? "" : "s"} seen</span>` : "";
     // The buttons and actions both pages share.
-    // Replace DAP (owner, 28 Nov 2026, D-1161). DAP is switched on per
+    // Own Allow List (called Replace DAP until D-1183; owner, 28 Nov 2026, D-1161). DAP is switched on per
     // network and Firewalla picks the clients it protects, so a group gets
     // a count, not a yes or no.
     // The banner's makers: one name alone, else each with its count (owner, 28 Nov 2026).
@@ -8691,12 +8692,12 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     };
     const ptShortDay = t => { const d = new Date(t * 1000); return `${d.getMonth() + 1}/${d.getDate()}${d.getFullYear() !== new Date().getFullYear() ? "/" + d.getFullYear() : ""}`; };
     // On / Off / N/A (owner, 28 Nov 2026): the choice that is set shows as pressed.
-    const PT_MODES = [["on", "On", "The steps that give this group its own allow list in place of Device Active Protect"],
-        ["off", "Off", "This group's internet patterns only, not decided yet. Nothing in Firewalla changes"],
-        ["na", "N/A", "DAP not appropriate: no DAP and no allow list for this group; it stays unrestricted on purpose (VqLAN, isolation and the block lists still apply). Its clients no longer hold a network in DAP"]];
+    const PT_MODES = [["on", "On", "The steps that give this group its own allow list, with the rest of the internet blocked (in place of Device Active Protect, where that is on)"],
+        ["off", "Off", "Only what this group reaches on the internet, not decided yet. Nothing in Firewalla changes"],
+        ["na", "N/A", "No allow list for this group: it stays unrestricted on purpose (VqLAN, isolation and the block lists still apply). Its clients no longer hold a network in Device Active Protect"]];
     const ptReplaceSwitch = (gid, r) => {
         const mode = r.na ? "na" : r.on ? "on" : "off";
-        return `<span class="pt-modes" role="radiogroup" aria-label="Replace DAP">${PT_MODES.map(([m, label, tip]) =>
+        return `<span class="pt-modes" role="radiogroup" aria-label="Own Allow List">${PT_MODES.map(([m, label, tip]) =>
             `<button type="button" class="pt-mode${m === mode ? " on" : ""}" role="radio" aria-checked="${m === mode}" data-view-action="pt-replace" data-value="${F.esc(JSON.stringify([gid, m]))}" data-tip="${F.esc(tip)}">${label}</button>`).join("")}</span>`;
     };
     const PT_CHECK = { true: ["✓", "good"], false: ["!", "warn"], null: ["·", "muted"] };
@@ -8714,13 +8715,13 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     }
     function ptReplaceSections(s, g, f, blocked, changeLines) {
         const r = s.replace;
-        const note = r.default ? (r.on ? "on by default: DAP protects none of its clients" : "off by default: DAP protects some of its clients") : r.na ? "N/A: DAP not appropriate" : r.on && r.since ? `on since ${F.dateTime(r.since)}` : "";
-        const head = `<div class="st-head"><h2>Replace DAP${note ? ` <span class="small muted">· ${note}</span>` : ""}</h2>${ptReplaceSwitch(g.id, r)}</div>`;
+        const note = r.default ? (r.on ? "on by default: DAP protects none of its clients" : "off by default: DAP protects some of its clients") : r.na ? "N/A: unrestricted on purpose" : r.on && r.since ? `on since ${F.dateTime(r.since)}` : "";
+        const head = `<div class="st-head"><h2>Own Allow List${note ? ` <span class="small muted">· ${note}</span>` : ""}</h2>${ptReplaceSwitch(g.id, r)}</div>`;
         if (r.na) return `<section class="st-box">${head}<ul class="small muted pt-notes">
-            <li>DAP is not appropriate for ${F.esc(g.name)}, and it gets no allow list: it stays unrestricted on purpose. VqLAN, isolation, the ad and threat lists and the dashboard's monitoring still apply.</li>
+            <li>${F.esc(g.name)} gets no allow list: it stays unrestricted on purpose. VqLAN, isolation, the ad and threat lists and the dashboard's monitoring still apply.</li>
             <li>${r.dap.covered ? `DAP still protects ${F.count(r.dap.covered)} of its clients; they no longer hold their network in DAP (DAP By Network).` : "DAP protects none of its clients."}</li></ul></section>`;
         if (!r.on) return `<section class="st-box">${head}<ul class="small muted pt-notes">
-            <li>Turn it on for the steps that give ${F.esc(g.name)} its own allow list, with the rest of the internet blocked, in place of DAP.</li>
+            <li>Turn it on for the steps that give ${F.esc(g.name)} its own allow list, with the rest of the internet blocked (in place of Device Active Protect, where that is on).</li>
             <li>Nothing changes in Firewalla until you do the steps.</li></ul></section>`;
         const left = (r.checks || []).filter(c => c.ok === false).length;
         const checks = `<table class="cl-table pt-ready"><thead><tr><th></th><th>Check</th><th>What It Found</th></tr></thead><tbody>
@@ -8757,11 +8758,11 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const waiting = id => (needs?.items || []).filter(x => x.group === id).length;
         const row = x => `<tr><td><a href="${F.href(F.target("patterns", { ...f, g: x.id }))}">${F.esc(x.name)}</a></td><td class="num" data-sort="${x.devices}">${F.count(x.devices)}</td>
             <td data-sort="${x.covered}">${x.covered ? `${F.count(x.covered)} of ${F.count(x.devices)}` : `<span class="muted">None</span>`}</td>
-            <td data-sort="${x.na ? 2 : x.on ? 1 : 0}">${x.na ? `N/A <span class="small muted">DAP not appropriate</span>` : x.on ? `On${x.default ? ` <span class="small muted">by default</span>` : ""}` : `<span class="muted">Off</span>`}</td>
+            <td data-sort="${x.na ? 2 : x.on ? 1 : 0}">${x.na ? `N/A <span class="small muted">unrestricted on purpose</span>` : x.on ? `On${x.default ? ` <span class="small muted">by default</span>` : ""}` : `<span class="muted">Off</span>`}</td>
             <td data-sort="${x.since || 0}">${x.on ? `${PT_STAGE[x.stage] || "Learning"}${x.since ? ` <span class="small muted">on since ${F.dateTime(x.since)}</span>` : ""}` : `<span class="muted">--</span>`}</td>
             <td data-sort="${waiting(x.id)}">${waiting(x.id) ? `<span class="warn">! ${F.count(waiting(x.id))}</span>` : `<span class="muted">--</span>`}</td></tr>`;
-        return `<section class="st-box"><div class="st-head"><h2>Replace DAP <span class="small muted">· each group's own allow list in place of Device Active Protect · pick a group to turn it on or off</span></h2></div>
-            <div class="pt-table"><table class="cl-table"><thead><tr><th>Group</th><th class="num">Clients</th><th>DAP Protects</th><th>Replace DAP</th><th>Stage</th><th data-tip="Items in Needs You for this group">Needs You</th></tr></thead>
+        return `<section class="st-box"><div class="st-head"><h2>Own Allow Lists <span class="small muted">· each group's own allow list, with the rest of the internet blocked · pick a group to turn it on or off</span></h2></div>
+            <div class="pt-table"><table class="cl-table"><thead><tr><th>Group</th><th class="num">Clients</th><th>DAP Protects</th><th>Own Allow List</th><th>Stage</th><th data-tip="Items in Needs You for this group">Needs You</th></tr></thead>
             <tbody>${list.map(row).join("")}</tbody></table></div></section>`;
     }
     // A group's allow list (D-1161): what it keeps, the dry run (the
@@ -8864,7 +8865,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ? `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.dest)}${x.owner ? ` (${F.esc(x.owner)})` : ""} was blocked by its list · ${F.count(x.devices.length)} client${x.devices.length === 1 ? "" : "s"} tried it, first ${F.dateTime(x.at)}${x.wild ? ` · tried by address; reached before as ${F.esc(x.seen_as)}, which ${F.esc(x.wild)} doesn't cover for a try by address: Retain adds the address, or add ${F.esc(x.seen_as)} itself on the MSP` : ""}
                 · ${btn("plain", "pt-retain", JSON.stringify([x.group, [x.dest], true]), "Retain", "Add it to the group's list: a Show Me How appears under Tried But Not Allowed")} ${btn("plain", "pt-keep", JSON.stringify([x.group, x.dest, "keep"]), "Keep Blocked", "It may stay blocked")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
             : `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.name)} has been offline since ${F.dateTime(x.at)}, after its group's block went in. ${x.stopped ? `Its block stopped ${F.count(x.stopped)} tr${x.stopped === 1 ? "y" : "ies"} from it: look at Tried But Not Allowed.` : "Its block stopped nothing from it: probably not its list (asleep, or switched off)."} · ${btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Acknowledge", "You have seen it: it stops counting")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`;
-        return `<section class="st-box"><div class="st-head"><h2>Needs You <span class="small muted">· Replace DAP${gid && others.length ? ` · for ${others.map(F.esc).join(", ")}, not this group: Open goes there` : ""}</span></h2><span class="small muted">${F.count(items.length)}</span></div>
+        return `<section class="st-box"><div class="st-head"><h2>Needs You <span class="small muted">· Own Allow Lists${gid && others.length ? ` · for ${others.map(F.esc).join(", ")}, not this group: Open goes there` : ""}</span></h2><span class="small muted">${F.count(items.length)}</span></div>
             <ul class="small pt-notes">${items.map(line).join("")}</ul></section>`;
     }
     // The finish line (D-1161 part 6): per network, the clients DAP protects and how many have their group's own list.
@@ -8874,7 +8875,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const groupsCell = n => (n.groups || []).map(g => `<div class="pt-dapgroup">${F.go(g.name, F.target("patterns", { ...f, g: g.id, v: undefined }))} · ${F.count(g.clients.length)}${g.listed ? ` <span class="small muted" data-tip="Its own list and block are in, or it is set to N/A: these clients no longer depend on DAP">· own list or N/A</span>` : ""}
             <div class="small muted">${g.clients.map(F.esc).join(", ")}</div></div>`).join("");
         return `<section class="st-box"><div class="st-head"><h2>DAP By Network <span class="small muted">· DAP is switched on per network: a network comes out once every client it protects has its group's own list or is in an N/A group</span></h2></div>
-            <div class="pt-table"><table class="cl-table"><thead><tr><th>Network</th><th class="num">DAP Protects</th><th class="num" data-tip="In a group whose own list and block are in, or set to N/A (DAP not appropriate)">Own List Or N/A</th><th data-tip="The groups the protected clients are in, with the clients. Click a group to open it">Groups Using DAP</th><th>Next Step</th></tr></thead><tbody>
+            <div class="pt-table"><table class="cl-table"><thead><tr><th>Network</th><th class="num">DAP Protects</th><th class="num" data-tip="In a group whose own list and block are in, or set to N/A (unrestricted on purpose)">Own List Or N/A</th><th data-tip="The groups the protected clients are in, with the clients. Click a group to open it">Groups Using DAP</th><th>Next Step</th></tr></thead><tbody>
             ${nets.map(n => `<tr><td>${F.esc(n.network)}</td><td class="num" data-sort="${n.protected}">${F.count(n.protected)}</td><td class="num" data-sort="${n.listed}">${F.count(n.listed)}</td>
                 <td class="pt-dapgroups" data-sort="${(n.groups || []).length}">${groupsCell(n)}</td>
                 <td>${n.ready ? `<span class="good">Ready: take it out of DAP (Protect › Device Active Protect › Apply To) or turn DAP off per client</span>` : `<span class="muted">${F.count(n.protected - n.listed)} still depend on DAP</span>`}</td></tr>`).join("")}
@@ -9043,7 +9044,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const byTip = `Which rule the router credited: DAP = Device Active Protect (its blocks leave no flow record: they are read from each client's DAP rule${s.dap?.since ? `, counted since ${F.dateTime(s.dap.since)}: ${F.count(s.dap.blocks)} this period` : ""}), Admin = a rule of yours, ${blocked ? "Firewalla = block lists and Firewalla's features" : "No Rule = nothing stopped it"}`;
             const periodTip = "The traffic the page shows; nothing is deleted. In the tables, Days = the days a destination was seen, of the days recorded";
             // CLEAR (owner, 28 Nov 2026, D-1180): back to no group picked, right of Period; larger than the other buttons, with a slight glow.
-            const clear = gid ? `<a class="pt-clear" href="${F.href(F.target("patterns", { g: "-" }))}" data-tip="Clear the group: back to the overview of every group (Replace DAP and DAP By Network)">CLEAR</a>` : "";
+            const clear = gid ? `<a class="pt-clear" href="${F.href(F.target("patterns", { g: "-" }))}" data-tip="Clear the group: back to the overview of every group (Own Allow Lists)">CLEAR</a>` : "";
             const controls = `<div class="pt-controls">${tabs}<span data-tip="${F.esc(pickTip)}">${picker}</span><span data-tip="${F.esc(byTip)}">${byPick}</span>${layout}<span class="pt-period-clear"><span data-tip="${F.esc(periodTip)}">${when}</span>${clear}</span></div>`;
             const g = s.group;
             if (!g) return `<div class="status-view patterns-view"><section class="st-box">${controls}
@@ -9112,7 +9113,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                     <ul class="st-summary pt-facts">
                         <li>${F.count(g.devices)} Client${g.devices === 1 ? "" : "s"} (Mfgr(s): ${ptMakers(s.makers, g.devices)})</li>
                         ${s.replace ? `<li>DAP protects: ${F.count(s.replace.dap.covered)} of ${F.count(s.replace.dap.of)}</li>` : ""}
-                        ${s.replace?.on ? `<li>Replace DAP stage: ${PT_STAGE[s.replace.stage] || "Learning"}</li>` : ""}
+                        ${s.replace?.on ? `<li>Own Allow List stage: ${PT_STAGE[s.replace.stage] || "Learning"}</li>` : ""}
                         <li>Destinations collected between: ${ptShortDay(Math.max(period.start, s.recorded_since || 0))} - ${ptShortDay(period.kind === "custom" ? period.end - 1 : Date.now() / 1000)}</li>
                     </ul>
                 </div></section>

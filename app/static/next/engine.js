@@ -1242,7 +1242,7 @@
         "signpost": '<path d="M12 3v18"/><path d="M5 6h11l3 3-3 3H5z"/><path d="M19 14H9l-2 2.5L9 19h10z"/>',   // Routes
         "port-forward": '<circle cx="12" cy="12" r="9"/><path d="M3 12h10M10 9l3 3-3 3"/><path d="M17 8v8"/>',   // Port Forwards
         "pattern-block": '<circle cx="5" cy="6" r="1.5"/><circle cx="12" cy="6" r="1.5"/><circle cx="19" cy="6" r="1.5"/><circle cx="12" cy="16" r="5"/><path d="M8.5 12.5l7 7"/>',   // Blocked Internal Traffic Patterns
-        layers: '<path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',   // Internet Patterns
+        layers: '<path d="M12 3 3 8l9 5 9-5-9-5z"/><path d="M3 12.5l9 5 9-5"/><path d="M3 17l9 5 9-5"/>',   // Group Internet Access
         car: '<path d="M5.5 12l2-5.5h9l2 5.5"/><rect x="3.5" y="12" width="17" height="5" rx="1"/><circle cx="7.5" cy="19" r="1.5"/><circle cx="16.5" cy="19" r="1.5"/><path d="M7 14.5h.01M17 14.5h.01"/>',   // Traffic
         "phone-pulse": '<rect x="6" y="2.5" width="12" height="19" rx="2"/><path d="M8 12h2l1-2.5 2 5 1-2.5h2M11 18.5h2"/>',   // Device Activity
         sliders: '<path d="M4 6h16M4 12h16M4 18h16" opacity=".55"/><circle class="ni-k1" cx="14" cy="6" r="2"/><circle class="ni-k2" cx="10" cy="12" r="2"/><circle class="ni-k3" cx="15" cy="18" r="2"/>',   // Settings (the knobs slide)

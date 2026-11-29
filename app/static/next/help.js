@@ -308,7 +308,7 @@
                 "Open one: its rows (green once the router does them) and Your Firewalla Steps, ✓ as each is seen.",
                 "When every row is green the Need goes. Remove from list puts it back in In-Progress Needs.",
                 "Check Now: reads your target lists again at once (otherwise every 5 minutes)."],
-            "Other Changes Waiting for Setup": ["Allow or Block choices from New Connections Review and Internet Patterns,",
+            "Other Changes Waiting for Setup": ["Allow or Block choices from New Connections Review and Group Internet Access,",
                 "waiting for your Firewalla rules to match. Show Me How or the page they came from gives the steps."],
         },
         radios: {
