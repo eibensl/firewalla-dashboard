@@ -239,8 +239,16 @@
                 const canSilence = c => !(c[0] === "bad" && D.attentionKind(c) === "internet");
                 const silencedLine = healthHiddenKinds.length ? `<details class="st-silenced small"><summary>${healthHidden.length} silenced</summary>
                     ${healthHiddenKinds.map(kind => `<div>${F.esc(kindName(kind))}: ${healthHidden.filter(a => D.attentionKind(a) === kind).map(([, text, target]) => F.go(F.esc(text), target)).join(" · ")} ${btn("plain", "st-unsilence", kind, "Unsilence", "Show these items again")}</div>`).join("")}</details>` : "";
+                // Dual-WAN in Load Balance (D-1190): every connection carries traffic, each with its share;
+                // one of them failing leaves the internet on the others.
+                const shared = Object.values(wans).filter(w => w.load_share !== null && w.load_share !== undefined);
+                const wanName = w => F.esc(w.provider || w.interface), wanUp = w => !!w.carrier && w.ready !== false;
+                const balanced = shared.length < 2 ? null
+                    : shared.every(wanUp) ? `Internet in Load Balance: ${shared.map(w => `${wanName(w)} ${F.count(w.load_share)}%`).join(", ")}`
+                    : shared.some(wanUp) ? `Internet through ${shared.filter(wanUp).map(wanName).join(" and ")} (${shared.filter(w => !wanUp(w)).map(wanName).join(" and ")} failing)`
+                    : "No connection works: the internet is down";
                 const summary = [
-                    reachable ? `Internet reachable through ${F.esc(inUse[1].name)}`
+                    balanced ? balanced : reachable ? `Internet reachable through ${F.esc(inUse[1].name)}`
                         : (() => { const up = Object.values(wans).find(w => w.carrier && w.ready !== false && !w.in_use); return up ? `Internet through ${F.esc(up.provider || up.interface)}${inUse ? ` (${F.esc(inUse[1].name)} failing)` : ""}` : "No connection works: the internet is down"; })(),
                     `${gearOk} of ${gear.length} network devices online`,
                     `${online} of ${devices.length} clients online`
@@ -358,7 +366,9 @@
                         <section class="st-box">
                             <div class="st-head"><h2>Internet</h2>${F.pill(reachable ? "REACHABLE" : "DOWN", reachable ? "good" : "bad")}</div>
                             <div class="gauges">
-                                ${F.gauge("Through", reachable ? F.esc(inUse[1].name) : "Down", reachable ? "reachable" : "no connection", reachable ? 1 : 0, reachable ? "good" : "bad")}
+                                ${shared.length >= 2
+                                    ? (up => F.gauge("Through", up.length === shared.length ? (shared.length === 2 ? "Both" : "All") : up.length ? up.map(wanName).join(" + ") : "Down", up.length === shared.length ? "load balance" : up.length ? "the other failing" : "no connection", up.length ? 1 : 0, up.length === shared.length ? "good" : up.length ? "warn" : "bad"))(shared.filter(wanUp))
+                                    : F.gauge("Through", reachable ? F.esc(inUse[1].name) : "Down", reachable ? "reachable" : "no connection", reachable ? 1 : 0, reachable ? "good" : "bad")}
                                 ${(() => { const ms = F.num(lat.ms); return F.gauge("Latency Now", ms !== null ? String(Math.round(ms)) : "--", "ms", ms !== null ? ms / 200 : 0, ms >= 150 ? "warn" : "", "Time to connect to google.com / cloudflare.com; the arc is full at 200 ms", ms !== null ? Math.round(ms) : null); })()}
                                 ${(() => { const p = pgSent ? pgLost / pgSent * 100 : null; return F.gauge("Pings Lost", p !== null ? p.toFixed(1) : "--", p !== null ? `% of ${F.count(pgSent)}` : "", p !== null ? p / 10 : 0, pg.lossy >= 2 ? "bad" : pg.lossy ? "warn" : "good", "The dashboard's own ping test, last 10 minutes; the arc is full at 10%", p !== null ? Number(p.toFixed(1)) : null); })()}
                                 ${F.gauge("Ping Time", pgMs !== null ? String(Math.round(pgMs)) : "--", "ms, typical", pgMs !== null ? pgMs / 200 : 0, pg.slow >= 2 ? "warn" : "", "Typical ping time, last 10 minutes; the arc is full at 200 ms", pgMs !== null ? Math.round(pgMs) : null)}
@@ -394,7 +404,9 @@
                                     <thead><tr><th></th><th>Total Outage</th><th>Worst Latency</th><th>Worst Packet Loss</th></tr></thead>
                                     <tbody>${wanRows}</tbody>
                                 </table>
-                                <div class="small muted st-wans-note">Latency is measured over the WAN carrying traffic, so a standby WAN shows "not in use"; outage and packet loss come from the router's tests of both.</div>
+                                <div class="small muted st-wans-note">${Object.values(data.internet?.wans || {}).filter(w => w.load_share !== null && w.load_share !== undefined).length >= 2
+                                    ? "Dual-WAN is in Load Balance: latency is measured over each WAN as it carries traffic; outage and packet loss come from the router's tests of both."
+                                    : `Latency is measured over the WAN carrying traffic, so a standby WAN shows "not in use"; outage and packet loss come from the router's tests of both.`}</div>
                                 ${curve}
                                 <div class="st-bar" role="img" aria-label="Health over the last 24 hours">${slots}</div>
                                 <div class="st-axis small muted"><span>24 h ago</span><span>18 h</span><span>12 h</span><span>6 h</span><span>Now</span></div>
