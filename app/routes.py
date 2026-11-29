@@ -182,7 +182,11 @@ def routes_worker():
 def api_routes_page():
     with routes_lock:
         st = routes_load()
-    snap = st["snapshot"]
+    # What the page shows is what the router says now (read every few seconds),
+    # so a change you make shows at once (D-1193: it took 1 to 3 minutes). Only
+    # the change notices and the email wait for two looks a minute apart to
+    # agree. Before the first read: the last record.
+    snap = routes_now() or st["snapshot"]
     sides, groups = access_sides()
     wans = (state.get("internet") or {}).get("wans") or {}
     d = (snap or {}).get("default") or {}

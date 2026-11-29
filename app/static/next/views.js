@@ -3434,7 +3434,7 @@
     views.routes = {
         noFilterBar: true,
         source: () => "/api/routes-page",
-        get every() { return aiThreads.busy ? 3 : 60; },
+        get every() { return aiThreads.busy ? 3 : 10; },   // every 10 s: the page shows what the router says now (D-1193)
         async onAction(action, value) {
             if (action === "rt-ask") { askAbout("route", value, value === "setup" ? "how traffic leaves your network" : "this change"); return null; }
             if (action === "rt-ack") return post("/api/routes/ack", { id: value });
