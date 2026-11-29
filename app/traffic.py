@@ -4136,7 +4136,9 @@ def patterns_rule_warnings(gid, gname):
             add = [l for l in used if l not in have]
             said = ", ".join(used[:6]) + (f" and {len(used) - 6} more" if len(used) > 6 else "")
             whole = f"all of {cloud}, anyone's servers and storage there" if under == cloud else f"anyone's servers and storage under {under}"
-            out.append({"pid": "", "list": tl.get("name"), "wide": w, "lines": add,
+            # key: Keep As Is (owner, 29 Nov 2026, D-1198: T07 and T08 hold Amazon's own published list, with
+            # *.amazonaws.com and *.cloudfront.net on purpose; the warnings kept asking with no way to say so).
+            out.append({"pid": "", "list": tl.get("name"), "wide": w, "lines": add, "key": f"wide|{w}",
                         "after": "Its clients can reach far more than they need until it is narrowed.",
                         "text": f"{tl.get('name') or lid}: {w} lets its clients reach {whole}"
                                 + (f". They used only {said}: put {'that' if len(add) == 1 else 'those'} in its place on the MSP" if add
@@ -4748,7 +4750,10 @@ def patterns_page(gid, view, st):
         rp["in_progress"] = "lockdown" in (st["doing"].get(str(group["id"])) or {})   # I'm Doing This on its allow list: its picks are held
         gid = str(group["id"])
         if rp["on"]:
-            rp["warnings"] = patterns_rule_warnings(gid, group.get("name") or gid)
+            # A wide line you kept as it is no longer warns: it shows as kept, with Undo (D-1198).
+            every, kept = patterns_rule_warnings(gid, group.get("name") or gid), st["acks"].get(gid) or {}
+            rp["warnings"] = [w for w in every if w.get("key") not in kept]
+            rp["kept_wide"] = [{"key": w["key"], "wide": w["wide"], "list": w.get("list")} for w in every if w.get("key") in kept]
             rp["tidy"] = [{"list": tl.get("name"), "lines": lines} for lid, tl in sorted((msp.get("lists") or {}).items())
                           if lid in patterns_own_list_ids(group.get("name") or gid) and (lines := patterns_list_tidy(tl.get("targets")))]
         if rp["stage"] in ("list_in", "watching"):
@@ -4926,7 +4931,9 @@ def patterns_needs_publish(now=None):
         macs = [str(m).upper() for m in g["members"]]
         if patterns_replace_switch(st, gid, patterns_dap_cover(macs)[0])["on"]:
             for w in patterns_rule_warnings(gid, g.get("name") or gid):
-                items.append({"kind": "rule", "group": gid, "group_name": g.get("name"), "pid": w["pid"], "text": w["text"], "after": w.get("after"), "at": now})
+                if w.get("key") not in (st["acks"].get(gid) or {}):   # not a wide line kept as it is (D-1198)
+                    items.append({"kind": "rule", "group": gid, "group_name": g.get("name"), "pid": w["pid"], "text": w["text"], "after": w.get("after"),
+                                  "key": w.get("key"), "at": now})
         since = st["list_in"].get(gid)
         if not since:
             continue
@@ -5281,17 +5288,20 @@ def api_internet_patterns_claude(payload: dict = Body(default={})):
 def api_internet_patterns_tried(payload: dict = Body(default={})):
     """Replace DAP (D-1161): group, dest, action keep (Keep Blocked: it stays
     blocked and stops asking) | unkeep; or key + action ack (a Needs You item
-    you have seen, such as a client offline since its group's block)."""
+    you have seen, such as a client offline since its group's block, or a
+    wide line of its list kept as it is: D-1198) | unack (it asks again)."""
     fields = Fields(payload)
-    gid, action = fields.text("group", 40), fields.choice("action", ("keep", "unkeep", "ack"))
+    gid, action = fields.text("group", 40), fields.choice("action", ("keep", "unkeep", "ack", "unack"))
     dest, key = fields.text("dest", 255), fields.text("key", 200)
     group = patterns_group(gid) if gid else None
-    if not group or group.get("pseudo") or not action or not (dest if action != "ack" else key):
+    if not group or group.get("pseudo") or not action or not (key if action in ("ack", "unack") else dest):
         return {"ok": False, "error": "One of your groups, the destination or item, and what to do are needed"}
     with patterns_lock:
         st = patterns_state()
         if action == "ack":
             st["acks"].setdefault(gid, {})[key] = time.time()
+        elif action == "unack":
+            (st["acks"].get(gid) or {}).pop(key, None)
         elif action == "keep":
             st["tried_keep"].setdefault(gid, {})[dest] = {"at": time.time()}
         else:

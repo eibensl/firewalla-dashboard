@@ -8744,7 +8744,10 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             ${(r.checks || []).map(c => `<tr><td class="${PT_CHECK[c.ok][1]}">${PT_CHECK[c.ok][0]}</td><td class="nowrap"><b>${F.esc(c.title)}</b></td><td class="pt-ready-text">${F.esc(c.text)}</td></tr>`).join("")}
             </tbody></table>`;
         const listed = ["list_in", "watching"].includes(r.stage);
-        const warn = (r.warnings || []).map(w => `<div class="small bad">! ${F.esc(w.text)}. ${F.esc(w.after || "Its clients may be cut off until it is fixed.")}</div>`).join("")
+        // Keep As Is on a wide line you put there on purpose (D-1198): it stops asking, and shows as kept with Undo.
+        const keepWide = (gid, key) => btn("plain", "pt-ack", JSON.stringify([gid, key]), "Keep As Is", "This line is there on purpose (the maker's own published list, for one): it stops asking, here, in Needs You and as the menu's *. Undo stays in this box");
+        const warn = (r.warnings || []).map(w => `<div class="small bad">! ${F.esc(w.text)}. ${F.esc(w.after || "Its clients may be cut off until it is fixed.")}${w.key ? ` ${keepWide(g.id, w.key)}` : ""}</div>`).join("")
+            + ((r.kept_wide || []).length ? `<div class="small muted">Kept as it is, on purpose: ${r.kept_wide.map(x => `<code>${F.esc(x.wide)}</code> ${btn("plain", "pt-ack", JSON.stringify([g.id, x.key, "unack"]), "Undo", "Ask about this line again")}`).join(" · ")}. ${r.kept_wide.length === 1 ? "It lets" : "They let"} its clients reach anyone's servers there.</div>` : "")
             // Lines a wider *. line already covers (D-1173): optional, never a Needs You.
             + (r.tidy || []).map(x => `<div class="small muted">Not needed on ${F.esc(x.list)}: ${x.lines.map(l => `<code>${F.esc(l)}</code>`).join(", ")}. A <code>*.</code> line on it already covers ${x.lines.length === 1 ? "it" : "them"}; taking ${x.lines.length === 1 ? "it" : "them"} out is optional.</div>`).join("");
         if (!listed) return `<section class="st-box">${head}${ptStepper(r.stage)}${warn}
@@ -8892,7 +8895,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const items = needs?.items || [];
         if (!items.length) return "";
         const others = [...new Set(items.filter(x => x.group !== gid).map(x => x.group_name))];
-        const line = x => x.kind === "rule" ? `<li class="bad"><b>${F.esc(x.group_name)}:</b> ! ${F.esc(x.text)}. ${F.esc(x.after || "Its clients may be cut off until it is fixed.")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
+        const line = x => x.kind === "rule" ? `<li class="bad"><b>${F.esc(x.group_name)}:</b> ! ${F.esc(x.text)}. ${F.esc(x.after || "Its clients may be cut off until it is fixed.")} · ${x.key ? btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Keep As Is", "This line is there on purpose: it stops asking. Undo is in the group's Own Allow List box") + " " : ""}${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
             : x.kind === "tried"
             ? `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.dest)}${x.owner ? ` (${F.esc(x.owner)})` : ""} was blocked by its list · ${F.count(x.devices.length)} client${x.devices.length === 1 ? "" : "s"} tried it, first ${F.dateTime(x.at)}${x.wild ? ` · tried by address; reached before as ${F.esc(x.seen_as)}, which ${F.esc(x.wild)} doesn't cover for a try by address: Retain adds the address, or add ${F.esc(x.seen_as)} itself on the MSP` : ""}
                 · ${btn("plain", "pt-retain", JSON.stringify([x.group, [x.dest], true]), "Retain", "Add it to the group's list: a Show Me How appears under Tried But Not Allowed")} ${btn("plain", "pt-keep", JSON.stringify([x.group, x.dest, "keep"]), "Keep Blocked", "It may stay blocked")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
@@ -8940,7 +8943,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         if (action === "pt-keep" || action === "pt-ack") {
             // Keep Blocked / Unkeep a destination its block stopped; Acknowledge a Needs You item.
             const [group, what, act] = JSON.parse(value);
-            const r = await post("/api/internet-patterns/tried", action === "pt-ack" ? { group, key: what, action: "ack" } : { group, dest: what, action: act });
+            const r = await post("/api/internet-patterns/tried", action === "pt-ack" ? { group, key: what, action: act === "unack" ? "unack" : "ack" } : { group, dest: what, action: act });
             if (r && r.ok === false) say(r.error || "That couldn't be saved.");
             return r;
         }
