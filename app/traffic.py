@@ -4023,25 +4023,38 @@ def patterns_reached(macs, names):
         return set(names)   # unsure: keep the plain line (it does no harm)
 
 
-def patterns_list_lines(dests, macs=(), wide=True):
-    """The lines for these destinations (D-1173): addresses and shared-cloud
-    names as they are, "*.<domain>" for a maker's own domain, the plain
-    domain only when one of the clients reached it. wide=False (a list that
-    blocks) keeps every line exact."""
+def patterns_list_split(dests, macs=(), wide=True):
+    """(the lines for these destinations, the ones left out). Lines
+    (D-1173): addresses and shared-cloud names as they are, "*.<domain>"
+    for a maker's own domain, the plain domain only when one of the clients
+    reached it. Left out (owner, 28 Nov 2026, D-1182: G11's list was given
+    googleapis.com, gstatic.com and com.edgesuite.net from DAP's list): a
+    shared cloud's own name, and a name under one that none of the clients
+    ever went to; as a plain line it lets nothing through, and a shared
+    cloud never gets "*.". wide=False (a list that blocks) keeps every
+    line exact."""
     if not wide:
-        return list(dict.fromkeys(dests))
-    exact, wild, plain = [], set(), set()
+        return list(dict.fromkeys(dests)), []
+    exact, cloud, wild, plain = [], [], set(), set()
     for d in dests:
         d = str(d).strip().lower()
         reg = patterns_registered(d)
-        if d.startswith("*.") or not reg or reg in PATTERNS_SHARED_CLOUDS:
+        if reg in PATTERNS_SHARED_CLOUDS and not d.startswith("*."):
+            cloud.append(d)
+        elif d.startswith("*.") or not reg:
             exact.append(d)
-            continue
-        wild.add(reg)
-        if d == reg:
-            plain.add(reg)
-    reached = patterns_reached(macs, plain) if plain else set()
-    return list(dict.fromkeys(sorted(exact) + [f"*.{w}" for w in sorted(wild)] + sorted(plain & reached)))
+        else:
+            wild.add(reg)
+            if d == reg:
+                plain.add(reg)
+    went = patterns_reached(macs, set(cloud) | plain) if macs and (cloud or plain) else set(cloud) | plain
+    keep = [d for d in cloud if d not in PATTERNS_SHARED_CLOUDS and d in went]
+    lines = list(dict.fromkeys(sorted(exact + keep) + [f"*.{w}" for w in sorted(wild)] + sorted(plain & went if macs else set())))
+    return lines, sorted(set(cloud) - set(keep))
+
+
+def patterns_list_lines(dests, macs=(), wide=True):
+    return patterns_list_split(dests, macs, wide)[0]
 
 
 def patterns_reached_under(macs, cloud):
@@ -4290,7 +4303,7 @@ def patterns_list_name(gname, tail):
         return name
 
 
-def patterns_list_way(group, action, lname, wid, lines, rname=None):
+def patterns_list_way(group, action, lname, wid, lines, rname=None, left_out=()):
     """A way through one target list of the group's (made, or its missing
     lines added) and that list's rule on the group: {id, list, steps, exists}.
     The list is T-numbered; the rule keeps the group's name, "G14 TP-Link .20
@@ -4304,13 +4317,16 @@ def patterns_list_way(group, action, lname, wid, lines, rname=None):
     made = time.strftime("%d %b %Y")
     lid, old = by_name.get(lname) or (None, None)
     steps = []
+    # What isn't written as a line, said on the list's step (D-1182).
+    skipped = (f" Left out: {', '.join(left_out)}. A shared cloud's own name, or one no client of the group went to, lets nothing through as a line; "
+               "the servers its clients used are on the list by name.") if left_out else ""
     if old:
         have = {str(t).split(",")[0].strip().lower() for t in old.get("targets") or [] if not str(t).startswith("#")}
         missing = [l for l in lines if not patterns_line_held(l, have)] if action == "allow" else [l for l in lines if l.lower() not in have]
         if missing:
             steps.append({"title": f"Add {len(missing)} line{'s' if len(missing) != 1 else ''} to your list \"{lname}\"",
                           "msp": {"path": ["Target Lists", lname], "fields": [["Targets", "add these lines", "\n".join(missing)]], "lines": missing},
-                          "app": {"note": "Target lists can only be edited on the MSP website."}, "note": "Then Save & Apply.",
+                          "app": {"note": "Target lists can only be edited on the MSP website."}, "note": "Then Save & Apply." + skipped,
                           "picture": "msp-targetlist-edit.jpg", "undo": f"Remove those lines from \"{lname}\".",
                           "watch": {"kind": "list", "name": lname, "lines": missing}})
     else:
@@ -4319,7 +4335,7 @@ def patterns_list_way(group, action, lname, wid, lines, rname=None):
             ["Targets", f"{n} line{'s' if n != 1 else ''}", "\n".join([f"#Made by the dashboard's Internet Patterns, {made}"] + lines)],
             ["Notes", "what it's for", None]], "lines": lines},
             "app": {"note": "Target lists can only be made on the MSP website."},
-            "note": "Then Create.", "picture": "msp-targetlist-create.jpg", "undo": f"Delete the list \"{lname}\" (after its rule).",
+            "note": "Then Create." + skipped, "picture": "msp-targetlist-create.jpg", "undo": f"Delete the list \"{lname}\" (after its rule).",
             "watch": {"kind": "list", "name": lname, "lines": lines}})
     uses = lid and any(r.get("action") == action and r.get("disabled") is not True
                        and (r.get("applies_on") or {}).get("kind") == "group" and str((r.get("applies_on") or {}).get("id")) == gid
@@ -4334,7 +4350,7 @@ def patterns_list_way(group, action, lname, wid, lines, rname=None):
             "note": "Then Create. Direction appears once Matching is set.", "picture": "msp-rule-create.jpg",
             "undo": f"Delete the rule \"{rname}\" On {gname}.",
             "watch": {"kind": "rule", "action": action, "on": ["group", gid], "list": lname}})
-    return {"id": wid, "list": lname, "steps": steps, "exists": bool(old)}
+    return {"id": wid, "list": lname, "steps": steps, "exists": bool(old), "left_out": list(left_out)}
 
 
 def patterns_ways(group, kind, items):
@@ -4345,9 +4361,9 @@ def patterns_ways(group, kind, items):
     on = f"FWG Pro (Router) + {gname}"
     n = len({i["dest"] for i in items})
     sites = f"{n} site{'s' if n != 1 else ''}"
-    lines = patterns_list_lines(sorted({i["dest"] for i in items}), group.get("members") or [], wide=kind != "block")
+    lines, left_out = patterns_list_split(sorted({i["dest"] for i in items}), group.get("members") or [], wide=kind != "block")
     rules = (state.get("policy_rules") or {}).get("rules") or []
-    list_way = lambda action, tail, wid: patterns_list_way(group, action, patterns_list_name(gname, tail), wid, lines, howto_fit([gname], tail=tail))
+    list_way = lambda action, tail, wid: patterns_list_way(group, action, patterns_list_name(gname, tail), wid, lines, howto_fit([gname], tail=tail), left_out)
 
     ways = []
     if kind == "lockdown":
