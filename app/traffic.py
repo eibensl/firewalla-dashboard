@@ -4082,6 +4082,15 @@ def patterns_line_covers(name, lines):
     return name in lines or any(l.startswith("*.") and (name == l[2:] or name.endswith(l[1:])) for l in lines)
 
 
+def patterns_line_for(name, lines):
+    """The line of a list that lets this name through: its exact line, else
+    the longest "*." line over it; "" when none does (D-1197)."""
+    name = str(name or "").lower().lstrip("*.")
+    if name in lines:
+        return name
+    return max((l for l in lines if l.startswith("*.") and (name == l[2:] or name.endswith(l[1:]))), key=len, default="")
+
+
 def patterns_line_held(line, have):
     """Whether a list already holds a line or a wider one."""
     line = str(line).strip().lower()
@@ -4751,8 +4760,20 @@ def patterns_page(gid, view, st):
                             for r in (state.get("policy_rules") or {}).get("rules") or []
                             if r.get("disabled") is not True and r.get("action") == "allow" and (r.get("applies_on") or {}).get("kind") == "group"
                             and str((r.get("applies_on") or {}).get("id")) == gid and (r.get("matching") or {}).get("kind") == "target_list"]
-            rp["tried"] = patterns_tried(gid, rows, macs, retained, st, name_of, patterns_group_list_lines(gid, group.get("name") or gid))
+            lines = patterns_group_list_lines(gid, group.get("name") or gid)
+            rp["tried"] = patterns_tried(gid, rows, macs, retained, st, name_of, lines)
             rp["list_in_at"] = st["list_in"].get(gid)
+            # Each destination against its list as it is today (owner, 29 Nov 2026, D-1197: with the list in, the
+            # tables still told how each past connection got through - No Rule, a rule since removed - not whether
+            # it gets through now): the line that lets it through, or "" (blocked now when tried).
+            for r in result:
+                r["list_line"] = patterns_line_for(r["dest"], lines)
+            own = patterns_own_list_ids(group.get("name") or gid)
+            # since: when its list last changed or went in, whichever is later; a block older than that says
+            # nothing about a destination its list holds now.
+            rp["list"] = {"on": sum(1 for r in result if r["list_line"]), "off": sum(1 for r in result if not r["list_line"]),
+                          "since": max([tl.get("last_updated") or 0 for lid, tl in (msp.get("lists") or {}).items() if lid in own]
+                                       + [st["list_in"].get(gid) or 0]) or None}
         if rp["on"]:
             rp["dap_knew"] = patterns_dap_knew(gid, group.get("name") or "", macs, name_of, retained)
             c = st["claude"].get(gid) or {}
@@ -4789,10 +4810,10 @@ def patterns_dap_knew(gid, gname, macs, name_of, retained):
     lines = patterns_group_list_lines(gid, gname)
     out = []
     for d, ms in allowed.items():
-        # A shared cloud is never put on as "*." (all of it): its own line counts.
         # A whole domain needs its servers too ("*.<it>", which counts for it as well: D-1173); a server name, only itself.
-        on = (d in lines) if d in PATTERNS_SHARED_CLOUDS else patterns_line_covers(d, lines) and (
-            not patterns_whole_domain(d) or patterns_line_covers("x." + d, lines))
+        # A shared cloud the same (D-1197: cloudfront.net read Not On Its List with *.cloudfront.net on T08; the page
+        # never writes "*." on a shared cloud, but one you put there does let it through, and is pointed out as wide).
+        on = patterns_line_covers(d, lines) and (not patterns_whole_domain(d) or patterns_line_covers("x." + d, lines))
         some = not on and (d in lines or any(l.lstrip("*.").endswith("." + d) for l in lines))
         out.append({"dest": d, "devices": sorted({name_of.get(m) or m for m in ms}, key=str.lower), "list": "on" if on else "some" if some else "none",
                     "adding": d in retained})
