@@ -214,13 +214,95 @@ def status_latency_worker():
 # (24 h); the last 15 minutes of single pings stay in memory for the Poor
 # Connection alert. Added 14 Nov 2026.
 # ------------------------------------------------------------
-PING_TARGETS = ("1.1.1.1", "8.8.8.8", "9.9.9.9")
+# Servers a rule on your network blocks (a user's report, 29 Nov 2026,
+# D-1202: a DoH block that lists 1.1.1.1 and 9.9.9.9 by address stopped
+# every ping, so a working line read as losing them all). A server that
+# hasn't answered PING_BLOCKED_AFTER pings in a row while the internet
+# plainly works (the connection-time test to www.google.com and
+# www.cloudflare.com got through in that time, or another ping server
+# answered) is set aside as blocked: it leaves the turns, so its silence
+# counts nowhere, and www.google.com / www.cloudflare.com (ordinary web
+# sites, which answer pings) stand in for it. It is tried once every
+# PING_RECHECK seconds and comes back when it answers. FIREWALLA_PING_TARGETS
+# (addresses, comma-separated) replaces the three standard servers.
+PING_TARGETS = tuple(t.strip() for t in os.environ.get("FIREWALLA_PING_TARGETS", "").split(",") if t.strip()) or ("1.1.1.1", "8.8.8.8", "9.9.9.9")
+PING_STAND_INS = ("www.google.com", "www.cloudflare.com")
+PING_BLOCKED_AFTER = 6     # 6 turns of 15 s: 90 s without one answer
+PING_RECHECK = 600
 PING_EVERY = 5
 PING_TIMEOUT = 2
 PING_LOSS_LIMIT = 0.05    # Poor Connection: more than 5% lost ...
 PING_SLOW_MS = 150        # ... or a typical ping time over 150 ms, on 2 of the 3 servers, for 10 minutes
 ping_recent = deque(maxlen=15 * 60 // PING_EVERY)   # (at, server, ms or None = lost, WAN in use)
-ping_status = {"ok_at": None, "error": None, "started_at": None}
+ping_status = {"ok_at": None, "error": None, "started_at": None,
+               "blocked": {},     # server -> when it was set aside
+               "names": {},       # a stand-in's address -> its name
+               "targets": list(PING_TARGETS)}
+ping_streak = {}      # server -> pings in a row without an answer
+ping_stand_in = {"at": 0, "addresses": []}
+
+
+def ping_stand_ins(now):
+    """The stand-ins' addresses, looked up again each hour."""
+    if now - ping_stand_in["at"] > 3600 or not ping_stand_in["addresses"]:
+        found = []
+        for host in PING_STAND_INS:
+            try:
+                address = socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0]
+            except OSError:
+                continue
+            found.append(address)
+            ping_status["names"][address] = host
+        if found:
+            ping_stand_in.update(at=now, addresses=found)
+    return ping_stand_in["addresses"]
+
+
+def ping_targets(now):
+    """The servers taking turns now: the standard ones not set aside, made up
+    to three with stand-ins (two servers must agree before a connection
+    counts as poor)."""
+    mine = [t for t in PING_TARGETS if t not in ping_status["blocked"]]
+    if len(mine) < len(PING_TARGETS):
+        mine += [a for a in ping_stand_ins(now) if a not in ping_status["blocked"] and a not in mine][:len(PING_TARGETS) - len(mine)]
+    ping_status["targets"] = mine
+    return mine
+
+
+def ping_note_result(target, ms, now):
+    """After a ping: a server silent PING_BLOCKED_AFTER times in a row while
+    the internet works is set aside as blocked."""
+    if ms is not None:
+        ping_streak[target] = 0
+        return
+    ping_streak[target] = ping_streak.get(target, 0) + 1
+    if ping_streak[target] < PING_BLOCKED_AFTER or target in ping_status["blocked"]:
+        return
+    window = now - PING_BLOCKED_AFTER * PING_EVERY * max(1, len(ping_status["targets"]))
+    with status_lock:
+        others = any(r[1] != target and r[2] is not None and r[0] >= window for r in ping_recent)
+    latency_ok = bool(status_latency.get("at")) and status_latency["at"] >= window and not status_latency.get("failed")
+    if others or latency_ok:
+        ping_status["blocked"][target] = now
+        ping_streak[target] = 0
+        print(f"Ping test: {target} hasn't answered {PING_BLOCKED_AFTER} pings while the internet works: set aside as blocked on this network")
+
+
+def ping_recheck(now, seq):
+    """Once every PING_RECHECK seconds, one ping to each server set aside:
+    an answer brings it back. Not recorded."""
+    for target, since in list(ping_status["blocked"].items()):
+        last = ping_status.setdefault("rechecked", {}).get(target, since)
+        if now - last < PING_RECHECK:
+            continue
+        ping_status["rechecked"][target] = now
+        try:
+            if ping_once(target, seq) is not None:
+                ping_status["blocked"].pop(target, None)
+                ping_status["rechecked"].pop(target, None)
+                print(f"Ping test: {target} answers again: back in the turns")
+        except OSError:
+            pass
 
 
 def ping_once(target, seq):
@@ -253,7 +335,13 @@ def ping_worker():
     seq = 0
     while True:
         at = time.time()
-        target = PING_TARGETS[seq % len(PING_TARGETS)]
+        targets = ping_targets(at)
+        if not targets:   # every server and stand-in set aside: try them again later
+            ping_status["error"] = "every ping server is blocked on this network (see FIREWALLA_PING_TARGETS)"
+            ping_recheck(at, seq)
+            time.sleep(60)
+            continue
+        target = targets[seq % len(targets)]
         seq = (seq + 1) % 65536
         wans = (state.get("internet") or {}).get("wans") or {}
         in_use = next((name for name, w in wans.items() if w.get("in_use")), None)
@@ -270,6 +358,8 @@ def ping_worker():
             ping_status["error"] = f"{target}: {type(exc).__name__}: {exc}"
         if ms is not None:
             ping_status["ok_at"] = at
+        ping_note_result(target, ms, at)
+        ping_recheck(at, seq)
         with status_lock:
             ping_recent.append((at, target, ms, in_use))
             if status_history.get("loaded"):
@@ -289,13 +379,16 @@ def ping_summary(seconds=600, now=None):
     wan = rows[-1][3] if rows else None
     rows = [r for r in rows if r[3] == wan]
     servers = {}
-    for target in PING_TARGETS:
+    # The servers taking turns now (a server set aside leaves, with the pings it never answered).
+    for target in ping_status["targets"]:
         mine = [r[2] for r in rows if r[1] == target]
         times = sorted(ms for ms in mine if ms is not None)
         servers[target] = {"sent": len(mine), "lost": sum(ms is None for ms in mine),
                            "loss": (sum(ms is None for ms in mine) / len(mine)) if mine else None,
-                           "ms": times[len(times) // 2] if times else None}
-    return {"wan": wan, "servers": servers, "covered": (now - rows[0][0]) if rows else 0,
+                           "ms": times[len(times) // 2] if times else None,
+                           "name": ping_status["names"].get(target, target)}
+    return {"wan": wan, "servers": servers,
+            "blocked": sorted(ping_status["blocked"]), "blocked_since": min(ping_status["blocked"].values(), default=None), "covered": (now - rows[0][0]) if rows else 0,
             "lossy": sum(1 for s in servers.values() if s["sent"] >= 10 and s["loss"] > PING_LOSS_LIMIT),
             "slow": sum(1 for s in servers.values() if s["ms"] is not None and s["ms"] > PING_SLOW_MS),
             "error": ping_status["error"], "ok_at": ping_status["ok_at"], "off": not NAS_INTERNET_TESTS}

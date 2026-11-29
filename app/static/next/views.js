@@ -310,11 +310,15 @@
                 const pgMs = pgTimes.length ? pgTimes[Math.floor(pgTimes.length / 2)] : null;
                 const pgBad = pg.lossy >= 2 || pg.slow >= 2;
                 const routerLoss = !!(s.wans?.[pg.wan] || {}).loss_now;
+                const listWords = a => a.length < 2 ? (a[0] || "") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
                 const pgNote = pg.off ? "Ping test off for this router: the NAS's pings would measure another internet line. The router's own tests are shown."
                     : !pgSent ? (pg.error ? `Ping test: ${F.esc(pg.error)}` : "Ping test starting…")
                     : pg.lossy >= 2 && !routerLoss ? "Only the dashboard's pings are lost, not the router's: the trouble is probably inside your network (a cable, switch or the NAS)."
                     : routerLoss && !pg.lossy ? "The router's test lost a ping, the dashboard's didn't: normal, nothing to do."
-                    : `Dashboard ping test: ${F.count(pgSent)} pings to 1.1.1.1, 8.8.8.8 and 9.9.9.9 in the last 10 minutes${pg.wan_name ? ` over ${F.esc(pg.wan_name)}` : ""}.`;
+                    : `Dashboard ping test: ${F.count(pgSent)} pings to ${F.esc(listWords(Object.values(pg.servers || {}).map(x => x.name)))} in the last 10 minutes${pg.wan_name ? ` over ${F.esc(pg.wan_name)}` : ""}.`;
+                // Ping servers a rule on this network blocks (D-1202): set aside, not counted as lost.
+                const pgBlocked = (pg.blocked || []).length ? ` ${F.esc(listWords(pg.blocked))} ${pg.blocked.length === 1 ? "doesn't" : "don't"} answer pings from this network while the internet works: a rule blocks ${pg.blocked.length === 1 ? "it" : "them"} (often a DoH block). Set aside, so ${pg.blocked.length === 1 ? "it isn't" : "they aren't"} counted as lost${Object.values(pg.servers || {}).some(x => x.name !== undefined && !/^\d/.test(x.name)) ? "; www.google.com and www.cloudflare.com stand in" : ""}.` : "";
+
 
                 return `<div class="status-view">
                     ${(() => {
@@ -373,7 +377,7 @@
                                 ${(() => { const p = pgSent ? pgLost / pgSent * 100 : null; return F.gauge("Pings Lost", p !== null ? p.toFixed(1) : "--", p !== null ? `% of ${F.count(pgSent)}` : "", p !== null ? p / 10 : 0, pg.lossy >= 2 ? "bad" : pg.lossy ? "warn" : "good", "The dashboard's own ping test, last 10 minutes; the arc is full at 10%", p !== null ? Number(p.toFixed(1)) : null); })()}
                                 ${F.gauge("Ping Time", pgMs !== null ? String(Math.round(pgMs)) : "--", "ms, typical", pgMs !== null ? pgMs / 200 : 0, pg.slow >= 2 ? "warn" : "", "Typical ping time, last 10 minutes; the arc is full at 200 ms", pgMs !== null ? Math.round(pgMs) : null)}
                             </div>
-                            <div class="st-foot small ${pgBad ? "warn" : "muted"}">${pgNote}</div>
+                            <div class="st-foot small ${pgBad ? "warn" : "muted"}">${pgNote}${pgBlocked}</div>
                             <div class="st-foot muted small">The router tests both connections every few seconds: link, ping, name lookup and a web page.</div>
                         </section>
                         <div class="st-wans-col">
