@@ -71,6 +71,12 @@
     function fitToScreen() {
         const scroller = $("canvasScroller");
         if (!scroller) return;
+        // The room the page area has, in page px (the window less the menu,
+        // after the page zoom): the stylesheet lays a page out by it
+        // (html[data-room]; owner, 28 Nov 2026, D-1178: Settings overlapped
+        // in a 1720 px window). A media query can't tell: it doesn't see the zoom.
+        const w = scroller.clientWidth, room = w >= 1580 ? "l" : w >= 1330 ? "m" : w >= 850 ? "s" : "xs";
+        if (document.documentElement.dataset.room !== room) document.documentElement.dataset.room = room;
         const area = scroller.getBoundingClientRect();
         canvas().querySelectorAll("[data-fit-screen]").forEach(el => {
             const top = (el.getBoundingClientRect().top - area.top) / pageZoom() + scroller.scrollTop;
