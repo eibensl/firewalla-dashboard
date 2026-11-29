@@ -3476,7 +3476,7 @@
                     <div class="al-hist-wrap"><table class="cl-table" data-export="rtWans"><thead><tr><th>Connection</th><th>Interface</th><th>Role</th><th>In Use</th><th>Up</th></tr></thead><tbody>${wanRows}</tbody></table></div>
                     <div class="lc-acts">${btn("plain ai", "rt-ask", "setup", "Ask Claude")}</div>${aiItem(null, "route", "setup", "")}</section>
                 <section class="st-box">${head("Route Rules", "send a client, group or network out a chosen connection or VPN")}
-                    ${page.rules.length ? page.rules.map(r => `<div class="small">${F.esc(r.words)}${r.text ? ` <span class="muted">· ${F.esc(r.text)}</span>` : ""}</div>`).join("")
+                    ${page.rules.length ? `<ol class="rt-rules">${page.rules.map(r => `<li>${F.esc(r.words)}${r.text ? ` <span class="muted">· ${F.esc(r.text)}</span>` : ""}</li>`).join("")}</ol>`   /* numbered, a little larger than the notes (owner, 28 Nov 2026, D-1194) */
                         : none("None: every client follows How Traffic Leaves.")}</section>
                 <section class="st-box">${head("VPN Client", "the router connecting out to a VPN service")}
                     ${page.vpn_profiles.length ? `<div class="small"><b>Profiles:</b> ${F.esc(page.vpn_profiles.join(", "))}</div>` : none("No VPN client profiles set up.")}

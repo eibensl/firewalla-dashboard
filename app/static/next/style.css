@@ -2611,6 +2611,10 @@ a.fx-pane:hover { border-color: rgba(120, 220, 255, .6); }
 .fx-state.good { color: #5dffb0; } .fx-state.bad { color: #ff5c7a; }
 /* A connection's share of the load in Load Balance, under its state (D-1190). */
 .fx-state-box { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
+/* Routes: the route rules as a numbered list, a little larger than the small notes (D-1194). */
+.rt-rules { margin: 4px 0 0; padding-left: 26px; font-size: 14px; line-height: 1.5; }
+.rt-rules li { margin: 2px 0; }
+.rt-rules li::marker { color: var(--muted); font-weight: 600; }
 .fx-share { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: #9fe8ff; }
 .fx-wan-grid { display: grid; grid-template-columns: minmax(150px, 210px) minmax(0, 1fr); gap: 14px; align-items: center; }
 .fx-reactor { width: 100%; display: block; }
