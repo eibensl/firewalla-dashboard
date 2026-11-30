@@ -3640,13 +3640,15 @@
             const choices = x => `<div class="lc-acts">${x.choices.map(([v, label]) => btn(x.answer === v ? "pl-act blue" : "plain", "as-answer", JSON.stringify([x.id, v]), F.esc(label))).join("")}
                 ${x.answer ? btn("plain", "as-answer", JSON.stringify([x.id, ""]), "Take Back", "Forget this answer: the question is asked again.") : ""}</div>`;
             const askBox = x => `<article class="lc-item warn"><div class="lc-head"><span class="pl-tag warn">QUESTION</span> <b>${F.esc(x.title)}</b></div>
-                <dl class="lc-facts"><dt>What Was Found</dt><dd>${F.esc(x.text)}</dd></dl>${choices(x)}</article>`;
+                <dl class="lc-facts"><dt>What Was Found</dt><dd>${F.esc(x.text)}</dd>${(x.facts || []).map(([k, v]) => `<dt>${F.esc(k)}</dt><dd>${F.esc(v)}</dd>`).join("")}</dl>${choices(x)}</article>`;
+            // A client's network, IP and MAC beside its answered line too: two network cards of one client share a name (30 Nov 2026).
+            const askFacts = x => (x.facts || []).length ? ` <span class="muted">· ${x.facts.map(([, v]) => F.esc(v)).join(" · ")}</span>` : "";
             const asksBox = `<section class="st-box" id="as-asks"><div class="st-head"><h2>Questions</h2>
                     <span class="small muted">${a.asks.length ? `${F.count(todo.length)} to answer · ${F.count(done.length)} answered` : "none"} · checked ${F.dateTime(a.at)} · looks again every minute</span></div>
                 ${todo.length ? `<div class="small muted">The dashboard can't see everything: each box asks about one thing it found. Your answer sets the level of the clients concerned and is kept.</div>${todo.map(askBox).join("")}`
                     : `<div class="small good">Nothing to answer.</div>`}
                 ${done.length ? `<details class="lc-declined"><summary>Answered <span class="small muted">· ${F.count(done.length)}</span></summary>
-                    ${done.map(x => `<div class="lc-no"><b>${F.esc(x.title)}</b> <span class="muted">· ${F.esc(x.answer_label)} · ${F.dateTime(x.answered_at)}</span>
+                    ${done.map(x => `<div class="lc-no"><b>${F.esc(x.title)}</b>${askFacts(x)} <span class="muted">· ${F.esc(x.answer_label)} · ${F.dateTime(x.answered_at)}</span>
                         <details class="as-change"><summary class="small">Change</summary>${choices(x)}</details></div>`).join("")}</details>` : ""}</section>`;
             // Findings (D-1072, the ones that need no traffic history; owner, 25 Nov 2026: right after
             // Questions): one box per job, as List Check's (D-1062), with Decline (D-1063).

@@ -200,10 +200,12 @@ def assessment_build(st):
     asks, links = {}, []
     others = []   # non-Firewalla gear the questions found or you named, for its picture and Topology
 
-    def ask(qid, kind, title, text):
+    def ask(qid, kind, title, text, facts=None):
+        # facts: [[label, value], ...] that tell this question from another with
+        # the same title (a client with two network cards has one question per card).
         a = answers.get(qid) or {}
         choice = next((c for c in ASSESSMENT_CHOICES[kind] if c[0] == a.get("answer")), None)
-        asks[qid] = {"id": qid, "kind": kind, "title": title, "text": text, "seen": st.setdefault("ask_seen", {}).setdefault(qid, time.time()),
+        asks[qid] = {"id": qid, "kind": kind, "title": title, "text": text, "facts": [f for f in facts or [] if f[1]], "seen": st.setdefault("ask_seen", {}).setdefault(qid, time.time()),
                      "choices": [[c[0], c[1]] for c in ASSESSMENT_CHOICES[kind]],
                      "answer": choice[0] if choice else None, "answer_label": choice[1] if choice else None,
                      "answered_at": a.get("at") if choice else None}
@@ -299,7 +301,8 @@ def assessment_build(st):
             # under Answered) while the client is offline too.
             qid = f"client|{mac}"
             choice = ask(qid, "unplaced", f"How Is {row['name']} Connected?",
-                         "It is online, but no Firewalla access point or switch reports it." + (" The switches see it on more than one port." if mac in ambiguous else ""))
+                         "It is online, but no Firewalla access point or switch reports it." + (" The switches see it on more than one port." if mac in ambiguous else ""),
+                         [["Network", f"{network} (VLAN {vlan})" if network and vlan else network], ["IP Address", d.get("ip")], ["MAC Address", mac]])
             row.update(level=choice[2] if choice else "Ask", why=(f"{choice[1]} (your answer)" if choice else "Not reported by any Firewalla access point or switch"), ask=qid)
         else:
             row.update(level="Not Seen Yet", why="Offline, and not seen on Firewalla gear since this check started")
