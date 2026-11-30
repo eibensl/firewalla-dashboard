@@ -1281,7 +1281,96 @@ def open_unused_local(now):
                 r["clients"][str(mac).upper()] = max(r["clients"].get(str(mac).upper(), 0), last or 0)
                 cp = r.setdefault("cp", {}).setdefault(str(mac).upper(), {})
                 cp[label] = max(cp.get(label, 0), last or 0)
+            # Who started it (D-1204): an Allowed Devices entry works both
+            # ways, and Unused Openings shows each way on its own.
+            way = r.setdefault("ways", {}).setdefault((str(src).upper(), str(dst).upper()), {})
+            way[label] = max(way.get(label, 0), last or 0)
     return out, first or now
+
+
+def open_unused_directions(r, on, other, used, cut, sides):
+    """An Allowed Devices entry's two ways (D-1204, owner 29 Nov 2026): from
+    the On side to the Matching side and back, each with when it was last
+    started that way and the ports used in the last 30 days."""
+    on_set, other_set = set(on), set(other)
+    name = lambda obj, ms: (obj or {}).get("name") or ", ".join(sides[m]["name"] for m in ms[:2] if m in sides) or "--"
+    a, b = name(r.get("applies_on"), on), name(r.get("matching"), other)
+    out = []
+    for frm, to, src, dst in ((a, b, on_set, other_set), (b, a, other_set, on_set)):
+        last, ports = 0, set()
+        for (s, d), labels in (used.get("ways") or {}).items():
+            if s in src and d in dst and s != d:
+                for label, t in labels.items():
+                    last = max(last, t)
+                    if t >= cut:
+                        ports.add(label)
+        out.append({"from": frm, "to": to, "last": last or None, "ports": sorted(ports),
+                    "starters": sorted(src), "answerers": sorted(dst)})
+    return out
+
+
+def open_unused_one_way_steps(row, sides):
+    """Make It One Way (D-1204): an Allowed Devices entry used only one way
+    becomes an allow on the ports used, that way only. Groups can't be a
+    rule's target, so the other side's addresses go on a target list of the
+    starting side's own (T## = its G number), then the entry comes out."""
+    way = row["dirs"][row["used_way"]]
+    rule = next((x for x in (state.get("policy_rules") or {}).get("rules") or [] if str(x.get("pid")) == str(row["pid"])), {}) or {}
+    start_obj = rule.get("applies_on") if row["used_way"] == 0 else rule.get("matching")
+    start_name = way["from"]
+    # A client inside a group can't be picked on On by itself: its group then.
+    on_name, on_note = start_name, ""
+    if (start_obj or {}).get("kind") == "device":
+        mac = str(start_obj.get("id") or "").upper()
+        grp = (sides.get(mac) or {}).get("groups") or []
+        if grp:
+            g = (access_sides()[1].get(grp[0]) or {}).get("name") or "its group"
+            on_name, on_note = g, f" ({start_name} is in {g}, and a client in a group can't be picked on its own: this opens it for all of {g})"
+    by_proto = {}
+    for label in way["ports"]:
+        proto, _, port = str(label).partition(" ")
+        if proto.lower() in ("tcp", "udp") and port[:1].isdigit():
+            by_proto.setdefault(proto.lower(), set()).add(port)
+    lines, unreserved = [], []
+    for mac in way["answerers"]:
+        s = sides.get(mac)
+        if not s:
+            continue
+        reserved = howto_reserved(mac)
+        if not reserved:
+            unreserved.append(s["name"])
+        for ip in dict.fromkeys(reserved or [ip for ip in (s.get("ips") or [s.get("ip")]) if ip]):
+            for proto, ports in sorted(by_proto.items()):
+                lines.append(f"{ip},{proto}:{','.join(sorted(ports, key=lambda p: int(p.split('-')[0])))}")
+            if not by_proto:
+                lines.append(ip)
+    # The starting side's own list on an allow rule, if it has one.
+    prefix = howto_group_list_prefix(on_name)
+    own = None
+    for x in (state.get("policy_rules") or {}).get("rules") or []:
+        lst = x.get("matching") or {}
+        if x.get("action") == "allow" and x.get("disabled") is not True and lst.get("kind") == "target_list" \
+                and str(lst.get("id") or "").startswith("TL-") and (x.get("applies_on") or {}).get("name") == on_name:
+            nm = (msp["lists"].get(str(lst.get("id"))) or {}).get("name") or lst.get("name") or ""
+            if not prefix or nm.startswith(prefix):
+                own = (nm, x.get("pid"), access_rule_text(x))
+                break
+    ports_words = ", ".join(way["ports"]) or "the ports used"
+    steps = []
+    if own:
+        steps.append(f"MSP › Target Lists › \"{own[0]}\" (rule #{own[1]} {own[2]} uses it): add these lines: {' · '.join(lines)} › Save & Apply")
+    else:
+        list_name = howto_fit([howto_short_name(on_name), howto_short_name(way["to"])], joiner=" to ", prefix=prefix)
+        steps.append(f"MSP › Target Lists › Create Target List: List Name \"{list_name}\", Category Private, Targets: {' · '.join(lines)} › Save & Apply")
+        steps.append(f"MSP › Rules › Create Rule: Name \"{howto_list_rule_name(on_name, list_name)}\", Action Allow, Matching Target List \"{list_name}\", On {on_name}{on_note}, Schedule Always › Create")
+    if unreserved:
+        steps.append(f"Give {', '.join(unreserved)} a reserved address first (Firewalla app › Devices › the device › Reserved IP), so the list's lines stay right")
+    other = row["allowed"].split("↔")[-1].strip()
+    steps.append(f"Firewalla app › {row['where']} › Allowed Devices › press and hold {other} › Delete (MSP: {row['where']} › Allowed Devices, untick {other} › Save)")
+    steps.append(f"{start_name} then still reaches {way['to']} on {ports_words}; {way['to']} can no longer start connections to {start_name}, "
+                 f"and every other port between them is closed (VqLAN and Isolation keep them apart again)")
+    undo = ["Add the entry back to Allowed Devices", "Take the lines added above off the list (or delete the list and its rule if it was made for this)"]
+    return steps, undo
 
 
 def open_unused_is_local(r):
@@ -1422,15 +1511,31 @@ def open_unused_rows(now=None):
             state_ = "Partly Used"
         else:
             state_ = None   # every port it grants is in use
+        # An Allowed Devices entry, each way on its own (D-1204): used only
+        # one way, it can become an allow that way on the ports used.
+        dirs = used_way = None
+        if r.get("purpose") == "ap_allow" and local:
+            dirs = open_unused_directions(r, on, other, used, cut, sides)
+            if not by_router and recent:
+                ways = [i for i, w in enumerate(dirs) if w["ports"]]
+                if len(ways) == 1:
+                    state_, used_way = "One Way Used", ways[0]
+        # A rule younger than 30 days isn't judged yet (D-1204, owner 29 Nov
+        # 2026: two Allowed Devices entries made that day read Unused, Never).
+        made = r.get("created_at") or 0
+        judge_at = made + OPEN_UNUSED_DAYS * 86400 if made > cut else None
+        if state_ and judge_at:
+            state_ = "New"
         if state_:
             ports_rows.append({"id": f"r|{pid}", "pid": pid, "kind": kind, "rule": text, "where": where, "allowed": allowed,
                                "grants": grants, "used": recent, "unused": unused if exact else (["every other port"] if recent else ["all"]), "state": state_, "last": used["last"] or None,
-                               "since": since, "sig": sig, "ap_allow": r.get("purpose") == "ap_allow",
-                               "grid": open_unused_grid(r, on, used, exact, sides, cut) if local and exact and not by_router and r.get("purpose") != "ap_allow" else None})
+                               "since": since, "sig": sig, "ap_allow": r.get("purpose") == "ap_allow", "dirs": dirs, "used_way": used_way,
+                               "made": made or None, "judge_at": judge_at,
+                               "grid": open_unused_grid(r, on, used, exact, sides, cut) if local and exact and not by_router and r.get("purpose") != "ap_allow" and not judge_at else None})
         # Clients: devices the rule covers on its own side, and for an
         # Allowed Devices entry both sides (it works both ways).
         covered = on + (other if r.get("purpose") == "ap_allow" else [])
-        if by_router or (len(covered) < 2 and not other and local):
+        if by_router or judge_at or (len(covered) < 2 and not other and local):
             continue
         # A rule for every device has no client to take off (owner, 20 Nov
         # 2026: three such internet rules listed every device).
@@ -1528,6 +1633,8 @@ def open_unused_steps(row, sides):
                      f"or (2) change rule #{pid} ({row['rule']}) to name clients instead of the whole group, leaving {row['client']} out",
                      "Check its other access afterwards with the Access Test"], [f"Put {row['client']} back as it was"])
         return ([f"MSP › Rules › #{pid} {row['rule']}: delete it (it names only this client)"], [f"Create rule #{pid} again"])
+    if row.get("ap_allow") and row["state"] == "One Way Used":
+        return open_unused_one_way_steps(row, sides)
     if row.get("ap_allow"):
         return ([f"Firewalla app › {row['rule'].split(':')[0].replace('Allowed Devices of ', '')} › Allowed Devices › press and hold the entry › Delete",
                  "Only these clients lose this access: VqLAN and Isolation keep them apart again"], ["Add the entry back to Allowed Devices"])
@@ -1547,10 +1654,13 @@ def api_open_unused_act(payload: dict = Body(default={})):
     row = next((x for x in rows["ports"] + rows["clients"] if x["id"] == rid), None)
     if not row:
         return {"ok": False, "error": "That row is gone."}
+    if row.get("state") == "New":
+        return {"ok": False, "error": "This rule is newer than 30 days: it is judged once it has had 30 days to be used."}
     sides, _ = access_sides()
     steps, undo = open_unused_steps(row, sides)
     from policy import policy_data, policy_flow_new, policy_lock, policy_message, policy_state_load, policy_state_save
-    verb = "Take It Off" if rid.startswith("c|") else "Narrow It" if row["state"] == "Partly Used" and row.get("used") else "Close It"
+    verb = ("Take It Off" if rid.startswith("c|") else "Make It One Way" if row["state"] == "One Way Used"
+            else "Narrow It" if row["state"] == "Partly Used" and row.get("used") else "Close It")
     title = f"{verb}: {row.get('client') + ' · ' if row.get('client') else ''}{row['rule']}"
     now = time.time()
     with policy_lock:
@@ -1562,13 +1672,15 @@ def api_open_unused_act(payload: dict = Body(default={})):
         macs = [row["mac"]] if row.get("mac") else open_unused_members((next((x for x in (state.get("policy_rules") or {}).get("rules") or []
                                                                                 if str(x.get("pid")) == str(row.get("pid"))), {}) or {}).get("applies_on"), sides)
         exact = open_unused_grants(next((x for x in (state.get("policy_rules") or {}).get("rules") or [] if str(x.get("pid")) == str(row.get("pid"))), {}) or {})[1]
-        howto = open_unused_howto(row.get("pid"), macs, sorted(exact) if exact else None) if row.get("pid") and verb != "Narrow It" else None
+        howto = open_unused_howto(row.get("pid"), macs, sorted(exact) if exact else None) if row.get("pid") and verb not in ("Narrow It", "Make It One Way") else None
         fid = policy_flow_new(st, "rule", [key], [key], title, now, steps=steps, undo=undo, howto=howto,
                               rule={"id": rid, "pid": row.get("pid"), "sig": row["sig"], "mac": row.get("mac"), "verb": verb,
                                     "what": row.get("client") or row["allowed"], "grants": row["grants"], "kind": row["kind"]})
         st["decisions"][key] = {"intent": "block", "at": now, "label": title, "kind": "chose", "status": "review", "status_at": now, "flow": fid,
                                 "rule": {"rule": row["rule"], "what": row.get("client") or row["allowed"], "grants": row["grants"],
-                                         "act": f"Narrow to {', '.join(row['used'])}" if verb == "Narrow It" else verb.replace(" It", "")}}
+                                         "act": f"Narrow to {', '.join(row['used'])}" if verb == "Narrow It"
+                                                else f"One way: {row['dirs'][row['used_way']]['from']} → {row['dirs'][row['used_way']]['to']}, {', '.join(row['dirs'][row['used_way']]['ports'])}" if verb == "Make It One Way"
+                                                else verb.replace(" It", "")}}
         policy_message(st, now, f"{title}: moved to Policy › Review. Show Me How there walks you through it.")
         policy_state_save(st)
         policy_data(fresh=True)
@@ -1609,7 +1721,11 @@ def open_unused_howto(pid, macs, labels):
 
 
 def open_unused_howto_for(x):
-    """The request for an item made before D-921 (its rule facts)."""
+    """The request for an item made before D-921 (its rule facts). None for
+    Make It One Way (D-1204): the entry still allows what its request would
+    ask, so it would read done at once; it is done when the entry is gone."""
+    if x.get("verb") == "Make It One Way":
+        return None
     r = next((y for y in (state.get("policy_rules") or {}).get("rules") or [] if str(y.get("pid")) == str(x.get("pid"))), None)
     if not r:
         return None

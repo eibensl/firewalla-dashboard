@@ -4654,7 +4654,7 @@
     // until its rule changes (▸ kept, Undo).
     const ouTab = { ports: "All", clients: "All" };
     const ouShowKept = new Set();
-    const OU_TONE = { Local: "new", Internet: "good", "Port Forward": "bad", Unused: "warn", "Partly Used": "muted", Never: "warn", "Not Lately": "muted" };
+    const OU_TONE = { Local: "new", Internet: "good", "Port Forward": "bad", Unused: "warn", "Partly Used": "muted", "One Way Used": "warn", New: "muted", Never: "warn", "Not Lately": "muted" };
     function ouTables() {
         const d = rgFetch("/api/open-unused");
         if (!d) return `<section class="st-box"><div class="st-head"><h2>Unused Openings</h2></div><div class="small muted"><span class="ai-spin"></span> Looking at what your rules allow and what used it…</div></section>`;
@@ -4662,7 +4662,8 @@
         const tag = t => `<span class="pl-tag ${OU_TONE[t] || "muted"}">${F.esc(t)}</span>`;
         const last = r => r.last ? F.dateTime(r.last) : `<span class="warn">never seen</span>`;
         const tabs = (which, names, list, field) => `<span class="at-seg">${names.map(t => `<button type="button" class="${ouTab[which] === t ? "on" : ""}" data-view-action="ou-tab" data-value="${F.esc(which + "|" + t)}">${t} (${t === "All" ? list.length : list.filter(r => r[field] === t).length})</button>`).join("")}</span>`;
-        const acts = (r, verb) => r.in_policy ? `<span class="small">In New Connections Review › ${F.go(F.esc(r.in_policy) + " →", F.target("policy", { at: r.in_policy === "Review" ? "pl-review" : r.in_policy === "Pending Action" ? "pl-action" : "pl-confirm" }))}</span>` : `${btn("pl-act", "ou-act", r.id, verb, r.grid ? "Choose what each client keeps, port by port; then it goes to Policy › Review, one item per choice." : verb === "Narrow It" ? "To Policy › Review: limit it to the ports used. Show Me How walks you through it." : "To Policy › Review: take this access away. Show Me How walks you through it, with what else it changes.")}${btn("pl-act", "ou-keep", r.id, "Keep Open", "Keep it: hidden here until the rule changes (Undo under ▸ kept).")}`;
+        // A rule younger than 30 days isn't judged yet (D-1204).
+        const acts = (r, verb) => r.state === "New" ? `<span class="small muted">Judged from ${F.dateTime(r.judge_at)}</span>` : r.in_policy ? `<span class="small">In New Connections Review › ${F.go(F.esc(r.in_policy) + " →", F.target("policy", { at: r.in_policy === "Review" ? "pl-review" : r.in_policy === "Pending Action" ? "pl-action" : "pl-confirm" }))}</span>` : `${btn("pl-act", "ou-act", r.id, verb, r.grid ? "Choose what each client keeps, port by port; then it goes to Policy › Review, one item per choice." : verb === "Narrow It" ? "To Policy › Review: limit it to the ports used. Show Me How walks you through it." : verb === "Make It One Way" ? "To Policy › Review: allow only the way it is used, on the ports used, then delete the Allowed Devices entry. Show Me How walks you through it." : "To Policy › Review: take this access away. Show Me How walks you through it, with what else it changes.")}${btn("pl-act", "ou-keep", r.id, "Keep Open", "Keep it: hidden here until the rule changes (Undo under ▸ kept).")}`;
         const kept = which => {
             const list = d.kept.filter(r => (which === "ports") === !r.id.startsWith("c|"));
             if (!list.length) return "";
@@ -4672,26 +4673,31 @@
         const ports = d.ports.filter(r => ouTab.ports === "All" || r.kind === ouTab.ports);
         const clients = d.clients.filter(r => ouTab.clients === "All" || r.state === ouTab.clients);
         const since = r => r.since && Date.now() / 1000 - r.since < d.days * 86400 ? ` <span class="small muted">(watched since ${F.dateTime(r.since)})</span>` : "";
-        const t1 = ports.map(r => `<tr data-row-id="${F.esc(r.id)}"><td data-sort="${F.esc(r.kind)}">${tag(r.kind)}</td>
+        // An Allowed Devices entry (D-1204): said so, and each way on its own.
+        const apTag = r => r.ap_allow ? `<div><span class="pl-tag muted" data-tip="${F.esc("From a group's Allowed Devices list: it opens every port, both ways, and can't be narrowed. Used one way only, it can become an allow that way, on the ports used.")}">Allowed Devices · both ways</span></div>` : "";
+        const ways = r => (r.dirs || []).map(w => `<div class="small${w.ports.length ? "" : " muted"}">${F.esc(w.from)} → ${F.esc(w.to)}: ${w.ports.length ? F.esc(w.ports.join(", ")) : `<span class="warn">none</span>`}${w.last ? ` · last ${F.dateTime(w.last)}` : " · never seen"}</div>`).join("");
+        const t1 = ports.map(r => `<tr data-row-id="${F.esc(r.id)}"><td data-sort="${F.esc(r.kind)}">${tag(r.kind)}${apTag(r)}</td>
             <td><b>${r.pid ? `<a class="rule-link" href="#" data-rule="${F.esc(r.pid)}">${F.esc(r.rule)}</a>` : F.esc(r.rule)}</b><div class="small muted">${F.esc(r.where)}</div></td>
-            <td>${F.esc(r.allowed)}</td><td>${F.esc(r.grants)}</td><td>${r.used.length ? F.esc(r.used.join(", ")) : `<span class="warn">none</span>`}</td>
-            <td data-sort="${F.esc(r.state)}">${tag(r.state)}<div class="small muted">${F.esc((r.unused || []).join(", "))}</div></td>
+            <td>${F.esc(r.allowed)}</td><td>${F.esc(r.grants)}</td><td>${r.dirs ? ways(r) : r.used.length ? F.esc(r.used.join(", ")) : `<span class="warn">none</span>`}</td>
+            <td data-sort="${F.esc(r.state)}">${tag(r.state)}<div class="small muted">${r.state === "New" ? `made ${F.dateTime(r.made)}` : r.state === "One Way Used" ? `${F.esc(r.dirs[1 - r.used_way].from)} → ${F.esc(r.dirs[1 - r.used_way].to)} never` : F.esc((r.unused || []).join(", "))}</div></td>
             <td data-sort="${r.last || 0}">${last(r)}${r.last ? "" : since(r)}</td>
-            <td class="ou-acts">${acts(r, r.state === "Partly Used" && r.used.length ? "Narrow It" : "Close It")}</td></tr>`).join("");
+            <td class="ou-acts">${acts(r, r.state === "One Way Used" ? "Make It One Way" : r.state === "Partly Used" && r.used.length ? "Narrow It" : "Close It")}</td></tr>`).join("");
         const t2 = clients.map(r => `<tr data-row-id="${F.esc(r.id)}"><td><b><a href="#" data-client="${F.esc(r.mac)}">${F.esc(r.client)}</a></b></td><td>${F.esc(r.how)}</td>
             <td><a class="rule-link" href="#" data-rule="${F.esc(r.pid)}">${F.esc(r.rule)}</a></td><td>${F.esc(r.grants)}</td>
             <td data-sort="${F.esc(r.state)}">${tag(r.state === "Never" ? "Never" : "Not Lately")}</td>
             <td data-sort="${r.last || 0}">${last(r)}${r.last ? "" : since(r)}</td><td class="muted">${F.esc(r.others)}</td>
             <td class="ou-acts">${acts(r, r.how === "the rule names this client" ? "Close It" : "Take It Off")}</td></tr>`).join("");
-        const unusedN = d.ports.filter(r => r.state === "Unused").length;
+        const nOf = st => d.ports.filter(r => r.state === st).length;
+        const counts = [["Unused", "unused"], ["Partly Used", "partly used"], ["One Way Used", "used one way"], ["New", "new, not judged yet"]]
+            .filter(([st]) => nOf(st)).map(([st, w]) => `${nOf(st)} ${w}`).join(" · ");
         // Until 30 days are recorded, "unused" means "not since then" (owner, 20 Nov 2026).
         const days = t => Math.floor((Date.now() / 1000 - t) / 86400);
         const short = [days(d.local_since) < d.days ? `between your clients since ${F.dateTime(d.local_since)} (${days(d.local_since)} day${days(d.local_since) === 1 ? "" : "s"})` : "",
             days(d.internet_since) < d.days ? `internet rules and port forwards since ${F.dateTime(d.internet_since)} (${days(d.internet_since)} day${days(d.internet_since) === 1 ? "" : "s"})` : ""].filter(Boolean);
         const early = short.length ? `<div class="small warn">Not yet ${d.days} days recorded: use is known ${short.join(", and ")}. Until then "unused" means not used since then.</div>` : "";
         return `<section class="st-box" id="ou-ports"><div class="st-head"><h2>Unused Openings · Ports</h2>${tabs("ports", ["All", "Local", "Internet", "Port Forward"], d.ports, "kind")}
-                <span class="pl-sec-count small muted">${d.ports.length} rule${d.ports.length === 1 ? "" : "s"} · ${unusedN} unused · ${d.ports.length - unusedN} partly used</span></div>
-            <div class="small muted pl-sec-sub">Rules that grant ports nothing has used in ${d.days} days · Unused: close it · Partly Used: narrow it to what is used. Used = traffic the router credited to the rule.${d.same_network ? ` ${d.same_network} rule${d.same_network === 1 ? " isn't" : "s aren't"} checked: their clients share a network, so the router never sees their traffic.` : ""}</div>${early}
+                <span class="pl-sec-count small muted">${d.ports.length} rule${d.ports.length === 1 ? "" : "s"}${counts ? ` · ${counts}` : ""}</span></div>
+            <div class="small muted pl-sec-sub">Rules that grant ports nothing has used in ${d.days} days · Unused: close it · Partly Used: narrow it to what is used · One Way Used (Allowed Devices): allow only that way · New: made less than ${d.days} days ago, judged once it has had ${d.days} days. Used = traffic the router credited to the rule.${d.same_network ? ` ${d.same_network} rule${d.same_network === 1 ? " isn't" : "s aren't"} checked: their clients share a network, so the router never sees their traffic.` : ""}</div>${early}
             ${t1 ? `<div class="cl-scroll" data-keep-scroll="ou-ports" data-fit-screen="18"><table class="cl-table"><thead><tr><th>Kind</th><th>The Rule</th><th>Allowed</th><th>Grants</th><th>Used</th><th>Never Used</th><th>Last Used</th><th>Action</th></tr></thead><tbody>${t1}</tbody></table></div>` : `<div class="muted lt-empty">Nothing here: every rule's ports are in use.</div>`}
             ${kept("ports")}</section>
             <section class="st-box" id="ou-clients"><div class="st-head"><h2>Unused Openings · Clients</h2>${tabs("clients", ["All", "Never", "Not Lately"], d.clients, "state")}

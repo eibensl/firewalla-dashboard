@@ -2349,13 +2349,21 @@ def policy_rule_plan(f):
     if str(x.get("id", "")).startswith("f|"):
         step = {"title": steps[0] if steps else "Delete the port forward", "note": " · ".join(steps[1:]), "undo": undo[0] if undo else ""}
         fix = {"id": "forward", "title": "Delete the port forward", "work": "Change 1 port forward", "detail": x.get("what") or ""}
+        fix_steps = [step]
+    elif x.get("verb") == "Make It One Way" and len(steps) > 1:
+        # An Allowed Devices entry used one way only (D-1204): each line a
+        # step of its own; the last line says what it changes.
+        fix_steps = [{"title": t, "note": steps[-1] if i == len(steps) - 2 else "", "undo": " · ".join(undo) if i == len(steps) - 2 else ""}
+                     for i, t in enumerate(steps[:-1])]
+        fix = {"id": "one-way", "title": "Allow it one way, then delete the Allowed Devices entry", "work": f"{len(fix_steps)} steps", "detail": x.get("grants") or ""}
     else:
         r = policy_rule_for_pid(x.get("pid")) or {}
         name = access_rule_text(r) if r else str(x.get("what") or "the rule")
         step = {"title": f"Delete (or pause) rule #{x.get('pid')} {name}", "msp": {"path": ["Rules", name], "fields": [["Rule", name, None], ["Then", "Delete, or Pause it first to try", None]]},
                 "note": " · ".join(steps[1:]) or "What it allowed is then decided by your other rules.", "picture": "msp-rule-details.jpg", "undo": undo[0] if undo else ""}
         fix = {"id": "delete-rule", "title": "Delete the rule", "work": "Change 1 rule", "detail": x.get("grants") or ""}
-    fix.update(offer=True, steps=[step], result={"ok": 1, "of": 1, "also_count": 0, "missed": [], "impacts": []})
+        fix_steps = [step]
+    fix.update(offer=True, steps=fix_steps, result={"ok": 1, "of": 1, "also_count": 0, "missed": [], "impacts": []})
     return {"act": "block", "words": "", "both": False, "directions": [{
         "label": "A → B", "a": [{"name": str(x.get("what") or "")}], "b": [{"name": str(x.get("grants") or "")}], "pairs": 1, "cut": False, "today": [], "need": 1,
         "done": False, "units": [], "extra": [], "extra_count": 0, "fixes": [fix], "impacts": [], "clean": True, "exact": True}]}
