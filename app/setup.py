@@ -549,7 +549,7 @@ def api_setup_checks():
     if not up:
         return {"checks": checks}
     try:
-        system = router_system()
+        system, _ = router_system()   # the data and when it was read
     except Exception:
         system = {}
     policy = system.get("policy") if isinstance(system.get("policy"), dict) else {}

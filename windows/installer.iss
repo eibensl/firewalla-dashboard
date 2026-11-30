@@ -94,6 +94,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 WelcomeLabel1=Install the Firewalla Dashboard
 WelcomeLabel2=A dashboard for your home network behind a Firewalla router. It runs on this PC in the background whenever the PC is on, and you open it in your web browser.%n%nIt only reads your router: it never changes its rules, devices or settings.%n%nIt is free for your own personal use, and you may change it, but it may not be sold or used to make money without the author's permission. It was written by and belongs to Stacy Eiben, and comes as is, with no warranty (the licence is on the next page). It is not made, supported or endorsed by Firewalla Inc.
 FinishedHeadingLabel=The Firewalla Dashboard is installed
+SelectDirLabel3=The program is installed in the folder below.
+SelectDirBrowseLabel=Click Next, or Browse to choose another folder. Only the program goes there: your settings, keys and history are always kept in this PC's ProgramData folder (normally C:\ProgramData\Firewalla Dashboard), so allow a few GB on that drive.
 
 [InstallDelete]
 ; An update replaces the whole program, so no file of an older version stays
@@ -395,6 +397,16 @@ var
 begin
   WasInstalled := ServiceInstalled;
   ReadWindowsEnv;
+  { An update skips the folder page (it updates the copy where it is): say so. }
+  if WasInstalled then begin
+    WizardForm.WelcomeLabel1.Caption := 'Update the Firewalla Dashboard';
+    WizardForm.WelcomeLabel2.Caption := 'The dashboard is already installed on this PC, in ' + WizardDirValue + '.' + #13#10#13#10 +
+      'This updates that copy where it is. Your settings, keys and history are kept, and you can change who may ' +
+      'open it and the port on the next pages.' + #13#10#13#10 +
+      'To move it to another folder instead, cancel, uninstall it (keep your settings when asked) and install it again.' + #13#10#13#10 +
+      'It is free for your own personal use and belongs to its author, Stacy Eiben; it comes as is, with no warranty ' +
+      '(the licence is on the next page).';
+  end;
 
   Need :=
     'A Firewalla router (Gold or Purple series) in Router mode, and the Firewalla app on your phone, ' +
