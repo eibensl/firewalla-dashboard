@@ -4482,9 +4482,17 @@
         if (m.kind === "local_networks") return "local networks";
         return m.label || id || "--";
     }
+    // grWhat as HTML: a target list's or group's name shows its lines or
+    // members on hover (D-1207).
+    function grWhatHtml(r, lists, names) {
+        const m = r.matching || {}, id = String(m.id || r.target || "");
+        if (m.kind === "target_list" && lists[id]?.name) return hn(lists[id].name);
+        if (m.kind === "group" && m.name) return `group ${hn(m.name)}`;
+        return F.esc(grWhat(r, lists, names));
+    }
     const grWord = r => r.action === "allow" ? "Allow" : r.action === "block" ? "Block" : String(r.action || "").replace(/^./, c => c.toUpperCase());
     const grDir = r => ({ outbound: "out", inbound: "in", bidirection: "both ways" }[r.direction] || r.direction || "");
-    const grRule = (r, lists, names, extra) => `<a class="rule-link ${r.action === "allow" ? "good" : r.action === "block" ? "bad" : "muted"}" href="#" data-rule="${F.esc(r.pid)}">${F.esc(grWord(r) + " " + grWhat(r, lists, names))}</a>`
+    const grRule = (r, lists, names, extra) => `<a class="rule-link ${r.action === "allow" ? "good" : r.action === "block" ? "bad" : "muted"}" href="#" data-rule="${F.esc(r.pid)}">${F.esc(grWord(r))} ${grWhatHtml(r, lists, names)}</a>`
         + ` <span class="muted">· ${F.esc(grDir(r))}${extra ? " · " + extra : ""}${r.active === false ? " · paused" : ""}</span>`;
     // Do two rules certainly cover the same thing? (A domain and its
     // subdomain; a domain on one of your lists.)
@@ -4588,7 +4596,7 @@
             const rest = rs.filter(r => r.purpose !== "dap" && r.purpose !== "ap_allow");
             const bits = [];
             if (rs.some(r => r.purpose === "dap")) bits.push(`<span class="muted">Device Active Protect: may reach only what it learned</span>`);
-            if (allowed.length) bits.push(`<span class="good">Allowed Devices:</span> ${allowed.map(r => `<a class="rule-link good" href="#" data-rule="${F.esc(r.pid)}">${F.esc(grWhat(r, lists, a.names))}</a>`).join(", ")}`);
+            if (allowed.length) bits.push(`<span class="good">Allowed Devices:</span> ${allowed.map(r => `<a class="rule-link good" href="#" data-rule="${F.esc(r.pid)}">${grWhatHtml(r, lists, a.names)}</a>`).join(", ")}`);
             rest.forEach(r => bits.push(grRule(r, lists, a.names, r.inherited ? "from " + F.esc(r.inherited) : "")));
             return { mac, dapOnly, html: `<div class="gr-line"><a href="#" data-client="${F.esc(mac)}">${F.esc(a.names[mac] || mac)}</a> <span class="muted">·</span> ${bits.join(" <span class=\"muted\">·</span> ")}</div>` };
         });
@@ -4829,7 +4837,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const a = grPage.find(x => String(x.g.id) === gid);
             if (!a) return null;
             const lists = grPage.lists;
-            const item = (r, tag) => `<div class="gr-line"><span class="${r.action === "allow" ? "good" : "bad"}">●</span> ${tag ? `<span class="pill good">${tag}</span> ` : ""}<a class="rule-link" href="#" data-rule="${F.esc(r.pid)}"><strong>${F.esc(grWord(r) + " " + grWhat(r, lists, a.names))}</strong></a>
+            const item = (r, tag) => `<div class="gr-line"><span class="${r.action === "allow" ? "good" : "bad"}">●</span> ${tag ? `<span class="pill good">${tag}</span> ` : ""}<a class="rule-link" href="#" data-rule="${F.esc(r.pid)}"><strong>${F.esc(grWord(r))} ${grWhatHtml(r, lists, a.names)}</strong></a>
                 <span class="muted">· set ${F.esc(r.eachDevice ? "on each client" : r.inherited ? "on " + r.inherited : "on the " + a.g.name + " group")} · ${F.esc(grDir(r))}</span></div>`;
             let title, body;
             if (kind === "contra") {
@@ -4873,7 +4881,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 // Rules and Notes columns removed (owner, 16 Nov 2026): a
                 // contradiction keeps a ⚠ by the group's name.
                 const contraMarks = a.contra.map(c => ` <a href="#" class="gr-warn" data-view-action="gr-why" data-value="${F.esc(`${a.g.id}|contra|${c.id}`)}" title="Two of its rules contradict each other">⚠</a>`).join("");
-                return `<tr class="${open ? "gr-open" : ""}"><td>${F.go(open ? "▾" : "▸", F.target("groups", { ...filter, g: open ? undefined : a.g.id, ih: undefined }), "gr-tog")} <a href="#" data-group="g${F.esc(a.g.id)}">${F.esc(a.g.name)}</a>${contraMarks}</td>
+                return `<tr class="${open ? "gr-open" : ""}"><td>${F.go(open ? "▾" : "▸", F.target("groups", { ...filter, g: open ? undefined : a.g.id, ih: undefined }), "gr-tog")} <a href="#" data-group="g${F.esc(a.g.id)}" data-hover-name="${F.esc(a.g.name)}">${F.esc(a.g.name)}</a>${contraMarks}</td>
                     <td data-sort="${a.members.length}" title="${online} online of ${a.members.length} members">${online} / ${a.members.length}</td>
                     <td class="gr-tick" data-sort="${a.g.vqlan ? 1 : 0}">${grTick(a.g.vqlan, "VqLAN")}</td>
                     <td class="gr-tick" data-sort="${a.g.isolation ? 1 : 0}">${grTick(a.g.isolation, "Device Isolation")}</td>
