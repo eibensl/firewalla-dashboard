@@ -364,7 +364,7 @@ def assessment_past_answers(st, asks, clients, switches):
                 else f"Now reported by {place.get('gear')}" + (f" port {place['port']}" if place.get("port") else "") if place.get("gear") \
                 else "Not asked right now"
             if c:
-                facts = [f for f in [["Network", c.get("network")], ["IP Address", c.get("ip")], ["MAC Address", rest]] if f[1]]
+                facts = [f for f in [["Network", f"{c['network']} (VLAN {c['vlan']})" if c.get("network") and c.get("vlan") else c.get("network")], ["IP Address", c.get("ip")], ["MAC Address", rest]] if f[1]]
         elif kind in ("port", "link"):
             smac, _, pn = rest.partition("|")
             name = next((s.get("name") for m, s in switches.items() if str(m).upper() == smac), None) or smac
