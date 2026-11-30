@@ -8790,7 +8790,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const warn = (r.warnings || []).map(w => `<div class="small bad">! ${F.esc(w.text)}. ${F.esc(w.after || "Its clients may be cut off until it is fixed.")}${w.key ? ` ${keepWide(g.id, w.key)}` : ""}</div>`).join("")
             + ((r.kept_wide || []).length ? `<div class="small muted">Kept as it is, on purpose: ${r.kept_wide.map(x => `<code>${F.esc(x.wide)}</code> ${btn("plain", "pt-ack", JSON.stringify([g.id, x.key, "unack"]), "Undo", "Ask about this line again")}`).join(" · ")}. ${r.kept_wide.length === 1 ? "It lets" : "They let"} its clients reach anyone's servers there.</div>` : "")
             // Lines a wider *. line already covers (D-1173): optional, never a Needs You.
-            + (r.tidy || []).map(x => `<div class="small muted">Not needed on ${F.esc(x.list)}: ${x.lines.map(l => `<code>${F.esc(l)}</code>`).join(", ")}. A <code>*.</code> line on it already covers ${x.lines.length === 1 ? "it" : "them"}; taking ${x.lines.length === 1 ? "it" : "them"} out is optional.</div>`).join("");
+            + (r.tidy || []).map(x => `<div class="small muted">Not needed on ${hn(x.list)}: ${x.lines.map(l => `<code>${F.esc(l)}</code>`).join(", ")}. A <code>*.</code> line on it already covers ${x.lines.length === 1 ? "it" : "them"}; taking ${x.lines.length === 1 ? "it" : "them"} out is optional.</div>`).join("");
         if (!listed) return `<section class="st-box">${head}${ptStepper(r.stage)}${warn}
             <div class="small">${r.stage !== "learning" ? "" : r.ready ? "Ready for its list." : `${F.count(left)} thing${left === 1 ? "" : "s"} to look at before its list is made.`}</div>
             ${checks}${ptAllowList(s, g, s.rows || [], changeLines("lockdown"), blocked, f, true)}
@@ -8817,7 +8817,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     function ptReplaceList(list, f, needs) {
         if (!list.length) return "";
         const waiting = id => (needs?.items || []).filter(x => x.group === id).length;
-        const row = x => `<tr><td><a href="${F.href(F.target("patterns", { ...f, g: x.id }))}">${F.esc(x.name)}</a></td><td class="num" data-sort="${x.devices}">${F.count(x.devices)}</td>
+        const row = x => `<tr><td><a href="${F.href(F.target("patterns", { ...f, g: x.id }))}">${hn(x.name)}</a></td><td class="num" data-sort="${x.devices}">${F.count(x.devices)}</td>
             <td data-sort="${x.covered}">${x.covered ? `${F.count(x.covered)} of ${F.count(x.devices)}` : `<span class="muted">None</span>`}</td>
             <td data-sort="${x.na ? 2 : x.on ? 1 : 0}">${x.na ? `N/A <span class="small muted">unrestricted on purpose</span>` : x.on ? `On${x.default ? ` <span class="small muted">by default</span>` : ""}` : `<span class="muted">Off</span>`}</td>
             <td data-sort="${x.since || 0}">${x.on ? `${PT_STAGE[x.stage] || "Learning"}${x.since ? ` <span class="small muted">on since ${F.dateTime(x.since)}</span>` : ""}` : `<span class="muted">--</span>`}</td>
@@ -8838,7 +8838,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const sugg = rows.filter(x => ["needed", "updates"].includes(x.claude?.verdict) && !x.retain && !x.list_line).map(x => x.dest);
             const to = by => F.target("patterns", { ...f, v: undefined, by });
             return `<div class="pt-allow"><ul class="small pt-notes">
-                <li><b>On its list:</b> ${blocked ? "see the " + F.go("Allowed", to(undefined)) + " view" : `${F.count(L.on || 0)} of ${F.count(rows.length)} destinations its clients reached this period: a line of its list lets each through (the Its List column names the line).`}</li>
+                <li><b>On its list${r.list_name ? ` (${hn(r.list_name)})` : ""}:</b> ${blocked ? "see the " + F.go("Allowed", to(undefined)) + " view" : `${F.count(L.on || 0)} of ${F.count(rows.length)} destinations its clients reached this period: a line of its list lets each through (the Its List column names the line).`}</li>
                 ${blocked ? "" : `<li><b>Not on its list:</b> ${L.off ? `<span class="warn">${F.count(L.off)}</span>: blocked now when a client tries one. ${F.go("Show Only These", to("off"))} · tick <b>Add To List</b> on one its clients need${adding ? ` (${F.count(adding)} ticked: the Show Me How is under Tried But Not Allowed)` : ""}` : "none: everything its clients reached this period is on its list."}</li>`}
                 <li><b>Claude's view:</b> ${cl.status === "answered" ? `answered ${F.dateTime(cl.at)} (the Claude column; hover for why)` : cl.status === "queued" ? `asked ${F.dateTime(cl.asked_at)}, waiting for Claude` : cl.status === "error" ? `<span class="warn">${F.esc(cl.error || "no answer")}</span>` : "not asked"}
                     · ${btn("plain", "pt-claude", g.id, cl.status === "answered" ? "Ask Again" : "Ask Claude", "Claude looks at every destination of this group (and what DAP allowed) and says what each is for: needed, updates, optional or not needed. Sent 50 at a time, so a long list takes a few minutes; it counts as one Ask Now question and decides nothing")}
@@ -8936,11 +8936,11 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         const items = needs?.items || [];
         if (!items.length) return "";
         const others = [...new Set(items.filter(x => x.group !== gid).map(x => x.group_name))];
-        const line = x => x.kind === "rule" ? `<li class="bad"><b>${F.esc(x.group_name)}:</b> ! ${F.esc(x.text)}. ${F.esc(x.after || "Its clients may be cut off until it is fixed.")} · ${x.key ? btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Keep As Is", "This line is there on purpose: it stops asking. Undo is in the group's Own Allow List box") + " " : ""}${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
+        const line = x => x.kind === "rule" ? `<li class="bad"><b>${hn(x.group_name)}:</b> ! ${F.esc(x.text)}. ${F.esc(x.after || "Its clients may be cut off until it is fixed.")} · ${x.key ? btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Keep As Is", "This line is there on purpose: it stops asking. Undo is in the group's Own Allow List box") + " " : ""}${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
             : x.kind === "tried"
-            ? `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.dest)}${x.owner ? ` (${F.esc(x.owner)})` : ""} was blocked by its list · ${F.count(x.devices.length)} client${x.devices.length === 1 ? "" : "s"} tried it, first ${F.dateTime(x.at)}${x.wild ? ` · tried by address; reached before as ${F.esc(x.seen_as)}, which ${F.esc(x.wild)} doesn't cover for a try by address: Retain adds the address, or add ${F.esc(x.seen_as)} itself on the MSP` : ""}
+            ? `<li><b>${hn(x.group_name)}:</b> ${F.esc(x.dest)}${x.owner ? ` (${F.esc(x.owner)})` : ""} was blocked by its list · ${F.count(x.devices.length)} client${x.devices.length === 1 ? "" : "s"} tried it, first ${F.dateTime(x.at)}${x.wild ? ` · tried by address; reached before as ${F.esc(x.seen_as)}, which ${F.esc(x.wild)} doesn't cover for a try by address: Retain adds the address, or add ${F.esc(x.seen_as)} itself on the MSP` : ""}
                 · ${btn("plain", "pt-retain", JSON.stringify([x.group, [x.dest], true]), "Retain", "Add it to the group's list: a Show Me How appears under Tried But Not Allowed")} ${btn("plain", "pt-keep", JSON.stringify([x.group, x.dest, "keep"]), "Keep Blocked", "It may stay blocked")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`
-            : `<li><b>${F.esc(x.group_name)}:</b> ${F.esc(x.name)} has been offline since ${F.dateTime(x.at)}, after its group's block went in. ${x.stopped ? `Its block stopped ${F.count(x.stopped)} tr${x.stopped === 1 ? "y" : "ies"} from it: look at Tried But Not Allowed.` : "Its block stopped nothing from it: probably not its list (asleep, or switched off)."} · ${btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Acknowledge", "You have seen it: it stops counting")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`;
+            : `<li><b>${hn(x.group_name)}:</b> ${F.esc(x.name)} has been offline since ${F.dateTime(x.at)}, after its group's block went in. ${x.stopped ? `Its block stopped ${F.count(x.stopped)} tr${x.stopped === 1 ? "y" : "ies"} from it: look at Tried But Not Allowed.` : "Its block stopped nothing from it: probably not its list (asleep, or switched off)."} · ${btn("plain", "pt-ack", JSON.stringify([x.group, x.key]), "Acknowledge", "You have seen it: it stops counting")} ${F.go("Open", F.target("patterns", { ...f, g: x.group, v: undefined }))}</li>`;
         return `<section class="st-box"><div class="st-head"><h2>Needs You <span class="small muted">· Own Allow Lists${gid && others.length ? ` · for ${others.map(F.esc).join(", ")}, not this group: Open goes there` : ""}</span></h2><span class="small muted">${F.count(items.length)}</span></div>
             <ul class="small pt-notes">${items.map(line).join("")}</ul></section>`;
     }
@@ -8948,7 +8948,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
     // Groups Using DAP (owner, 28 Nov 2026, D-1180): the groups those clients are in, with the clients by name; the group opens its page.
     function ptDapNetworks(nets, f = {}) {
         if (!nets?.length) return "";
-        const groupsCell = n => (n.groups || []).map(g => `<div class="pt-dapgroup">${F.go(g.name, F.target("patterns", { ...f, g: g.id, v: undefined }))} · ${F.count(g.clients.length)}${g.listed ? ` <span class="small muted" data-tip="Its own list and block are in, or it is set to N/A: these clients no longer depend on DAP">· own list or N/A</span>` : ""}
+        const groupsCell = n => (n.groups || []).map(g => `<div class="pt-dapgroup">${hn(g.name, F.go(g.name, F.target("patterns", { ...f, g: g.id, v: undefined })))} · ${F.count(g.clients.length)}${g.listed ? ` <span class="small muted" data-tip="Its own list and block are in, or it is set to N/A: these clients no longer depend on DAP">· own list or N/A</span>` : ""}
             <div class="small muted">${g.clients.map(F.esc).join(", ")}</div></div>`).join("");
         return `<section class="st-box"><div class="st-head"><h2>DAP By Network <span class="small muted">· DAP is switched on per network: a network comes out once every client it protects has its group's own list or is in an N/A group</span></h2></div>
             <div class="pt-table"><table class="cl-table"><thead><tr><th>Network</th><th class="num">DAP Protects</th><th class="num" data-tip="In a group whose own list and block are in, or set to N/A (unrestricted on purpose)">Own List Or N/A</th><th data-tip="The groups the protected clients are in, with the clients. Click a group to open it">Groups Using DAP</th><th>Next Step</th></tr></thead><tbody>
@@ -9171,7 +9171,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             // Its List (D-1197): the line of its list that lets a destination through today, or that none does.
             // How past connections got through (No Rule, a rule since removed) is history: in the hover.
             const was = r => (r.by_parts || []).map(x => `${PT_BY[x.by][0]}${x.past ? " (its rule is off or gone now)" : ""}, ${F.count(x.clients)} client${x.clients === 1 ? "" : "s"}`).join("; ");
-            const listCell = r => r.list_line ? `<span class="pl-pill good" data-tip="${F.esc(`Its list lets it through with the line ${r.list_line}. How its connections of this period got through: ${was(r)}`)}">On Its List</span><div class="small muted"><code>${F.esc(r.list_line)}</code></div>`
+            const listCell = r => r.list_line ? `<span class="pl-pill good" data-tip="${F.esc(`Its list lets it through with the line ${r.list_line}. How its connections of this period got through: ${was(r)}`)}">On Its List</span><div class="small muted">${hn(s.replace?.list_name, `<code>${F.esc(r.list_line)}</code>`)}</div>`
                 : `<span class="pl-pill bad" data-tip="${F.esc(`No line of its list lets it through: blocked now when a client tries it. Tick Add To List if its clients need it. How its connections of this period got through: ${was(r)}`)}">Not On Its List</span><div class="small muted">blocked now</div>`;
             // The Blocked view once its list is in: a block older than its list says nothing about a destination its list holds now.
             const listNote = r => !listMode || !blocked || !r.list_line ? "" : (r.last || 0) < (s.replace.list?.since || 0)
@@ -9202,7 +9202,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const [repTop, repFoot] = Array.isArray(rep) ? rep : [rep, ""];
             return `<div class="status-view patterns-view">
                 <section class="st-verdict info"><div class="st-verdict-main">
-                    <div class="st-headline">${F.esc(g.name)}: ${F.count(live.length)} Destination${live.length === 1 ? "" : "s"} ${blocked ? "Blocked" : byList ? "Reached" : "Allowed"}</div>
+                    <div class="st-headline">${hn(g.name)}: ${F.count(live.length)} Destination${live.length === 1 ? "" : "s"} ${blocked ? "Blocked" : byList ? "Reached" : "Allowed"}</div>
                     <ul class="st-summary pt-facts">
                         <li>${F.count(g.devices)} Client${g.devices === 1 ? "" : "s"} (Mfgr(s): ${ptMakers(s.makers, g.devices)})</li>
                         ${s.replace ? `<li>DAP protects: ${F.count(s.replace.dap.covered)} of ${F.count(s.replace.dap.of)}</li>` : ""}

@@ -4773,6 +4773,9 @@ def patterns_page(gid, view, st):
         rp = out["replace"]
         rp["retain"] = {"count": len(retained), "unseen": sorted(d for d in retained if d not in shown)}
         rp["in_progress"] = "lockdown" in (st["doing"].get(str(group["id"])) or {})   # I'm Doing This on its allow list: its picks are held
+        # Its own list's name when it has one, shown with its lines on hover (D-1208).
+        own = sorted(patterns_own_list_ids(group["name"]))
+        rp["list_name"] = (msp["lists"].get(own[0]) or {}).get("name") if own else None
         gid = str(group["id"])
         if rp["on"]:
             # A wide line you kept as it is no longer warns: it shows as kept, with Undo (D-1198).
