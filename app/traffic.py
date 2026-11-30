@@ -2915,6 +2915,11 @@ def site_check_match(rule, site, country):
         if target in OUTBOUND_NOISE_LISTS:
             what = dest_classify(site)["what"]
             return "maybe" if any(w in what for w in ("ads", "analytics", "track", "telemetry", "usage data")) else "no"
+        # Its threat lists (DShield, Tor, new and lookalike domains) hold
+        # attackers and unknown names, not a known company's own sites.
+        if target in OUTBOUND_THREAT_LISTS:
+            owner = dest_classify(site)["owner"]
+            return "no" if owner and "guess" not in owner else "maybe"
         if not str(m.get("id") or "").startswith("TL-") or "targets" not in tl:
             return "maybe"
         lines = [str(t).split(",")[0].strip().lower() for t in tl.get("targets") or [] if str(t).strip() and not str(t).startswith("#")]
@@ -2957,9 +2962,10 @@ def site_check_cell(side, site, rules, reach, country, now, sides_all=None):
                    for (m, seen), e in reach.items()):
                 hit = "no"
         target = str((r.get("matching") or {}).get("id") or "")
-        if hit == "no" and r.get("action") == "block" and (target == "doh" or target in OUTBOUND_NOISE_LISTS):
+        if hit == "no" and r.get("action") == "block" and (target == "doh" or target in OUTBOUND_NOISE_LISTS or target in OUTBOUND_THREAT_LISTS):
+            holds = "DNS servers" if target == "doh" else "attackers and unknown names" if target in OUTBOUND_THREAT_LISTS else "ads, trackers, malware"
             cell["notes"].append(f"Rule #{r.get('pid')} {access_rule_text(r)} uses a list Firewalla keeps, which can't be read here; "
-                                 f"the name doesn't look like what it holds ({'DNS servers' if target == 'doh' else 'ads, trackers, malware'}).")
+                                 f"the name doesn't look like what it holds ({holds}).")
         if hit == "no":
             continue
         rank = (-1, -1) if r.get("aid") and r.get("action") == "block" else (r.get("seq") if r.get("seq") is not None else 2, access_rule_level(r))
