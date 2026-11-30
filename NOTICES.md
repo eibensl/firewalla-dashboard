@@ -9,7 +9,7 @@ Not made, supported or endorsed by Firewalla Inc. It comes as is, with no warran
 
 | Name | Version | Licence | What for |
 | --- | --- | --- | --- |
-| Firewalla Dashboard | -- | MIT | everything on these pages (see LICENSE) |
+| Firewalla Dashboard | -- | Firewalla Dashboard Personal Use Licence | everything on these pages. Written and owned by Stacy Eiben (copyright 2026): free for personal use, may be changed, not to be sold or used to make money without the author's permission (see LICENSE) |
 
 ## Software It Runs On
 

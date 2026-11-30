@@ -6,7 +6,7 @@ This guide installs it on a **Synology NAS** with Container Manager. It takes ab
 
 **The manual** (every page explained, with pictures): [docs/manual-light.pdf](docs/manual-light.pdf) (light pictures, 18 MB) or [docs/manual-scifi.pdf](docs/manual-scifi.pdf) (Sci-Fi pictures, 79 MB). New to it? Start with the 8-page [Getting Started guide](docs/getting-started.pdf). The names, addresses and accounts in it are stand-ins from an example home network. For installing, updating and looking after it, follow this guide.
 
-> Free, as it is, with no warranty and no promise of support. You use it at your own risk. Not made by, approved by or linked to Firewalla Inc.; "Firewalla" is their trademark. Your keys and passwords stay on your own NAS and are never sent to the author. It has no login: keep it on your home network and never forward a port to it (see [Security and Privacy](#security-and-privacy)).
+> Written and owned by Stacy Eiben (copyright 2026). Free for your own personal use, and you may change it, but it may not be sold or used to make money without the author's permission: see [LICENSE](LICENSE). It comes as it is, with no warranty and no promise of support. You use it at your own risk. Not made by, approved by or linked to Firewalla Inc.; "Firewalla" is their trademark. Your keys and passwords stay on your own NAS and are never sent to the author. It has no login: keep it on your home network and never forward a port to it (see [Security and Privacy](#security-and-privacy)).
 
 ---
 

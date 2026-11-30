@@ -1,21 +1,86 @@
-MIT License
+Firewalla Dashboard Personal Use Licence
+Version 1.0, 30 November 2026
 
-Copyright (c) 2026 The Firewalla Dashboard authors
+Copyright (c) 2026 Stacy Eiben. All rights reserved.
+Author and owner: Stacy Eiben, eibensl@outlook.com
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+The Firewalla Dashboard (the "Software": its program code, pages, drawings,
+manuals and other files, in every form it is given out in, including the
+NAS (Docker) edition and the Windows edition) was written by, is owned by,
+and is the intellectual property of Stacy Eiben (the "Author"). It is
+protected by copyright law. It is licensed, not sold. You may use it only
+as this licence allows. By installing, copying or using the Software you
+accept this licence.
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+1. What you may do
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+   Free of charge, you may:
+
+   a. install and use the Software for your own personal, non-commercial
+      purposes, for example on your home network;
+   b. copy it and change it for those same purposes;
+   c. give copies of it, changed or unchanged, to other people, as long as
+      you charge nothing for them, you include this licence unchanged, you
+      keep every copyright and credit notice in place, and you say clearly
+      what you changed if you changed anything.
+
+   Anyone who receives a copy receives it under this same licence.
+
+2. What you may not do without the Author's permission
+
+   Unless the Author has first agreed to it in writing, you may not:
+
+   a. sell, rent, lease or sublicense the Software or any part of it, or
+      any work based on it;
+   b. use it, or any work based on it, to earn money or for any other
+      commercial advantage. This includes offering it as part of a paid
+      product or paid service, charging to install, host or support it,
+      and using it in the running of a business;
+   c. remove or change this licence or any copyright or credit notice;
+   d. present the Software, or a changed version of it, as your own work or
+      as coming from the Author when it does not.
+
+   To ask for permission, write to the Author at the address above.
+
+3. Changed versions
+
+   You own the changes you write, but the Software they are built on stays
+   the Author's property, and a changed version may only be used and passed
+   on under this licence. If you send your changes to the Author, for
+   example as a suggestion or a pull request, you allow the Author to use
+   them in the Software without owing you anything.
+
+4. Parts made by others
+
+   The Software uses and downloads software, data and services made by
+   others. They are listed in NOTICES.md, each stays under its own licence,
+   and nothing here changes those licences. Some of that data may itself
+   only be used non-commercially. "Firewalla" is a trademark of Firewalla
+   Inc.; the Software is not made, supported or endorsed by Firewalla Inc.,
+   and this licence gives no right to any name or trademark.
+
+5. Everything else is reserved
+
+   All rights not clearly given to you in this licence stay with the
+   Author. Earlier versions that the Author published under a different
+   licence stay under the licence they were published with.
+
+6. Ending
+
+   Your rights under this licence end automatically if you break it. You
+   must then stop using the Software and delete your copies. The Author may
+   allow them again in writing.
+
+7. No warranty
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+   OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+   YOU USE IT AT YOUR OWN RISK.
+
+8. No liability
+
+   TO THE FULLEST EXTENT THE LAW ALLOWS, IN NO EVENT SHALL THE AUTHOR BE
+   LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+   OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+   WITH THE SOFTWARE OR THE USE OF OR OTHER DEALINGS IN THE SOFTWARE.

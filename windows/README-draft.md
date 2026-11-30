@@ -29,7 +29,7 @@ The dashboard can also run on a Windows PC instead of a NAS: no Docker, nothing 
 
 The installer's pages:
 
-1. **Welcome** and **License Agreement**: what it is, and the MIT licence (free, as it is, no warranty). Choose **I accept** and **Next**.
+1. **Welcome** and **License Agreement**: what it is, and the licence (free for personal use, you may change it, not to be sold or used to make money without the author's permission; as it is, no warranty). Choose **I accept** and **Next**.
 2. **What You Need**: the list above. It tells you if the OpenSSH Client is missing; you can go on and add it before the setup.
 3. **Select Destination Location**: leave it as it is (`C:\Program Files\Firewalla Dashboard`).
 4. **Who May Open It**:

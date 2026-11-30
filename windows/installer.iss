@@ -5,7 +5,7 @@
 ;   ISCC /DAppVersion=1.5 /DAppNumericVersion=1.5.0.0 /DStageDir=<stage> /DOutputDir=<build> installer.iss
 ;
 ; What it does, page by page:
-;   Welcome, the licence (MIT, as is), What You Need (says so if Windows'
+;   Welcome, the licence (personal use, as is), What You Need (says so if Windows'
 ;   OpenSSH Client is missing), where to install, who may open it (this PC
 ;   only, or the home network too: one Windows Firewall rule), the port,
 ;   keep this PC awake (off unless ticked), then installs, starts the
@@ -56,6 +56,10 @@ AppId={{6F1B2C4E-8D3A-4F57-9E21-3C7A5B9D0E14}
 AppName={#AppName}
 AppVersion={#AppVersion}
 AppVerName={#AppName} {#AppVersion}
+AppPublisher=Stacy Eiben
+AppCopyright=Copyright (c) 2026 Stacy Eiben
+VersionInfoCompany=Stacy Eiben
+VersionInfoCopyright=Copyright (c) 2026 Stacy Eiben
 VersionInfoVersion={#AppNumericVersion}
 VersionInfoProductName={#AppName}
 VersionInfoDescription={#AppName} installer
@@ -88,7 +92,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WelcomeLabel1=Install the Firewalla Dashboard
-WelcomeLabel2=A dashboard for your home network behind a Firewalla router. It runs on this PC in the background whenever the PC is on, and you open it in your web browser.%n%nIt only reads your router: it never changes its rules, devices or settings.%n%nIt is free software under the MIT licence and comes as is, with no warranty (the licence is on the next page). It is not made, supported or endorsed by Firewalla Inc.
+WelcomeLabel2=A dashboard for your home network behind a Firewalla router. It runs on this PC in the background whenever the PC is on, and you open it in your web browser.%n%nIt only reads your router: it never changes its rules, devices or settings.%n%nIt is free for your own personal use, and you may change it, but it may not be sold or used to make money without the author's permission. It was written by and belongs to Stacy Eiben, and comes as is, with no warranty (the licence is on the next page). It is not made, supported or endorsed by Firewalla Inc.
 FinishedHeadingLabel=The Firewalla Dashboard is installed
 
 [InstallDelete]
