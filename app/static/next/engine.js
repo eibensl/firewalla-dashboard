@@ -1789,7 +1789,7 @@
     function popReopen() {
         popPending = false;
         const [kind, arg] = history.state?.pop || [];
-        const open = { client: openClientDialog, gear: openGearDialog, rule: openRuleDialog, group: openGroupDialog, domain: openDomainDialog, why: openWhyBlockedDialog }[kind];
+        const open = { client: openClientDialog, gear: openGearDialog, gearclients: openGearClientsDialog, rule: openRuleDialog, group: openGroupDialog, domain: openDomainDialog, why: openWhyBlockedDialog }[kind];
         if (open) open(arg);
         else if ($("infoDialog").open) $("infoDialog").close();
     }
@@ -1816,7 +1816,32 @@
     function openGearDialog(id) {
         popRemember("gear", id);
         $("infoBody").innerHTML = $("infoBody").dataset.gearHtml = gearDialogHtml(id);
-        $("infoDialog").showModal();
+        if (!$("infoDialog").open) $("infoDialog").showModal();
+    }
+    // The clients of a unit, a band or a port, in the popup (owner, 30 Nov 2026):
+    // arg = "<unit's popup id>|wifi?ap=..&band=.." or "..|wired?switch=..&port=..",
+    // the same filters WiFi Clients and Wired Clients take. A name opens that
+    // client's popup; the first line goes back to the unit.
+    function openGearClientsDialog(arg) {
+        popRemember("gearclients", arg);
+        const at = arg.indexOf("|"), gear = arg.slice(0, at), [page, query] = arg.slice(at + 1).split("?");
+        const filter = Object.fromEntries(new URLSearchParams(query || ""));
+        const data = state.data || {}, wifi = page === "wifi";
+        const rows = (Array.isArray(data.devices) ? data.devices : []).map(d => D.deviceInfo(d, data))
+            .filter(r => r.connection === page && D.deviceMatches(r, filter)).sort((a, b) => a.name.localeCompare(b.name));
+        const unit = filter.ap || filter.switch || "";
+        const part = filter.band ? ` · ${F.band(filter.band)}` : filter.port ? ` · Port ${filter.port}` : "";
+        $("infoTitle").textContent = `${unit}${part} · ${rows.length} Client${rows.length === 1 ? "" : "s"}`;
+        const tone = v => v === null ? "" : v >= -60 ? "good" : v >= -70 ? "warn" : "bad";
+        const head = ["Client", "IP", "Network", ...(wifi ? ["Band", "Signal"] : ["Port", "Link"]), "Status"];
+        $("infoBody").innerHTML = `<div class="small">${gear ? `<a class="go" href="#" data-gear="${F.esc(gear)}">← ${F.esc(unit)}</a> · ` : ""}${F.go(`Open in ${wifi ? "WiFi" : "Wired"} Clients →`, F.target(page, filter))}</div>
+            ${rows.length ? `<table class="rule-entries"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>
+                <td><a href="#" data-client="${F.esc(r.mac)}">${F.esc(r.name)}</a></td><td>${F.esc(r.device.ip || "--")}</td><td>${F.esc(r.network || "--")}</td>
+                ${wifi ? `<td>${F.esc(F.band(r.band))}</td><td><span class="${tone(r.rssi)}">${r.rssi ?? "--"} dBm</span></td>`
+                    : `<td>${F.esc(r.port || "--")}</td><td>${F.linkSpeed(r.linkSpeed)}</td>`}
+                <td>${r.status === "online" ? `<span class="good">Online</span>` : `<span class="muted">Offline</span>`}</td></tr>`).join("")}</tbody></table>`
+                : `<p class="muted">No clients on it right now.</p>`}`;
+        if (!$("infoDialog").open) $("infoDialog").showModal();
     }
     function refreshGearDialog() {
         const open = $("infoDialog").open && $("infoBody").querySelector("[data-gear-pop]");
@@ -1839,9 +1864,25 @@
             if (!t) return "";
             return `<div class="gear-part">${t.render(data, { param }).html}</div>`;
         }).join("") + gearHealthLine(kind, key) + `</div>`;
-        // No links in an equipment pop-up (owner, 20 Nov 2026): each link loses what it
-        // opens and reads as plain text (the tag stays: the picture's ports are drawn inside links).
-        return html.replace(/<a\b[^>]*>/g, tag => tag.replace(/\s(?:href|xlink:href|data-(?:client|gear|rule|group|domain|view-action|value))="[^"]*"/g, ""));
+        // Links in an equipment pop-up (owner, 20 Nov 2026: none; 30 Nov 2026: these
+        // work). A link to WiFi Clients or Wired Clients (an AP's or band's
+        // clients, a switch's or port's) lists those clients in this popup; one
+        // client opens that client's popup; a switch or access point opens its own;
+        // Health History opens Equipment Health. Any other link loses what it opens and
+        // its "Click to ..." hover line, and reads as plain text (the tag stays:
+        // the picture's ports are drawn inside links).
+        return html.replace(/<a\b([^>]*)>([\s\S]*?)<\/a>/g, (all, attrs, inner) => {
+            const href = (attrs.match(/\shref="([^"]*)"/) || [])[1] || "";
+            // A list of clients (an AP's, a band's, a switch's, a port's) opens in this popup.
+            const list = (href.match(/^#((?:wifi|wired)\?[^"]*)$/) || [])[1];
+            if (list) return `<a${attrs.replace(/\shref="[^"]*"/, ` href="#" data-gear-clients="${list}"`)}>${inner}</a>`;
+            // Another unit's popup, and Equipment Health for this unit, stay links.
+            if (/\sdata-gear="/.test(attrs) || /^#equipment(?:\?|$)/.test(href)) return all;
+            const mac = (href.match(/^#devices\?mac=([^&"]+)/) || [])[1];
+            if (mac) return `<a${attrs.replace(/\shref="[^"]*"/, ` href="#" data-client="${F.esc(decodeURIComponent(mac))}"`)}>${inner}</a>`;
+            return `<a${attrs.replace(/\s(?:href|xlink:href|data-(?:client|gear|rule|group|domain|view-action|value))="[^"]*"/g, "")}>`
+                + inner.replace(/&lt;div class=&quot;tip-foot&quot;&gt;Click (?:(?!&lt;)[\s\S])*&lt;\/div&gt;/g, "") + `</a>`;
+        });
     }
 
     // Equipment Health's line in a switch's or AP's popup (agreed 15 Nov
@@ -2335,7 +2376,15 @@
         $("infoDialog").addEventListener("click", e => {
             const rule = e.target.closest("[data-rule]"), group = e.target.closest("[data-group]"), client = e.target.closest("[data-client]"),
                 domain = e.target.closest("[data-domain]"), why = e.target.closest("[data-why-blocked]");
-            if (rule || group || client || domain || why) {
+            const unitClients = e.target.closest("[data-gear-clients]"), gear = e.target.closest("[data-gear]");
+            if (unitClients) {
+                // An equipment popup's clients (an AP's, a band's, a switch's, a port's).
+                e.preventDefault();
+                openGearClientsDialog(`${$("infoBody").querySelector("[data-gear-pop]")?.dataset.gearPop || ""}|${unitClients.dataset.gearClients}`);
+            } else if (gear) {
+                e.preventDefault();
+                openGearDialog(gear.dataset.gear);
+            } else if (rule || group || client || domain || why) {
                 e.preventDefault();
                 why ? openWhyBlockedDialog(why.dataset.whyBlocked) : rule ? openRuleDialog(rule.dataset.rule) : group ? openGroupDialog(group.dataset.group)
                     : domain ? openDomainDialog(domain.dataset.domain) : openClientDialog(client.dataset.client);

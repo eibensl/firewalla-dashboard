@@ -583,7 +583,7 @@
             // one verdict (Equipment Health's Router table, 22 Nov 2026), so they
             // show above with the switches and APs, never twice or differently.
             if (data.switch_fast_metrics_health && data.switch_fast_metrics_health.healthy === false)
-                alerts.push(["warn", "Switch live metrics are stale", "infrastructure"]);
+                alerts.push(["warn", "Switch live metrics are stale", "equipment"]);
             if (data.internet_speedtest_scheduler?.last_error)
                 alerts.push(["warn", "Speed test: " + data.internet_speedtest_scheduler.last_error, "internet"]);
             if (data.flow_history && data.flow_history.healthy === false)
@@ -862,15 +862,15 @@
 
     // An access point's backhaul, uplink, link and radios (channel, width,
     // TX power), shown on its picture card.
-    function apDetails(ap) {
+    function apDetails(ap, data) {
         const clients = b => F.target("wifi", { ap: ap.name, band: b });
         let uplink = "--";
         if (ap.uplink_type === "switch") {
-            uplink = F.go(F.esc(`${ap.uplink_name || "Switch"}${ap.uplink_port ? " • " + ap.uplink_port : ""}`), "infrastructure");
+            uplink = gearGo(F.esc(`${ap.uplink_name || "Switch"}${ap.uplink_port ? " • " + ap.uplink_port : ""}`), gearId(data, ap.uplink_name));
         } else if (ap.uplink_type === "ap" && ap.uplink_name) {
-            uplink = F.go(F.esc(ap.uplink_name), F.target("wifi", { ap: ap.uplink_name }));
+            uplink = gearGo(F.esc(ap.uplink_name), gearId(data, ap.uplink_name));
         } else if (ap.mesh_upstream_ap) {
-            uplink = F.go(F.esc(ap.mesh_upstream_ap), F.target("wifi", { ap: ap.mesh_upstream_ap }));
+            uplink = gearGo(F.esc(ap.mesh_upstream_ap), gearId(data, ap.mesh_upstream_ap));
         }
         const mesh = ap.backhaul_type === "mesh" || ap.mesh_upstream_ap;
         const radios = Object.entries(ap.radio_settings || {});
@@ -902,12 +902,21 @@
     }
 
     // Where a name on a switch port leads: an AP shows its Wi-Fi clients,
-    // a switch the Switches page, anything else that device.
+    // a client that client; a switch or the router nowhere (30 Nov 2026: the
+    // Infrastructure page they led to is gone, and Wired Clients has no name filter).
     function portDeviceLink(data, name, mac) {
         if (Object.values(data.access_points || {}).some(a => a.name === name)) return F.target("wifi", { ap: name });
-        if (Object.values(data.switches || {}).some(s => s.name === name)) return "infrastructure";
-        return mac ? F.target("devices", { mac }) : F.target("wired", { device: name });
+        if (Object.values(data.switches || {}).some(s => s.name === name)) return null;
+        mac = mac || D.deviceByName(data, name)?.mac;
+        return mac ? F.target("devices", { mac }) : null;
     }
+    // A switch or access point by its name, as its popup is opened ("sw:<id>" /
+    // "ap:<id>"), and a link that opens that popup (30 Nov 2026).
+    function gearId(data, name) {
+        const find = (set, pre) => { const hit = Object.entries(set || {}).find(([, u]) => u.name === name); return hit ? pre + hit[0] : null; };
+        return name ? find(data.switches, "sw:") || find(data.access_points, "ap:") : null;
+    }
+    const gearGo = (html, id) => id ? `<a class="go" href="#" data-gear="${F.esc(id)}">${html}</a>` : html;
 
     register({
         type: "switch",
@@ -938,7 +947,7 @@
                     p.link_up ? `<span class="rx">${F.mbps(p.rx_mbps)}</span>` : "--",
                     p.link_up ? `<span class="tx">${F.mbps(p.tx_mbps)}</span>` : "--",
                     p.poe_capable ? (F.num(p.poe_power_watts) ? F.unit(Number(p.poe_power_watts).toFixed(1), "W") : "0") + (p.poe_mode ? ` <span class="sub">${F.esc(p.poe_mode)}</span>` : "") : "--",
-                    shown ? `${F.go(F.esc(shown), deviceLink)} <span class="sub">${kind}</span>` : "--",
+                    shown ? `${gearId(data, shown) ? gearGo(F.esc(shown), gearId(data, shown)) : F.go(F.esc(shown), deviceLink)} <span class="sub">${kind}</span>` : "--",
                     F.esc(p.stp_state || "--")
                 ]);
                 (p.downstream_infrastructure || []).forEach(d => rows.push([
@@ -1043,7 +1052,7 @@
         return n <= 0.02 ? false : n < 1 ? "light" : n >= 50 ? "fast" : true;
     };
 
-    function ledLegend(extra = [], last = "Hover a port for details · click to open") {
+    function ledLegend(extra = [], last = "Hover a port for details") {
         return `<div class="led-legend">
             <span><i style="background:#22d3ee"></i>10G</span>
             <span><i style="background:#3b82f6"></i>2.5–5G</span>
@@ -1735,7 +1744,9 @@
             const iface = D.iface(data, p.name);
             const wan = p.role === "wan";
             const peer = linkPeer(data, links, "router", p.name);
-            const target = wan ? F.target("flows", { wan: iface.display_name || p.name }) : peer.length ? "infrastructure" : null;
+            const target = wan ? F.target("flows", { wan: iface.display_name || p.name }) : null;
+            // A port that leads to one switch or access point opens that unit's popup.
+            const gear = !wan && peer.length === 1 ? gearId(data, peer[0].split(" · ")[0]) : null;
             const tipHtml = tipAttrs("port-" + p.name, `${routerGoldPro ? `Port ${i + 1} · ` : ""}${p.name} · ${wan ? "WAN" : "LAN"}`, wan ? iface.display_name : "Local network port", [
                 ["Status", up ? `<span class="good">Up</span>` : `<span class="bad">No link</span>`],
                 ["Speed", up ? F.linkSpeed(p.speed) + (p.duplex && p.duplex !== "unknown" ? ` · ${F.esc(p.duplex)} duplex` : "") : "--"],
@@ -1745,12 +1756,12 @@
                 ["Receiving", `<span class="rx">${F.mbps(p.rx_mbps)}</span>`],
                 ["Sending", `<span class="tx">${F.mbps(p.tx_mbps)}</span>`],
                 !wan ? ["Connected to", F.esc(peer.join(", ") || "--")] : null
-            ], target ? (wan ? "Click to see this WAN's flows" : "Click to open Infrastructure") : "");
+            ], target ? "Click to see this WAN's flows" : gear ? "Click to open it" : "");
             const jack = `<g class="hot"${tipHtml}>
                 ${up ? "" : `<rect x="${px}" y="72" width="37" height="30" rx="2" fill="#000" fill-opacity=".55"/>`}
                 ${led(px + 4, 75, 12, 5, speedColor(p.speed, up), up && busy(p.rx_mbps, p.tx_mbps))}
                 ${area(px - 12, 52, 61, 70)}</g>`;
-            return target ? `<a href="${F.href(target)}">${jack}</a>` : jack;
+            return gear ? `<a href="#" data-gear="${F.esc(gear)}">${jack}</a>` : target ? `<a href="${F.href(target)}">${jack}</a>` : jack;
         }).join("");
         const extrasTip = tipAttrs("router-extras", routerName, "Front panel", [
             ["USB", "2 × USB"], ["Console", "Serial console port"], ["HDMI", "Local display"]
@@ -1807,7 +1818,7 @@
             (p.downstream_infrastructure || []).length ? ["Behind it", F.esc(p.downstream_infrastructure.map(d => `${d.name} (via ${d.via})`).join(", "))] : null,
             ["Speed", p.link_up ? F.linkSpeed(p.link_speed) : "--"],
             ["Live", p.link_up ? `<span class="rx">↓ ${F.mbps(p.rx_mbps)}</span> · <span class="tx">↑ ${F.mbps(p.tx_mbps)}</span>` : "--"]
-        ], p.link_up ? "Click to open what's connected" : "");
+        ], !p.link_up ? "" : p.connection_type === "client" ? "Click to see its clients" : gearId(data, p.friendly_name || names[0]) ? "Click to open it" : "");
     }
 
     // A switch's front panel: the photo (img/switch-x-front.png), with each
@@ -1841,7 +1852,8 @@
             const poe = !sfp && p.poe_status === "delivering" ? poeHot(px + 16, 90, "poe-" + p.port, `${sw.name} · Port ${p.port}`, sw, p) : "";
             const g = `<g class="hot"${switchPortTip(data, links, swId, sw, p)}>${lights}${area(px - 6, 40, sfp ? 39 : 44, 66)}${poe}</g>`;
             const target = portTarget(p);
-            return target ? `<a href="${F.href(target)}">${g}</a>` : g;
+            const gear = p.link_up && p.connection_type !== "client" ? gearId(data, p.friendly_name || (p.connected_names || [])[0]) : null;
+            return gear ? `<a href="#" data-gear="${F.esc(gear)}">${g}</a>` : target ? `<a href="${F.href(target)}">${g}</a>` : g;
         }).join("");
         const used = F.num(sw.poe_used_watts) || 0, budget = F.num(sw.poe_budget_watts) || 0;
         const statusTip = tipAttrs("switch-status", sw.name, sw.model || "Switch", [
@@ -1885,7 +1897,7 @@
                         ${F.kpi("Temperature", F.num(sw.temperature) !== null ? F.unit(sw.temperature, "°C") : "--")}
                         ${F.kpi("Port Traffic", F.mbps(rx + tx))}
                     </div>
-                    ${ledLegend([`<span><svg width="10" height="12" viewBox="0 0 8 12"><path d="M5 0L0 7h3l-1 5 5-7H4z" fill="#f59e0b"/></svg>PoE on</span>`])}`
+                    ${ledLegend([`<span><svg width="10" height="12" viewBox="0 0 8 12"><path d="M5 0L0 7h3l-1 5 5-7H4z" fill="#f59e0b"/></svg>PoE on</span>`], "Hover a port for details · click a port for its clients")}`
             };
         }
     });
@@ -1994,7 +2006,7 @@
                         ${F.kpi("Clients", stations.length, "", "", F.target("wifi", { ap: ap.name }))}
                         ${BANDS.map(b => F.kpi(F.band(b), stations.filter(s => s.band === b).length, "", "", F.target("wifi", { ap: ap.name, band: b }))).join("")}
                     </div>
-                    ${apDetails(ap)}`
+                    ${apDetails(ap, data)}`
             };
         }
     });
@@ -2351,7 +2363,7 @@
             const line = onAp ? `${F.band ? F.band(w.band) : w.band || ""}${w.rssi != null ? ` · ${w.rssi} dBm` : ""}` : onRouter ? (d?.ip || "") : `port ${p.port} · ${speedText(p.link_speed)}`;
             // The whole name, clipped by the inner svg's edge (27 Nov 2026: a
             // name cut in code left a piece of the real name under the stand-ins).
-            return `<g class="node"${tip}>
+            return `<g class="node"${d ? ` data-client="${F.esc(String(d.mac || c.mac).toUpperCase())}"` : ""}${tip}>
                 <rect x="${cx}" y="${cy}" width="${GROUP_CELL[0] - 8}" height="${GROUP_CELL[1] - 8}" rx="6" fill="#1c1d21" stroke="#2b2d33"/>
                 <rect x="${cx + 8}" y="${cy + 9}" width="26" height="18" rx="2" fill="#0d0e11" stroke="#70757d"/>
                 <rect x="${cx + 10}" y="${cy + 11}" width="22" height="14" rx="1" fill="${d?.online === false ? "#26282d" : "#1b2a40"}"/>
@@ -2634,7 +2646,8 @@
                     <rect x="${bx}" y="${by}" width="${bw}" height="22" rx="11"/>
                     <rect x="${bx + 7}" y="${by + 6}" width="11" height="7.5" rx="1.2" class="glyph"/><path d="M${bx + 9.5} ${by + 16.5}h6" class="glyph"/>
                     <text x="${bx + 23}" y="${by + 15.5}" text-anchor="start">${count}</text></g>`;
-                const g = `<g class="node"${nodeTip(n, data, related)}>
+                // The router, a switch or an access point opens its popup (30 Nov 2026).
+                const g = `<g class="node"${["router", "switch", "ap"].includes(n.kind) ? ` data-gear="${F.esc(n.id)}"` : ""}${nodeTip(n, data, related)}>
                     ${nodeIcon(n, data)}
                     <text class="n-name" x="${n.cx}" y="${textY}" text-anchor="middle">${F.esc(name)}</text>
                     ${sub ? `<text class="n-sub" x="${n.cx}" y="${textY + 18 + (count ? 24 : 0)}" text-anchor="middle">${F.esc(sub)}</text>` : ""}
@@ -2649,7 +2662,7 @@
                         ${edges.join("")}
                         ${nodesSvg}
                     </svg></div>
-                    ${ledLegend([`<span><i style="background:#70757d"></i>Not reported / mesh</span>`, `<span class="muted">Dashed WAN = standby · dashed VPN = every VPN server off · moving dots = live traffic</span>`], "Hover anything for its details · the badge under a switch, access point or the router shows its clients")}`
+                    ${ledLegend([`<span><i style="background:#70757d"></i>Not reported / mesh</span>`, `<span class="muted">Dashed WAN = standby · dashed VPN = every VPN server off · moving dots = live traffic</span>`], "Hover anything for its details · click the router, a switch, an access point or a client to open it · the badge under a unit shows its clients")}`
             };
         }
     });

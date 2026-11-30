@@ -792,6 +792,10 @@ a.go { color: inherit; text-decoration: none; cursor: pointer; }
 a.go { transition: color .2s var(--ease); }
 a.go:hover { color: var(--link); text-decoration: underline; }
 .kpi a.go:hover .kpi-value, a.go:hover .kpi-value { color: var(--accent); }
+/* A link that opens nothing (an equipment pop-up takes most links out) reads as plain text. */
+a.go:not([href]) { cursor: inherit; }
+a.go:not([href]):hover { color: inherit; text-decoration: none; }
+a.go:not([href]):hover .kpi-value { color: inherit; }
 
 /* The drawings' grid tables (a switch's ports, Client Access): a title row,
    then the rows. Columns come from --cols. The engine sorts them. */
@@ -854,7 +858,7 @@ a[data-hover-name], a [data-hover-name] { cursor: pointer; }
 .device-art text { font-family: "Segoe UI", system-ui, sans-serif; }
 .device-art .lbl { fill: var(--muted); font-size: 12px; }
 .device-art .lbl-strong { fill: var(--text); font-size: 12px; font-weight: 600; }
-.device-art .hot { cursor: pointer; }
+.device-art a[href] .hot { cursor: pointer; }   /* only a part that opens something; the rest is hover text */
 svg .hl { fill: none; opacity: 0; }   /* a port's hover outline: hidden outside the big pictures (map, thumbnails) */
 .device-art .hl { fill: none; stroke: var(--accent); stroke-width: 2; opacity: 0; transition: opacity .12s; }
 .device-art .hot.hovered .hl { opacity: 1; }
@@ -888,6 +892,7 @@ svg .hl { fill: none; opacity: 0; }   /* a port's hover outline: hidden outside 
 .topo .n-name { fill: var(--text); font-size: 16px; font-weight: 600; }
 .topo .n-sub { fill: var(--muted); font-size: 15px; }
 .topo .node { cursor: default; }
+.topo .node[data-gear], .topo .node[data-client] { cursor: pointer; }   /* opens its popup */
 /* The Clients badge beside a switch or access point: a click shows (or hides) its clients. */
 .topo .topo-clients { cursor: pointer; }
 .topo .topo-clients > rect:first-child { fill: var(--raised); stroke: var(--line-strong); }
@@ -897,7 +902,7 @@ svg .hl { fill: none; opacity: 0; }   /* a port's hover outline: hidden outside 
 .topo .node .ring { fill: none; stroke: var(--accent); stroke-width: 2.5; opacity: 0; }
 .topo .node.hovered .ring, .topo .node.related .ring { opacity: 1; }
 .topo .link .line { fill: none; stroke-linecap: round; stroke-linejoin: round; }
-.topo .link .hit { fill: none; stroke: transparent; stroke-width: 16; cursor: pointer; }
+.topo .link .hit { fill: none; stroke: transparent; stroke-width: 16; }
 .topo .link .flow { fill: none; stroke: #fff; stroke-opacity: .55; stroke-width: 2; stroke-dasharray: 3 11; stroke-linecap: round; animation: fw-flow 1.2s linear infinite; pointer-events: none; }
 .topo .link .flow.fast { animation-duration: .6s; }
 .topo .link .flow.slow { animation-duration: 2.4s; }
@@ -1638,6 +1643,8 @@ a.pl-tag { text-decoration: none; }
 [data-gear-pop] .device-art { width: min(100%, calc(var(--natural-w) * 1.4)); min-width: 0; }
 [data-gear-pop] .kpi-value { font-size: 13px; }
 [data-gear-pop] a { color: inherit; text-decoration: none; cursor: default; }
+[data-gear-pop] a[href] { cursor: pointer; }   /* the links that show clients (30 Nov 2026) */
+[data-gear-pop] a.go[href]:hover { color: var(--link); text-decoration: underline; }
 /* Internet Patterns */
 .pt-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 8px; }
 .pt-pick { display: inline-flex; align-items: center; gap: 6px; }
@@ -1753,7 +1760,7 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 /* VPN page: a card per server, after Firewalla's VPN Server screen. */
 .vp-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .vp-name { font-size: var(--fs-title); }
-.vp-switch { cursor: default; padding: 0; }
+.vp-switch, .hw-switch.vp-switch { cursor: default; padding: 0; }
 .vp-clients { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
 .info-dialog:has(.gear-part) { width: min(1080px, 94vw); }
 .gear-part { margin-bottom: 14px; overflow-x: auto; }
