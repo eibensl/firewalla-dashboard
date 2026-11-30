@@ -2894,6 +2894,16 @@ def site_check_match(rule, site, country):
         return "yes" if mid and (site == mid or site.endswith("." + mid)) else "no"
     if kind == "target_list":
         tl = msp["lists"].get(str(m.get("id") or "")) or {}
+        target = str(m.get("id") or rule.get("target") or "")
+        # Lists Firewalla keeps can't be read here. Its DoH list holds DNS
+        # servers, its ad lists (OISD, HaGeZi, Goodbye Ads) ads, trackers and
+        # malware: a name that looks like neither isn't counted as on them
+        # (30 Nov 2026: they made every site Unclear). The cell says so.
+        if target == "doh":
+            return "maybe" if re.search(r"(^|[.-])(dns|doh|resolver)\d*([.-]|$)", site) else "no"
+        if target in OUTBOUND_NOISE_LISTS:
+            what = dest_classify(site)["what"]
+            return "maybe" if any(w in what for w in ("ads", "analytics", "track", "telemetry", "usage data")) else "no"
         if not str(m.get("id") or "").startswith("TL-") or "targets" not in tl:
             return "maybe"
         lines = [str(t).split(",")[0].strip().lower() for t in tl.get("targets") or [] if str(t).strip() and not str(t).startswith("#")]
@@ -2935,6 +2945,10 @@ def site_check_cell(side, site, rules, reach, country, now, sides_all=None):
             if any(seen == "exact" and e["allowed"] > since and e["mac"] in sides_all and access_covers(r.get("applies_on"), sides_all[e["mac"]])
                    for (m, seen), e in reach.items()):
                 hit = "no"
+        target = str((r.get("matching") or {}).get("id") or "")
+        if hit == "no" and r.get("action") == "block" and (target == "doh" or target in OUTBOUND_NOISE_LISTS):
+            cell["notes"].append(f"Rule #{r.get('pid')} {access_rule_text(r)} uses a list Firewalla keeps, which can't be read here; "
+                                 f"the name doesn't look like what it holds ({'DNS servers' if target == 'doh' else 'ads, trackers, malware'}).")
         if hit == "no":
             continue
         rank = (-1, -1) if r.get("aid") and r.get("action") == "block" else (r.get("seq") if r.get("seq") is not None else 2, access_rule_level(r))
@@ -2980,12 +2994,12 @@ def site_check_cell(side, site, rules, reach, country, now, sides_all=None):
     last_blocked, last_allowed = cell["hist"]["blocked"], cell["hist"]["allowed"]
     recent = max(last_blocked, last_allowed) >= now - SITE_CHECK_RECENT
     if cell["verdict"] != "blocked" and not allowed_by_rule and not recent and block_adblock_covers(mac):
-        # Not tried by this client lately: other clients Ad Block refused it
-        # lately, and none reached it, so Ad Block's lists hold it.
+        # Not tried by this client lately: Ad Block refused it for other
+        # clients lately, after anyone last reached it, so its lists hold it.
         refused = [e for (m, seen), e in reach.items() if m != mac and seen == "exact" and e["blocked"] >= now - SITE_CHECK_RECENT
                    and any(b.get("kind") == "adblock" for b in e["blocked_by"])]
-        reached = [e for (m, seen), e in reach.items() if seen == "exact" and e["allowed"] >= now - SITE_CHECK_RECENT]
-        if refused and not reached:
+        reached = max([e["allowed"] for (m, seen), e in reach.items() if seen == "exact"] or [0])
+        if refused and max(e["blocked"] for e in refused) > reached:
             cell.update(verdict="blocked", label="Ad Block (likely)", kind="adblock", seen=True,
                         text=f"Ad Block (likely): it refused this name for {', '.join(e['name'] for e in refused[:3])} lately, and Ad Block covers this client too.")
     if cell["verdict"] == "unclear" and recent:
