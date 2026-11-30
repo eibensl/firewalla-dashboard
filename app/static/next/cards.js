@@ -413,6 +413,12 @@
             if (ml?.down && !ml.acked)
                 out.push(["bad", `Firewalla MSP is disconnected since ${F.dateTime(ml.since)}: ${ml.why}. Alarms and target lists aren't being updated. Fix it, or remove MSP, on Settings`,
                           "settings", "Firewalla MSP Is Disconnected", ml.since, "msp-link"]);
+            // Claude Is Disconnected (owner, 30 Nov 2026): Claude is set up and for 10 minutes hasn't been able to
+            // answer. Red until it works again, it is removed or switched off on Settings, or it is acknowledged.
+            const cll = data.claude_link;
+            if (cll?.down && !cll.acked)
+                out.push(["bad", `Claude is disconnected since ${F.dateTime(cll.since)}: ${cll.why}. Questions wait until it answers again. See Settings, Ask Claude`,
+                          "settings", "Claude Is Disconnected", cll.since, "claude-link"]);
             (data.internet_page?.slow_tests || []).forEach(name => out.push(["warn", `${name} speed test under 80% of its usual`, "internet"]));
             Object.entries(data.equipment_verdicts || {}).forEach(([id, v]) => {
                 const why = String(v.sentence || "").replace(/^Needs a Look: /, "").replace(/^.*?(?:confirm it|our checks fail): /, "").split(/[;.] /)[0].replace(/\.$/, "");
@@ -429,7 +435,7 @@
             D.healthAll(data, wans).filter(a => !F.easyTopic(D.attentionKind(a))).forEach(a => {
                 const [words, n] = D.attentionWords(a[1]), was = (silenced[D.attentionKind(a)] || {}).items || {};
                 // The internet down can't be silenced.
-                const urgent = a[0] === "bad" && D.attentionKind(a) === "internet";
+                const urgent = (a[0] === "bad" && D.attentionKind(a) === "internet") || /-link$/.test(a[5] || "");   // nor MSP / Claude Is Disconnected: only Acknowledge clears those
                 (!urgent && was[words] !== undefined && n <= was[words] ? hidden : shown).push(a);
             });
             return { shown, hidden };
@@ -534,10 +540,12 @@
             hb.shown.forEach(c => {
                 const kind = D.attentionKind(c);
                 // A Needs a Look can be acknowledged right here (23 Nov 2026).
-                const v = c[5] ? (data.equipment_verdicts || {})[c[5]] : null;
+                const dashLink = c[5] === "msp-link" || c[5] === "claude-link";   // the dashboard's own links: acknowledged, never silenced
+                const v = c[5] && !dashLink ? (data.equipment_verdicts || {})[c[5]] : null;
                 rows.push({ tone: c[0] === "bad" ? "bad" : "open", text: hb.short(c), tip: c[1] + (v?.clears ? ` · It ${v.clears}.` : ""), link: c[2], page: kind === "network" ? "equipment" : kind,
-                            area: c[5] === "msp-link" ? "The Dashboard" : "Network", at: c[4] || null, silence: (c[0] === "bad" && kind === "internet") || c[5] === "msp-link" ? null : kind,
+                            area: dashLink ? "The Dashboard" : "Network", at: c[4] || null, silence: (c[0] === "bad" && kind === "internet") || dashLink ? null : kind,
                             ack: c[5] === "msp-link" ? { action: "nd-msp-ack", value: "", tip: "You have seen it: it leaves Status until MSP has answered and stopped again. Settings keeps showing the failed read" }
+                                : c[5] === "claude-link" ? { action: "nd-claude-ack", value: "", tip: "You have seen it: it leaves Status until Claude has worked and dropped again. Settings keeps showing it" }
                                 : v?.state === "look" ? { action: "nd-look-ack", value: c[5], tip: "You have seen it: it turns grey on every page and leaves Needs You, and turns yellow again only if another check fails" } : null });
             });
             const toneOf = (page, at) => (at || 0) > (seen[page] || 0) ? "new" : "open";

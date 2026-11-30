@@ -16,7 +16,7 @@ from fastapi import Body
 from core import (
     DATA_DIR,
     FLOW_HISTORY_DATABASE, Fields, INTERFACE_METADATA, LIVE_URL, RECENT_FLOW_MAX_RECORDS, ROUTER_IS_GOLD_PRO, router_read_note, router_reads, router_reads_lock,
-    SYSTEM_LIVESTATS_STALE_SECONDS, app, claude_load, claude_lock, internet_flow_fingerprints,
+    SYSTEM_LIVESTATS_STALE_SECONDS, app, claude_problem, claude_source, claude_worker, internet_flow_fingerprints,
     StateFileError, internet_flow_lock, internet_flow_records, mbps, msp, policy_read_json, recent_flow_lock, replace_contents,
     recent_flow_records, state,
 )
@@ -2003,13 +2003,16 @@ def dashboard_health(now):
     """The dashboard's own parts (Settings › Dashboard Health; the Dashboard
     Part Not Working alert watches the same list)."""
     fh = state.get("flow_history") or {}
-    with claude_lock:
-        seen = ((claude_load().get("worker") or {}).get("seen_at")) or 0
     ping_ok = bool(ping_status["ok_at"]) and now - ping_status["ok_at"] < 120
     # MSP is optional (owner, 30 Nov 2026): not set up, or removed on Settings, shows N/A and is never a problem.
     from traffic import msp_settings
     msp_source = msp_settings()[2]
     msp_off = msp_source in ("removed", "none")
+    # Ask Claude is optional too (owner, 30 Nov 2026): removed or switched off on Settings, or never set up, shows
+    # N/A; set up, it is a problem while Claude can't answer (not seen, key or sign-in refused, credit used up).
+    claude_from = claude_source()
+    claude_off = claude_from not in ("key", "on")
+    claude_why = None if claude_off else claude_problem(now)
     return [
         {"name": "Router (SSH tunnel, live statistics)", "ok": bool(state.get("connected")) and not (state.get("live_stats_health") or {}).get("stale"),
          "detail": f"last data {_ago(now, state.get('last_update'))}" if state.get("connected") else "not connected"},
@@ -2031,7 +2034,9 @@ def dashboard_health(now):
                    else msp.get("error") or f"last read {_ago(now, msp.get('at'))}"},
         {"name": "Speed tests", "ok": not speedtest_scheduler_state.get("last_error"),
          "detail": speedtest_scheduler_state.get("last_error") or "running on schedule"},
-        {"name": "Claude on the NAS", "ok": now - seen < 90, "detail": f"last seen {_ago(now, seen)}"},
+        {"name": "Claude", "ok": claude_why is None, "na": claude_off,
+         "detail": {"removed": "removed on Settings", "off": "switched off on Settings"}.get(claude_from, "not set up (optional)") if claude_off
+                   else claude_why or f"last seen {_ago(now, claude_worker.get('seen_at'))}"},
         {"name": "Ping test", "ok": not NAS_INTERNET_TESTS or ping_ok or now - (ping_status["started_at"] or now) < 120,
          "detail": "off for this router: the NAS's pings would measure another internet line (FIREWALLA_NAS_INTERNET_TESTS)" if not NAS_INTERNET_TESTS else
                    (f"last reply {_ago(now, ping_status['ok_at'])}" if ping_status["ok_at"] else "no reply yet")

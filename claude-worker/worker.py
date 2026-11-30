@@ -61,7 +61,8 @@ API_KEY = secret("claude_api_key")
 WORKER_KEY = secret("claude_worker_key")
 # What the Settings page shows about the API key: "missing", "ok",
 # "refused" (wrong or deleted key), "no-credit", "limit" (the Console's
-# spend limit or a rate limit), "error" (anything else; see the answer).
+# monthly spend limit), "busy" (too many questions at once, for a minute),
+# "error" (anything else; see the answer).
 key_state = "ok" if API_KEY else "missing"
 
 
@@ -158,10 +159,15 @@ def ask(client, job):
         key_state = "refused"
         return failed(f"Anthropic refused the API key: check config/claude_api_key ({exc.message})", model, started)
     except anthropic.RateLimitError as exc:
-        key_state = "limit"
-        return failed(f"Anthropic's limit reached (the Console's spend limit or too many questions at once): {exc.message}", model, started)
+        key_state = "busy"
+        return failed(f"Anthropic is busy (too many questions at once): {exc.message}", model, started)
     except anthropic.APIStatusError as exc:
-        key_state = "error"
+        # Anthropic says an empty credit balance or a reached monthly spend
+        # limit in the error's words (a 400), not only by its number.
+        words = str(exc.message or "").lower()
+        key_state = "no-credit" if "credit balance" in words else "limit" if "usage limit" in words or "spend limit" in words else "error"
+        if key_state != "error":
+            return failed(f"The credit or monthly spend limit is used up: check Billing and Limits in the Claude Console ({exc.message})", model, started)
         return failed(f"Anthropic error {exc.status_code}: {exc.message}", model, started)
     except anthropic.APIConnectionError as exc:
         return failed(f"Anthropic couldn't be reached: {exc}", model, started)
@@ -199,7 +205,7 @@ def check_key(client):
     except (anthropic.AuthenticationError, anthropic.PermissionDeniedError):
         return "refused"
     except anthropic.RateLimitError:
-        return "limit"
+        return "busy"
     except anthropic.APIStatusError:
         return "error"
     except anthropic.APIConnectionError:
@@ -229,10 +235,23 @@ def load_keys(client):
     return client
 
 
+def heartbeat():
+    """Only reports this worker and its key's state to the dashboard."""
+    try:
+        if WORKER_KEY:
+            call("/api/claude/next?heartbeat=1")
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        print("dashboard not reachable:", exc, flush=True)
+
+
 def loop():
     print(f"Claude worker started, asking {DASHBOARD} every {POLL_SECONDS} s", flush=True)
-    client = load_keys(None)
+    client = None
     while True:
+        # The key is read again each time round: a key added, changed or
+        # removed on the dashboard's Settings page counts at once (removed:
+        # nothing more is asked with it).
+        client = load_keys(client)
         # Questions are taken only with a key Anthropic accepts: every one
         # taken without would fail (the day's digest among them), so they
         # wait on the dashboard. Meanwhile the worker only reports itself
@@ -257,20 +276,24 @@ def loop():
                         print(f"question {job['id']}: the dashboard didn't take the answer ({exc}); trying again", flush=True)
                         time.sleep(POLL_SECONDS)
                 # A refused key, no credit or a reached limit fails every
-                # question the same way: the rest wait 10 minutes (a new
-                # key is picked up after that).
-                if key_state in ("refused", "no-credit", "limit"):
-                    print(f"Claude can't be used right now ({key_state}): waiting 10 minutes.", flush=True)
-                    time.sleep(600)
-                    client = load_keys(client)
+                # question the same way: the rest wait 10 minutes, too many
+                # at once 1 minute. Meanwhile the worker still reports in
+                # each minute (the dashboard tells "not running" from "no
+                # credit"), and a key changed or removed ends the wait.
+                if key_state in ("refused", "no-credit", "limit", "busy"):
+                    minutes = 1 if key_state == "busy" else 10
+                    print(f"Claude can't be used right now ({key_state}): waiting {minutes} minute{'s' if minutes > 1 else ''}.", flush=True)
+                    for _ in range(minutes):
+                        time.sleep(60)
+                        before = API_KEY
+                        client = load_keys(client)
+                        heartbeat()
+                        if API_KEY != before:
+                            break
                 continue   # there may be more waiting
         except (urllib.error.URLError, OSError, ValueError) as exc:
             print("dashboard not reachable:", exc, flush=True)
-        if WORKER_KEY and usable:
-            time.sleep(POLL_SECONDS)
-        else:
-            time.sleep(60)
-            client = load_keys(client)
+        time.sleep(POLL_SECONDS if WORKER_KEY and usable else 60)
 
 
 if __name__ == "__main__":

@@ -83,7 +83,7 @@ from routes import (   # Routes (D-1110; its addresses register when it loads)
     routes_worker,
 )
 from assistant import (
-    CLAUDE_MODEL, alert_worker, alerts_public, button_wait, digest_settings, claude_batch_worker,
+    CLAUDE_MODEL, alert_worker, alerts_public, button_wait, digest_settings, claude_batch_worker, claude_link_worker, claude_settings_public,
     digest_mail_settings, digest_public, digest_worker, initialize_questions, questions_worker,
 )
 from setup import (   # the guided setup (its addresses register when it loads)
@@ -142,6 +142,7 @@ def api_settings_page():
         "server": {"started_at": SETTINGS_STARTED_AT, "code_dated": max(os.path.getmtime(os.path.join(os.path.dirname(__file__), f)) for f in os.listdir(os.path.dirname(__file__)) if f.endswith(".py"))},
         "missing": missing_settings_view(),
         "msp": msp_settings_public(),
+        "ask_claude": claude_settings_public(),
         "setup": setup_summary(),
     }
 
@@ -261,6 +262,7 @@ def startup():
         traffic_worker,
         digest_worker,
         claude_batch_worker,
+        claude_link_worker,
         dest_lists_worker,
         equipment_health_worker,
         questions_worker,

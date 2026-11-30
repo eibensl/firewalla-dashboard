@@ -22,6 +22,7 @@ from core import (
     site_mail_name,
     claude_answer_fill, claude_reply_format, claude_usage_publish, CLAUDE_STYLE, CLAUDE_STYLE_MARK,
     policy_read_json, public_error, state,
+    CLAUDE_API_KEY_FILE, CLAUDE_SETTINGS_FILE, claude_keys_here, claude_off_write, claude_problem, claude_set_up, claude_source,
 )
 from flows import (
     flow_history_reader,
@@ -50,7 +51,7 @@ from traffic import (
     api_outbound, dest_asn, dest_classify, device_activity_detail, outbound_base,
     outbound_data, site_test_load, site_test_lock, site_test_results, traffic_bytes,
     traffic_companions_of, traffic_device_name, traffic_loaded_by, traffic_rule_name,
-    patterns_lock, patterns_save, patterns_state,
+    patterns_lock, patterns_save, patterns_state, msp_change_allowed,
 )
 
 
@@ -107,6 +108,193 @@ def claude_worker_ok(request: Request):
         return False
     given = request.headers.get("x-worker-key", "")
     return len(key) >= 32 and hashlib.sha256(given.encode()).digest() == hashlib.sha256(key.encode()).digest()
+
+
+# A refused sign-in in a failed answer (worker.js has no key state of its own).
+CLAUDE_SIGN_IN_ERROR = re.compile(r"\b401\b|unauthori[sz]ed|authenticat|oauth|invalid (api key|token)|token (has )?expired", re.I)
+
+
+def claude_worker_note(request, payload=None):
+    """What the worker says about its sign-in: the API key's state as
+    worker.py found it (x-worker-key-state), or, for a worker that signs in
+    by itself (worker.js), when its token was made and what its last answer
+    showed (refused, or working again)."""
+    key_state = request.headers.get("x-worker-key-state", "")
+    if key_state in ("ok", "missing", "refused", "no-credit", "limit", "busy", "error"):
+        claude_worker["key_state"] = key_state
+    elif payload is not None:
+        if payload.get("ok"):
+            claude_worker["key_state"] = "ok"
+        elif CLAUDE_SIGN_IN_ERROR.search(str(payload.get("error") or "")):
+            claude_worker["key_state"] = "refused"
+    made = request.headers.get("x-worker-token-made")
+    if made is not None:
+        try:
+            claude_worker["token_made"] = float(made) or None
+        except ValueError:
+            claude_worker["token_made"] = None
+
+
+# ------------------------------------------------------------
+# ASK CLAUDE ON SETTINGS (owner, 30 Nov 2026): add or remove the Anthropic
+# API key (a copy with the guided setup), or switch Claude on and off (one
+# whose worker signs in by itself). And "Claude Is Disconnected": Claude is
+# set up and for CLAUDE_LINK_SECONDS in a row the worker hasn't been seen,
+# its key or sign-in is refused, or the credit or monthly limit is used up.
+# Status turns red with one item until Claude works again, it is removed or
+# switched off, or you acknowledge it (then it stays off Status until Claude
+# has worked and dropped again). Not raised in the first CLAUDE_LINK_SECONDS
+# after a start. Kept in /data/claude_link.json, so a restart doesn't raise
+# an acknowledged one again.
+# ------------------------------------------------------------
+CLAUDE_LINK_SECONDS = int(os.environ.get("FIREWALLA_CLAUDE_LINK_SECONDS", "600"))
+CLAUDE_LINK_FILE = os.environ.get("FIREWALLA_CLAUDE_LINK_FILE", os.path.join(DATA_DIR, "claude_link.json"))
+CLAUDE_KEY_RULE = re.compile(r"sk-ant-[A-Za-z0-9_\-]{20,300}")
+
+
+def claude_link_set(down, why=None, since=None):
+    """Publishes state["claude_link"] for Status; saved when it changes."""
+    was = state.get("claude_link") or {}
+    if down:
+        now_is = {"down": True, "since": was.get("since") if was.get("down") else since or time.time(),
+                  "why": why or "Claude doesn't answer", "acked": bool(was.get("acked")) if was.get("down") else False}
+    else:
+        now_is = {"down": False}
+    if now_is == was:
+        return
+    state["claude_link"] = now_is
+    try:
+        temporary = CLAUDE_LINK_FILE + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(now_is, handle)
+        os.replace(temporary, CLAUDE_LINK_FILE)
+    except OSError as exc:
+        print("Claude link state not saved:", exc)
+
+
+def claude_link_load():
+    try:
+        with open(CLAUDE_LINK_FILE, encoding="utf-8") as handle:
+            saved = json.load(handle)
+        if isinstance(saved, dict) and saved.get("down"):
+            state["claude_link"] = {"down": True, "since": saved.get("since") or time.time(), "why": str(saved.get("why") or "Claude doesn't answer"),
+                                    "acked": bool(saved.get("acked"))}
+    except (OSError, ValueError):
+        pass
+
+
+@app.post("/api/claude/link-ack")
+def api_claude_link_ack():
+    """Needs You's Acknowledge on Claude Is Disconnected: it leaves Status
+    until Claude has worked and dropped again."""
+    link = dict(state.get("claude_link") or {})
+    if link.get("down"):
+        link["acked"] = True
+        state["claude_link"] = link
+        try:
+            with open(CLAUDE_LINK_FILE, "w", encoding="utf-8") as handle:
+                json.dump(link, handle)
+        except OSError:
+            pass
+    return {"ok": True}
+
+
+def claude_link_worker():
+    """Every 15 seconds: is a set-up Claude still answering?"""
+    claude_link_load()
+    bad_since = None
+    while True:
+        now = time.time()
+        try:
+            why = claude_problem(now) if claude_set_up() else None
+            if why is None:
+                bad_since = None
+                claude_link_set(False)
+            else:
+                bad_since = bad_since or now
+                if now - bad_since >= CLAUDE_LINK_SECONDS and now - SETTINGS_STARTED_AT >= CLAUDE_LINK_SECONDS:
+                    claude_link_set(True, why, bad_since)
+                elif (state.get("claude_link") or {}).get("down"):
+                    claude_link_set(True, why)   # still down after a restart: the why as it is now
+        except Exception as exc:
+            print("Claude link check error:", exc)
+        time.sleep(15)
+
+
+def claude_settings_public():
+    """Settings' Ask Claude box: where it stands (never the key itself)."""
+    source = claude_source()
+    return {"source": source, "set_up": source in ("key", "on"), "keys": claude_keys_here(),
+            "seen_at": claude_worker.get("seen_at"), "key_state": claude_worker.get("key_state"),
+            "problem": claude_problem() if source in ("key", "on") else None, "link": state.get("claude_link") or {"down": False}}
+
+
+def claude_key_check(key):
+    """A new Anthropic API key, checked with Anthropic before it is saved:
+    the model list is read (free, no question asked). -> None when it was
+    accepted, else why not in plain words."""
+    try:
+        answer = requests.get("https://api.anthropic.com/v1/models?limit=1", timeout=20,
+                              headers={"x-api-key": key, "anthropic-version": "2023-06-01"})
+    except requests.RequestException:
+        return "Anthropic didn't answer. Check that the dashboard reaches the internet, and try again."
+    if answer.status_code in (401, 403):
+        return "Anthropic refused the key. Copy it again from the Claude Console, or make a new one."
+    if answer.status_code == 429:
+        return "Anthropic is busy just now. Try again in a minute."
+    if answer.status_code != 200:
+        return f"Anthropic answered with an error ({answer.status_code}). Try again in a few minutes."
+    return None
+
+
+def claude_forget_off():
+    """A key saved again (here or in setup step 6): the removed record goes."""
+    if os.path.exists(CLAUDE_SETTINGS_FILE):
+        claude_off_write(False)
+
+
+@app.post("/api/setup/claude-change")   # under /api/setup: the setup sign-in is kept for that path only
+def api_claude_change(request: Request, payload: dict = Body(default={})):
+    """Settings' Ask Claude box: {"key": ...} checks a new API key with
+    Anthropic and saves it; {"remove": true} removes the key (a copy with
+    its own key) or switches Claude off (one whose worker signs in by
+    itself); {"on": true} switches it on again there. The key is never sent
+    back to a page."""
+    if not msp_change_allowed(request):
+        return {"ok": False, "need_code": True, "error": "Sign in to Setup with the setup code first, then try again."}
+    keys = claude_keys_here()
+    if payload.get("remove"):
+        claude_off_write(True)
+        if keys:
+            try:
+                os.remove(CLAUDE_API_KEY_FILE)
+            except FileNotFoundError:
+                pass
+            except OSError as exc:
+                claude_off_write(False)
+                return {"ok": False, "error": f"The key file couldn't be removed ({exc.strerror or exc}). Nothing changed."}
+        claude_worker.pop("key_state", None)
+        claude_link_set(False)
+        return {"ok": True, "note": "Claude is removed: nothing is asked any more. Add a key here again any time." if keys
+                else "Claude is off: nothing is asked until you turn it on again. Questions asked meanwhile wait."}
+    if payload.get("on"):
+        if keys:
+            return {"ok": False, "error": "Paste an Anthropic API key and press Check and Save."}
+        claude_off_write(False)
+        return {"ok": True, "note": "Claude is on again: questions that waited are answered in the next minutes."}
+    if not keys:
+        return {"ok": False, "error": "Claude signs in by itself here: its sign-in is changed in its file on the NAS."}
+    key = str(payload.get("key") or "").strip()
+    if not CLAUDE_KEY_RULE.fullmatch(key):
+        return {"ok": False, "error": "An Anthropic API key starts with sk-ant-. Copy it again from the Claude Console."}
+    refused = claude_key_check(key)
+    if refused:
+        return {"ok": False, "error": refused}
+    from setup import setup_write_file   # there in every copy that keeps its own key
+    setup_write_file(os.path.basename(CLAUDE_API_KEY_FILE), key + "\n")
+    claude_forget_off()
+    claude_worker.pop("key_state", None)
+    return {"ok": True, "note": "Anthropic accepted the key. Claude starts answering within a minute."}
 
 
 def claude_policy_facts(ref):
@@ -725,8 +913,24 @@ def claude_policy_fresh_start():
         claude_save(st)
 
 
+def claude_batch_drop():
+    """Ask Claude removed or off: no hourly check is asked (it would only
+    wait), and one already waiting goes, its own questions back to wait
+    for the next one once Claude is on."""
+    with claude_lock:
+        st = claude_load()
+        waiting = [q for q in st["questions"] if q["kind"] == "batch" and q["status"] == "queued"]
+        if not waiting:
+            return
+        st["questions"] = [q for q in st["questions"] if q not in waiting]
+        claude_save(st)
+    questions_mark([int(i["key"].partition(":")[2]) for q in waiting for i in q.get("items") or [] if i["key"].startswith("question:")],
+                   "hourly", "batched")
+
+
 def claude_batch_worker():
-    """Once an hour (first a few minutes after a start): the hourly check."""
+    """Once an hour (first a few minutes after a start): the hourly check.
+    Not while Ask Claude is removed or switched off."""
     time.sleep(180)   # let the pages fill after a restart
     while True:
         try:
@@ -734,7 +938,9 @@ def claude_batch_worker():
                 st = claude_load()
             if not st.get("policy_fresh_start"):
                 claude_policy_fresh_start()
-            if time.time() - (st.get("batch_at") or 0) >= CLAUDE_BATCH_EVERY - 30:
+            if not claude_set_up():
+                claude_batch_drop()
+            elif time.time() - (st.get("batch_at") or 0) >= CLAUDE_BATCH_EVERY - 30:
                 claude_batch_queue()
                 with claude_lock:
                     st = claude_load()
@@ -846,7 +1052,11 @@ def claude_allowlist_store(q, text, meta, error=None):
 
 
 def claude_decided_queue(units, now):
-    """Queue the nightly question (one, with every unit). Returns how many."""
+    """Queue the nightly question (one, with every unit). Returns how many:
+    none while Ask Claude is removed or switched off (it would only wait;
+    the Policy page says so)."""
+    if not claude_set_up():
+        return 0
     items = [{"key": u["key"], "facts": claude_with_changes(u["facts"])} for u in units]
     prompt = (f"{len(items)} Decided items whose traffic changed (JSON), as of " + datetime.fromtimestamp(now).strftime("%Y-%m-%d %H:%M") + ":\n"
               + json.dumps({"items": items}, ensure_ascii=False, default=str))
@@ -1008,19 +1218,17 @@ def api_claude_next(request: Request):
     now = time.time()
     with claude_lock:
         st = claude_load()
-        # The API key as the worker last found it (worker.py key_state).
-        key_state = request.headers.get("x-worker-key-state", "")
-        if key_state not in ("ok", "missing", "refused", "no-credit", "limit", "error"):
-            key_state = None
+        claude_worker_note(request)
         try:
             memory = [int(v) if v.isdigit() else None for v in (request.headers.get("x-worker-memory") or "").split("/")[:2]] + [None, None]
         except ValueError:
             memory = [None, None]
-        claude_worker.update({"seen_at": now, "version": request.headers.get("x-worker-version", "")[:40], "key_state": key_state,
+        claude_worker.update({"seen_at": now, "version": request.headers.get("x-worker-version", "")[:40],
                               "memory": memory[0], "memory_limit": memory[1]})
         # ?heartbeat=1: the worker only reports itself (no usable API key
-        # yet), and no question is taken.
-        if request.query_params.get("heartbeat"):
+        # yet), and no question is taken. Ask Claude removed or switched off
+        # on Settings: none is handed out either; they wait until it is on.
+        if request.query_params.get("heartbeat") or not claude_set_up():
             return {"id": None}
         changed = False   # the file is saved only when a question changed, not on every heartbeat
         failed = []       # questions given up on here: their Questions messages are told below
@@ -1058,6 +1266,7 @@ def api_claude_next(request: Request):
             q.update(status="working", taken_at=now, tries=q["tries"] + 1)
             job = {"id": q["id"], "model": CLAUDE_MODEL, "system": built[0], "prompt": built[1],
                    "max_seconds": CLAUDE_BATCH_WORK_SECONDS - 60 if q["kind"] in ("batch", "decided") else 180}
+            claude_worker["busy_until"] = now + job["max_seconds"] + 60   # away answering it: not "not running"
             break
         if changed:
             claude_save(st)
@@ -1072,6 +1281,8 @@ def api_claude_next(request: Request):
 def api_claude_answer(request: Request, payload: dict = Body(default={})):
     if not claude_worker_ok(request):
         return Response(status_code=403)
+    claude_worker_note(request, payload)
+    claude_worker.update(seen_at=time.time(), busy_until=0)
     qid = str(payload.get("id") or "")
     with claude_lock:
         st = claude_load()
@@ -1753,7 +1964,7 @@ def api_questions(thread: int = None, q: str = None):
     running, off = claude_running(st)
     return {"threads": threads, "messages": messages, "asked_today": today.get("asked", 0), "cap": CLAUDE_DAILY_CAP,
             "next_batch": (st.get("batch_at") or time.time()) + CLAUDE_BATCH_EVERY,
-            "worker_up": running, "ask_off": off, "new": sum(1 for t in threads if t["unread"]), "now": time.time()}
+            "worker_up": running, "ask_off": off, "source": claude_source(), "new": sum(1 for t in threads if t["unread"]), "now": time.time()}
 
 
 @app.get("/api/questions/on-items")
@@ -2325,8 +2536,6 @@ def policy_digest_line(now=None):
 def digest_queue(day, by):
     """Gather the facts and queue today's digest (replacing an earlier one
     for the day). Outside the Claude lock: the page builders take it."""
-    prompt = (f"Facts for the daily digest of {day} (JSON), as of " + datetime.now().strftime("%Y-%m-%d %H:%M") + ":\n"
-              + json.dumps(digest_facts(), ensure_ascii=False, default=str))
     try:
         policy_line = policy_digest_line()
     except Exception as exc:
@@ -2336,6 +2545,20 @@ def digest_queue(day, by):
     except Exception as exc:
         security_line = None
         public_error("Digest security line", exc)
+    if not claude_set_up():
+        # Ask Claude removed or off (30 Nov 2026): the digest is still written and
+        # emailed at its hour, with the dashboard's own lines and no summary by Claude.
+        with claude_lock:
+            st = claude_load()
+            st["questions"] = [q for q in st["questions"] if not (q["kind"] == "digest" and q["ref"] == day)]
+            st["answers"][f"digest:{day}"] = {"summary": "Written without Claude: Ask Claude is off on Settings, so only the dashboard's own lines are here.",
+                                              "needs_you": [], "noted": [], "all_clear": False, "no_claude": True, "at": time.time(), "by": by,
+                                              **{k: v for k, v in (("policy_line", policy_line), ("security_line", security_line)) if v}}
+            claude_save(st)
+        threading.Thread(target=digest_mail, args=(day,), daemon=True).start()
+        return
+    prompt = (f"Facts for the daily digest of {day} (JSON), as of " + datetime.now().strftime("%Y-%m-%d %H:%M") + ":\n"
+              + json.dumps(digest_facts(), ensure_ascii=False, default=str))
     with claude_lock:
         st = claude_load()
         st["questions"] = [q for q in st["questions"] if not (q["kind"] == "digest" and q["ref"] == day)]
@@ -2361,9 +2584,11 @@ def digest_worker():
             s = digest_settings()
             if s["on"] and now.hour >= s["hour"]:
                 hour_at = now.replace(hour=s["hour"], minute=0, second=0, microsecond=0).timestamp()
+                # With Ask Claude off a digest waiting for Claude doesn't count: it is written without Claude.
+                claude_on = claude_set_up()
                 with claude_lock:
                     st = claude_load()
-                    have = ((st["answers"].get(f"digest:{day}") or {}).get("at") or 0) >= hour_at or any(
+                    have = ((st["answers"].get(f"digest:{day}") or {}).get("at") or 0) >= hour_at or claude_on and any(
                         q["kind"] == "digest" and q["ref"] == day and (q["status"] in ("queued", "working") or (q.get("asked_at") or 0) >= hour_at)
                         for q in st["questions"])
                 if not have:
@@ -2424,7 +2649,8 @@ def digest_mail_body(day, a):
     import html as H
     need = a.get("needs_you") or []
     label = datetime.strptime(day, "%Y-%m-%d").strftime("%a %d %b")
-    subject = f"{site_mail_name('Network Digest')} {label}: " + (f"{len(need)} thing{'s' if len(need) != 1 else ''} need{'s' if len(need) == 1 else ''} you" if need else "all clear")
+    subject = f"{site_mail_name('Network Digest')} {label}: " + (f"{len(need)} thing{'s' if len(need) != 1 else ''} need{'s' if len(need) == 1 else ''} you" if need
+                                                                 else "written without Claude" if a.get("no_claude") else "all clear")
     link = DIGEST_DASHBOARD_URL
     text = [a.get("summary", "")] + [a[k] for k in ("policy_line", "security_line") if a.get(k)] + [""]
     if need:
@@ -2437,11 +2663,14 @@ def digest_mail_body(day, a):
         text += [f"- {x}" for x in a["noted"]]
         text.append("")
     vio = a.get("violations") or []
+    # Written without Claude (Ask Claude off): no violations were looked at, so none are listed as "None open".
+    no_claude = bool(a.get("no_claude"))
     text.append("POLICY VIOLATIONS")
     for v in vio:
         text += [f"- {v.get('what')} [{v.get('verdict')}]", f"  {v.get('details')}", f"  Claude: {v.get('assessment')}", f"  Do: {v.get('do')} ({link}#policy)"]
-    text += ([] if vio else ["None open."]) + [""]
-    text.append(f"Written by Claude for {MAIL_FROM_DASHBOARD} (advice only). Dashboard: {link}#status")
+    text += ([] if vio else [f"Not looked at without Claude: the Violations page has them ({link}#violations)." if no_claude else "None open."]) + [""]
+    text.append(f"Written by {MAIL_FROM_DASHBOARD} without Claude. Dashboard: {link}#status" if no_claude
+                else f"Written by Claude for {MAIL_FROM_DASHBOARD} (advice only). Dashboard: {link}#status")
     rows = "".join(f"<li><b>{H.escape(n.get('what') or '')}</b>: {H.escape(n.get('why') or '')}<br>Do: {H.escape(n.get('do') or '')} "
                    f"<a href=\"{H.escape(link)}#{H.escape(n.get('page') or 'status')}\">open</a></li>" for n in need)
     noted = "".join(f"<li>{H.escape(x)}</li>" for x in a.get("noted") or [])
@@ -2453,9 +2682,11 @@ def digest_mail_body(day, a):
             + "".join(f"<p>{H.escape(a[k])}</p>" for k in ("policy_line", "security_line") if a.get(k))
             + (f"<h3 style=\"margin:12px 0 4px\">Needs You</h3><ul>{rows}</ul>" if need else "")
             + (f"<h3 style=\"margin:12px 0 4px\">Noted</h3><ul>{noted}</ul>" if noted else "")
-            + "<h3 style=\"margin:12px 0 4px\">Policy Violations</h3>" + (f"<ul>{vrows}</ul>" if vio else "<p>None open.</p>")
-            + f"<p style=\"color:#666;font-size:12px\">Written by Claude for {H.escape(MAIL_FROM_DASHBOARD)} (advice only). "
-              f"<a href=\"{H.escape(link)}#status\">Open the dashboard</a></p></div>")
+            + "<h3 style=\"margin:12px 0 4px\">Policy Violations</h3>" + (f"<ul>{vrows}</ul>" if vio else
+                f"<p>Not looked at without Claude: <a href=\"{H.escape(link)}#violations\">the Violations page</a> has them.</p>" if no_claude else "<p>None open.</p>")
+            + (f"<p style=\"color:#666;font-size:12px\">Written by {H.escape(MAIL_FROM_DASHBOARD)} without Claude. " if no_claude else
+               f"<p style=\"color:#666;font-size:12px\">Written by Claude for {H.escape(MAIL_FROM_DASHBOARD)} (advice only). ")
+            + f"<a href=\"{H.escape(link)}#status\">Open the dashboard</a></p></div>")
     return subject, "\n".join(text), html
 
 
@@ -2500,7 +2731,7 @@ def digest_public(pick=None):
             "days": [{"day": d, "summary": st["answers"][f"digest:{d}"].get("summary"),
                       "needs": len(st["answers"][f"digest:{d}"].get("needs_you") or [])} for d in days],
             "pending": {k: pending.get(k) for k in ("ref", "status", "error", "asked_at", "by")} if pending else None,
-            "hour": digest_settings()["hour"], "on": digest_settings()["on"], "mail_ready": digest_mail_settings() is not None, "worker_up": running, "ask_off": off}
+            "hour": digest_settings()["hour"], "on": digest_settings()["on"], "mail_ready": digest_mail_settings() is not None, "worker_up": running, "ask_off": off, "source": claude_source()}
 
 
 @app.post("/api/digest/settings")
@@ -2571,7 +2802,7 @@ def api_digest_now():
     day = digest_day()
     with claude_lock:
         busy = any(q["kind"] == "digest" and q["status"] in ("queued", "working") for q in claude_load()["questions"])
-    if busy:
+    if busy and claude_set_up():   # off: written now without Claude, over the one waiting
         return {"ok": True, "already": True}
     digest_queue(day, "you")
     return {"ok": True}

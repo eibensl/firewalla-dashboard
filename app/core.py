@@ -834,14 +834,90 @@ def claude_today():
     return datetime.now().strftime("%Y-%m-%d")
 
 
+# Ask Claude removed or switched off on Settings (owner, 30 Nov 2026): a copy
+# with the guided setup (app/setup.py) keeps its own Anthropic API key in
+# config/claude_api_key, added or removed on Settings; a copy without it has
+# a worker that signs in by itself, and Settings only turns Claude on or off.
+# Either way "off" is kept in the data folder (the config folder may be
+# read-only), so it survives a restart. Removed, off or never set up: the
+# dashboard hands the worker no work, Dashboard Health shows N/A and nothing
+# turns yellow or red because of Claude.
+CLAUDE_SETTINGS_FILE = os.environ.get("FIREWALLA_CLAUDE_SETTINGS_FILE", os.path.join(DATA_DIR, "claude_settings.json"))
+CLAUDE_API_KEY_FILE = os.path.join(CONFIG_DIR, "claude_api_key")
+
+
+def claude_keys_here():
+    """True for a copy that keeps its own Anthropic API key (it has the
+    guided setup); False for one whose Claude worker signs in by itself."""
+    return os.path.isfile(os.path.join(os.path.dirname(os.path.abspath(__file__)), "setup.py"))
+
+
+def claude_source():
+    """Where Ask Claude stands: "key" (an API key is saved), "removed"
+    (removed on Settings) or "none" (never set up) in a copy with its own
+    key; "on" or "off" (switched off on Settings) in one without."""
+    try:
+        with open(CLAUDE_SETTINGS_FILE, encoding="utf-8") as handle:
+            off = bool((json.load(handle) or {}).get("off"))
+    except (OSError, ValueError, AttributeError):
+        off = False
+    if not claude_keys_here():
+        return "off" if off else "on"
+    try:
+        if os.path.getsize(CLAUDE_API_KEY_FILE) > 0:
+            return "key"
+    except OSError:
+        pass
+    return "removed" if off else "none"
+
+
+def claude_set_up():
+    return claude_source() in ("key", "on")
+
+
+def claude_off_write(off):
+    """Records Ask Claude as removed / switched off (True), or clears that."""
+    temporary = CLAUDE_SETTINGS_FILE + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump({"off": bool(off), "at": time.time()}, handle)
+    os.replace(temporary, CLAUDE_SETTINGS_FILE)
+
+
+def claude_worker_alive(now=None):
+    """The worker asked for work in the last 90 seconds, or is answering a
+    question it took (a long one keeps it away for minutes)."""
+    now = now or time.time()
+    return now - (claude_worker.get("seen_at") or 0) < 90 or now < (claude_worker.get("busy_until") or 0)
+
+
+def claude_problem(now=None):
+    """Why a set-up Claude can't answer right now, in plain words, or None.
+    key_state is what the worker reports (worker.py), or what its last
+    answer showed (a worker that signs in by itself)."""
+    now = now or time.time()
+    key_state = claude_worker.get("key_state")
+    made = claude_worker.get("token_made")
+    if key_state == "refused":
+        return "Anthropic refused the API key" if claude_keys_here() else "Claude refused the sign-in (the token may have run out)"
+    if made and now > made + 365 * 86400:
+        return "the sign-in token has run out"
+    if key_state in ("no-credit", "limit"):
+        return "the credit or monthly limit is used up"
+    if not claude_worker_alive(now):
+        return "the Claude worker isn't running"
+    if key_state == "missing":
+        return "the Claude worker can't read the API key"
+    return None
+
+
 def claude_running(st):
-    """(running, off) for every page: off when the worker reports no API key
-    or a key Anthropic refused (Ask Claude is off until one is added in
-    setup step 6); running when it was seen in the last 90 seconds and isn't
-    off. The worker still reports in without a key, so seen alone isn't
-    enough."""
+    """(running, off) for every page: off when Ask Claude is removed, off or
+    not set up, or the worker reports no API key or a key Anthropic refused
+    (Ask Claude is off until one is added on Settings); running when it was
+    seen in the last 90 seconds and isn't off. The worker still reports in
+    without a key, so seen alone isn't enough."""
     worker = st.get("worker") or {}
-    off = worker.get("key_state") in ("missing", "refused")
+    off = not claude_set_up() or worker.get("key_state") in ("missing", "refused")
     return time.time() - (worker.get("seen_at") or 0) < 90 and not off, off
 
 
@@ -868,7 +944,7 @@ def claude_public(st, kind=None):
     return {"items": out, "today": {"asked": today.get("asked", 0), "answered": today.get("answered", 0), "batch": today.get("batch", 0),
                                     "digest": today.get("digest", 0), "cost_usd": round(today.get("cost_usd", 0.0), 4)},
             "cap": CLAUDE_DAILY_CAP, "batch_cap": CLAUDE_BATCH_DAILY_CAP, "batch_at": st.get("batch_at"),
-            "worker_seen": seen, "worker_up": claude_running(st)[0], "ask_off": claude_running(st)[1],
+            "worker_seen": seen, "worker_up": claude_running(st)[0], "ask_off": claude_running(st)[1], "source": claude_source(),
             "queued": sum(1 for q in st["questions"] if q["status"] in ("queued", "working"))}
 
 

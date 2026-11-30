@@ -1418,6 +1418,7 @@ def policy_review_due(now):
     handover = [u for u in units if u["handover"]]
     units = [u for u in units if not u["handover"]]
     from assistant import claude_decided_queue
+    from core import claude_set_up
     asked = claude_decided_queue(units[:POLICY_REVIEW_MAX], now) if units else 0
     with policy_lock:
         st = policy_state_load()
@@ -1425,7 +1426,8 @@ def policy_review_due(now):
             policy_to_patterns(st, u["keys"], u["label"], now)
         st["decided_review"] = {"day": today, "at": now, "changed": len(units), "asked": asked,
                                 "not_asked": max(0, len(units) - POLICY_REVIEW_MAX) if asked else len(units),
-                                "carried_on": 0, "reopened": [], "answered_at": None, "to_patterns": [u["label"] for u in handover]}
+                                "carried_on": 0, "reopened": [], "answered_at": None, "to_patterns": [u["label"] for u in handover],
+                                "claude_off": not claude_set_up()}   # removed or off on Settings: nothing asked
         dropped = policy_drop_quiet(st, traffic[3], now)
         if dropped:
             st["dropped"] = {"at": now, "labels": dropped}

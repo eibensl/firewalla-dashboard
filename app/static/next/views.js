@@ -105,8 +105,10 @@
         // (No pill in its corner, owner 22 Nov 2026: the digest colours what needs you itself.)
         const days = (g.days || []).length > 1 ? `<label class="dg-pick"><select data-view-search="digest" aria-label="Show the digest of">${g.days.map(d =>
             `<option value="${F.esc(d.day)}"${d.day === g.day ? " selected" : ""}>${F.esc(new Date(d.day + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))}${d.needs ? ` · ${d.needs} need you` : ""}</option>`).join("")}</select></label>` : "";
-        const wait = busy ? `<div class="ai-box small"><span class="ai-spin" aria-hidden="true"></span> ${g.worker_up ? "Claude is writing the digest (about a minute)…" : "Waiting for Claude: it isn't running on the NAS right now."}</div>`
+        const wait = busy ? `<div class="ai-box small"><span class="ai-spin" aria-hidden="true"></span> ${g.worker_up ? "Claude is writing the digest (about a minute)…" : g.ask_off ? claudeOff(g) : "Waiting for Claude: it isn't running on the NAS right now."}</div>`
             : p?.status === "error" ? `<div class="ai-box small warn">The digest couldn't be written: ${F.esc(p.error || "unknown error")}. Write Digest Now retries.</div>` : "";
+        // Written without Claude (Ask Claude off, 30 Nov 2026): the dashboard's own lines only.
+        const by = a?.no_claude ? `Written ${F.dateTime(a.at)} without Claude (Ask Claude is off on Settings)` : `Written ${F.dateTime(a?.at)} by Claude · advice only`;
         const mail = a?.mail?.ok ? `emailed ${F.dateTime(a.mail.at)}` : !g.mail_ready ? "email not set up"
             : a?.mail ? `<span class="warn">email failed: ${F.esc(a.mail.error || "")}</span>` : "";
         // Short on Status (owner, 22 Nov 2026): the summary and its two lines;
@@ -121,8 +123,8 @@
                 ${a.violations && !F.easy() ? `<div class="small muted dg-label">Policy Violations</div>${a.violations.length ? `<ul class="lt-pairs small">${a.violations.map(v =>
                     `<li><strong>${F.go(F.esc(v.what), "policy")}</strong> <span class="muted">· ${F.esc(v.verdict)}</span><br>${F.esc(v.details)}<br><span class="muted">Claude:</span> ${F.esc(v.assessment)}<br><span class="muted">Do:</span> ${F.esc(v.do)}</li>`).join("")}</ul>`
                     : `<div class="small">None open.</div>`}` : ""}
-                <div class="small muted">Written ${F.dateTime(a.at)} by Claude · advice only</div>`) && ""}
-                <div class="small muted">Written ${F.dateTime(a.at)} by Claude · advice only${mail ? " · " + mail : ""}</div>`
+                <div class="small muted">${by}</div>`) && ""}
+                <div class="small muted">${by}${mail ? " · " + mail : ""}</div>`
             : busy ? "" : `<div class="muted small">The first digest is written at ${g.hour}:00 each morning, covering the last 24 hours.</div>`;
         return `<section class="st-box dg-box" data-busy-scope>
             <div class="st-head"><h2>Daily Digest</h2></div>
@@ -205,6 +207,7 @@
                 }
                 if (action === "nd-look-ack") return post("/api/equipment-health/look-ack", { id: value });
                 if (action === "nd-msp-ack") return post("/api/msp/link-ack", {});
+                if (action === "nd-claude-ack") return post("/api/claude/link-ack", {});
                 if (action === "pw-set") return plannedWorkSet(value);
                 if (action === "digest-test-mail") {
                     const r = await post("/api/digest/test-mail", {});
@@ -516,9 +519,15 @@
         dismiss: "Dismiss", mark_normal: "Mark Normal", keep_watching: "Keep Watching", act_in_app: "Change Something in the Firewalla App",
         nothing_needed: "Nothing Needed", allow_a_domain: "Allow One Domain", test_the_site: "Test Internet Access", look_further: "Look Further",
         normal: "Normal", needs_attention: "Needs Attention", carry_on: "Carry On", look_again: "Look Again" };
-    // Without a working Anthropic API key (setup step 6) Claude answers nothing: every waiting
-    // message says so instead of "waiting" (the page data's ask_off, core.py claude_running).
-    const CLAUDE_OFF = "Ask Claude is off: there is no working Anthropic API key yet. Add one in Settings, Setup, Ask Claude; questions asked now are answered once it is on.";
+    // Claude removed or switched off on Settings, never set up, or its key or sign-in refused: Claude
+    // answers nothing, and every waiting message says so instead of "waiting" (the page data's ask_off
+    // and source, core.py claude_running). Removed, off or not set up is the owner's choice: grey, never
+    // yellow (owner, 30 Nov 2026); claudeOffTone gives the class.
+    const claudeOff = cl => cl?.source === "removed" ? "Claude is removed (Settings, Ask Claude): questions asked now wait until it is added again."
+        : cl?.source === "off" ? "Claude is off (Settings, Ask Claude): questions asked now wait until you turn it on again."
+        : cl?.source === "none" ? "Ask Claude isn't set up (optional): add an Anthropic API key on Settings, Ask Claude. Questions asked now wait until then."
+        : "Ask Claude is off: its key or sign-in was refused (Settings, Ask Claude). Questions asked now are answered once it works again.";
+    const claudeOffTone = cl => ["removed", "off", "none"].includes(cl?.source) ? "muted" : "warn";
     const aiBusy = cl => Object.values(cl?.items || {}).some(e => e.status === "queued" || e.status === "working");
     // triesNow (Policy): the card's tries now. An answer is never asked again
     // by itself (owner, 18 Nov 2026): once the tries it rested on doubled, it
@@ -529,7 +538,7 @@
         if (e.status === "queued" || e.status === "working") {
             return `<div class="ai-box small"><span class="ai-spin" aria-hidden="true"></span> ${cl.worker_up
                 ? (e.status === "working" ? "Claude is looking at this (about 20 to 60 seconds)…" : "Waiting for Claude…")
-                : cl.ask_off ? CLAUDE_OFF : "Waiting for Claude: it isn't running on the NAS right now, so the question waits until it is."}</div>`;
+                : cl.ask_off ? `<span class="${claudeOffTone(cl)}">${claudeOff(cl)}</span>` : "Waiting for Claude: it isn't running on the NAS right now, so the question waits until it is."}</div>`;
         }
         const a = e.answer;
         if (!a && e.hourly) return `<div class="ai-box small"><span class="ai-spin" aria-hidden="true"></span> In this hour's question to Claude: the answer shows here in a few minutes.</div>`;
@@ -1831,7 +1840,7 @@
                     + `<tr class="dc-open"${open ? "" : " hidden"}><td colspan="8">${open ? dcDetails(r) : ""}</td></tr>`;
             }).join("");
             const r = s.decided_review;
-            const nightly = r ? `Claude's nightly look at Decisions (03:00), ${F.dateTime(r.at)}: ${r.changed ? `${F.count(r.changed)} changed, ${F.count(r.asked)} looked at${r.answered_at ? ` · ${F.count(r.carried_on)} carried on` : r.asked ? " · waiting for Claude" : ""}` : "nothing changed"}${r.to_patterns?.length ? ` · ${F.count(r.to_patterns.length)} at an address no client has, moved to Blocked Traffic Patterns` : ""}` : "Claude's nightly look at Decisions (03:00) hasn't run yet.";
+            const nightly = r ? `Claude's nightly look at Decisions (03:00), ${F.dateTime(r.at)}: ${r.changed ? `${F.count(r.changed)} changed, ${F.count(r.asked)} looked at${r.answered_at ? ` · ${F.count(r.carried_on)} carried on` : r.asked ? " · waiting for Claude" : r.claude_off ? " · Claude is off (Settings, Ask Claude), so none were looked at" : ""}` : "nothing changed"}${r.to_patterns?.length ? ` · ${F.count(r.to_patterns.length)} at an address no client has, moved to Blocked Traffic Patterns` : ""}` : "Claude's nightly look at Decisions (03:00) hasn't run yet.";
             const words = { allow: "Allowed only", block: "Blocked only" }[show];
             // Decisions quiet for 90 days are dropped at night (owner, 20 Nov 2026): the last ones, named.
             const dropped = s.dropped && s.dropped.labels.length ? ` · Dropped ${F.dateTime(s.dropped.at)} (quiet for 90 days): ${s.dropped.labels.map(F.esc).join(", ")}` : "";
@@ -2342,7 +2351,7 @@
         let busy = "";
         if (e && (e.status === "queued" || e.status === "working")) {
             busy = s.claude.worker_up ? (e.status === "working" ? "Claude is looking at this (about a minute)…" : "Waiting for Claude…")
-                : "Waiting for Claude: it isn't running on the NAS right now, so this waits until it is.";
+                : s.claude.ask_off ? claudeOff(s.claude) : "Waiting for Claude: it isn't running on the NAS right now, so this waits until it is.";
         } else if (e?.hourly) busy = "In this hour's question to Claude: the answer shows here in a few minutes.";
         else if (t?.hourly) busy = "Waiting for the hourly check (Ask Claude again with Ask Now to have it at once).";
         return { e, t, busy, failed: e?.status === "error" ? e.error || "unknown error" : "" };
@@ -4223,7 +4232,8 @@
                 boxes: `
                     <section class="st-box"><div class="st-head"><h2>Top Data Users</h2><span class="small muted">last hour</span></div>
                         ${userRows || `<div class="muted small">${s.usage_error ? F.esc(s.usage_error) : "No traffic recorded in the last hour."}</div>`}</section>
-                    ${s.claude ? `<section class="st-box"><div class="st-head"><h2>Claude Today</h2>${F.pill(cl.worker_up ? "RUNNING" : "NOT RUNNING", cl.worker_up ? "good" : "warn")}</div>
+                    ${s.claude ? `<section class="st-box"><div class="st-head"><h2>Claude Today</h2>${["removed", "off", "none"].includes(cl.source) ? F.pill(cl.source === "removed" ? "REMOVED" : cl.source === "off" ? "OFF" : "NOT SET UP", "muted")
+                        : F.pill(cl.worker_up ? "RUNNING" : "NOT RUNNING", cl.worker_up ? "good" : "warn")}</div>
                         <div class="st-list">
                             <div class="st-line"><span>Hourly Questions<br><span class="small muted">every new item answered ahead · limit ${F.count(cl.batch_cap ?? null)}</span></span><strong>${F.count(ct.batch ?? 0)}</strong></div>
                             <div class="st-line"><span>Your Questions<br><span class="small muted">Ask buttons, every page · limit ${F.count(cl.cap ?? null)}</span></span><strong>${F.count(ct.asked ?? 0)}</strong></div>
@@ -6047,7 +6057,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const e = cl?.items?.[i.id];
         const a = e?.answer;
         if (!a) return aiItem(cl, "outbound", i.id, "Normal reason:")
-            || (i.status === "open" ? `<div class="small muted">${cl?.worker_up ? "Claude will assess this by itself shortly." : "Claude assesses this by itself once it's running on the NAS."}</div>` : "");
+            || (i.status === "open" ? `<div class="small muted">${cl?.worker_up ? "Claude will assess this by itself shortly." : cl?.ask_off ? claudeOff(cl) : "Claude assesses this by itself once it's running on the NAS."}</div>` : "");
         const busy = e.status === "queued" || e.status === "working";
         const tone = a.recommendation === "needs_attention" ? "bad" : a.recommendation === "normal" ? "good" : "";
         return `<details class="ob-ai" data-ob-ai="${F.esc(i.id)}"${obOpen.has(i.id) ? " open" : ""}>
@@ -6310,6 +6320,34 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         }
     };
 
+    // Settings' Ask Claude box (owner, 30 Nov 2026), drawn like the Firewalla MSP box. A copy with its own
+    // Anthropic API key (k.keys): the key's state, a field for a new key (checked with Anthropic before it
+    // is saved) and Remove Claude. One whose worker signs in by itself: an On / Off switch. Red only when
+    // Claude Is Disconnected; removed, off or not set up is grey.
+    let ctxSettings = null;   // the page's data, for the box's buttons
+    function settingsClaudeBox(k) {
+        if (!k) return "";
+        const down = k.link?.down;
+        const pill = down ? F.pill("DISCONNECTED", "bad") : k.set_up ? F.pill(k.keys ? "SET UP" : "ON", "good")
+            : F.pill(k.source === "removed" ? "REMOVED" : k.source === "off" ? "OFF" : "NOT SET UP", "muted");
+        const KEY_WORDS = { ok: "works", refused: "refused", "no-credit": "no credit left", limit: "monthly limit reached", busy: "busy", error: "error", missing: "not read yet" };
+        const seen = k.set_up ? `<div class="st-line"><span>Last Seen</span><span>${k.seen_at ? F.dateTime(k.seen_at) : "not yet"}${k.keys
+            ? ` <span class="muted">· key ${KEY_WORDS[k.key_state] || "not checked yet"}</span>` : ""}</span></div>` : "";
+        const why = down ? `<div class="small bad">Claude is disconnected since ${F.dateTime(k.link.since)}: ${F.esc(k.link.why)}.${k.link.acked ? " Acknowledged: it is off Status until Claude has worked and dropped again." : ""}</div>`
+            : k.problem ? `<div class="small muted">Right now ${F.esc(k.problem)}.</div>` : "";
+        const change = k.keys
+            ? `<div class="st-line"><span>${k.set_up ? "New API Key" : "Anthropic API Key"}</span><span class="dg-to"><textarea id="claudeKey" rows="1" data-keep-text="claudeKey" placeholder="sk-ant-…" aria-label="Anthropic API key" spellcheck="false" autocomplete="off" onkeydown="if (event.key === 'Enter') event.preventDefault()"></textarea>${btn("plain", "claude-save", "", "Check and Save")}</span></div>
+                ${k.set_up ? `<div class="st-line"><span>Remove</span>${btn("plain", "claude-remove", "", "Remove Claude")}</div>` : ""}`
+            : `<div class="st-line"><span>Claude</span>${btn(k.set_up ? "allow" : "plain", k.set_up ? "claude-remove" : "claude-on", "", k.set_up ? "On" : "Off",
+                k.set_up ? "Claude is on: click to turn it off (it asks first)" : "Claude is off: click to turn it on")}</div>`;
+        const help = !k.keys ? "Claude signs in by itself with its sign-in file on the NAS: the sign-in is changed there, as before. Off: nothing is asked, questions wait, and nothing turns yellow or red."
+            : k.set_up ? "Your own key from the Claude Console, kept only in this copy's config folder. Removing it stops the Ask buttons, Questions, the hourly answers and the digest's summary; the rest of the dashboard carries on."
+            : `Optional. Make a key in the Claude Console (API Keys) and paste it here; <a class="go" href="/setup#6">Setup, Ask Claude</a> explains what it costs.`;
+        return `<section class="st-box"><div class="st-head"><h2>Ask Claude</h2>${pill}</div>
+            <div class="st-list dg-set">${seen}${why}${change}</div>
+            <div class="small muted">${help}</div></section>`;
+    }
+
     views.settings = {
         source: () => "/api/settings-page",
         every: 30,
@@ -6331,6 +6369,21 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 if (r && r.ok) document.querySelectorAll("#mspUrl, #mspToken").forEach(el => { el.value = ""; });
                 // A copy with the guided setup wants its setup code first: Setup's own MSP step, which has the same fields and Remove.
                 if (r && r.need_code) { if (window.confirm("Changing MSP needs this start's setup code.\n\nOpen Setup at the Firewalla MSP step?")) location.href = "/setup#4"; return null; }
+                say(r.ok ? r.note : r.error || "Not changed.");
+                return r;
+            }
+            // Ask Claude (owner, 30 Nov 2026): a copy with its own key adds or removes the Anthropic API key;
+            // one whose worker signs in by itself turns Claude on or off.
+            if (action === "claude-save" || action === "claude-remove" || action === "claude-on") {
+                const keys = !!ctxSettings?.ask_claude?.keys;
+                if (action === "claude-remove" && !window.confirm(keys
+                    ? "Remove Claude from the dashboard?\n\nThe API key is deleted from this copy, and the Ask buttons, Questions, the hourly answers and the digest's summary stop. Nothing changes in your Anthropic account; you can add a key here again."
+                    : "Turn Claude off?\n\nNothing is asked until you turn it on again: questions wait, and the digest is written without Claude's summary. The sign-in file isn't touched.")) return null;
+                const r = await post("/api/setup/claude-change", action === "claude-remove" ? { remove: true } : action === "claude-on" ? { on: true }
+                    : { key: (document.getElementById("claudeKey")?.value || "").trim() });
+                if (r && r.ok) { const el = document.getElementById("claudeKey"); if (el) el.value = ""; }
+                // A copy with the guided setup wants its setup code first: Setup's own Ask Claude step, which has the same key field and Remove.
+                if (r && r.need_code) { if (window.confirm("Changing Ask Claude needs this start's setup code.\n\nOpen Setup at the Ask Claude step?")) location.href = "/setup#6"; return null; }
                 say(r.ok ? r.note : r.error || "Not changed.");
                 return r;
             }
@@ -6375,7 +6428,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         render(data, ctx) {
             const s = ctx.source;
             if (!s || !s.claude) return F.empty("Waiting for data…");
+            ctxSettings = s;
             const c = s.claude, g = s.digest, t = c.today || {};
+            // Ask Claude removed, off or not set up (30 Nov 2026): grey everywhere on this page, never yellow or red.
+            const ak = s.ask_claude || {}, claudeOn = ak.set_up !== false;
+            const claudeWord = ak.source === "removed" ? "Removed" : ak.source === "off" ? "Off" : "Not Set Up";
             const bad = (s.health || []).filter(h => !h.ok);
             const listBad = (s.lists || []).filter(l => !l.loaded || l.error);
             // The Anthropic API key as the Claude worker last found it (worker.py key_state).
@@ -6383,11 +6440,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 ok: ["works", "your own key from the Claude Console; the cost below is an estimate, Anthropic's bill is the real figure"],
                 refused: ["refused", "Anthropic refused the key: check config/claude_api_key or make a new key in the Claude Console"],
                 "no-credit": ["no credit left", "add credit in the Claude Console (Billing); questions wait 10 minutes between tries"],
-                limit: ["limit reached", "the Console's monthly spend limit or too many questions at once; questions wait 10 minutes"],
+                limit: ["limit reached", "the Console's monthly spend limit; questions wait 10 minutes between tries"],
+                busy: ["busy", "too many questions at once; the next is tried in a minute"],
                 error: ["error", "the last failed answer on the Questions page says why"],
             };
             const keyInfo = KEY_STATE[c.key_state] || ["--", "shown once the Claude worker runs with a key in config/claude_api_key (optional)"];
-            const keyBad = ["refused", "no-credit", "limit", "error"].includes(c.key_state);
+            const keyBad = claudeOn && ["refused", "no-credit", "limit", "error"].includes(c.key_state);
             const tone = bad.length ? "bad" : listBad.length || keyBad || !g.mail_ready ? "warn" : "good";
             const headline = bad.length ? `${bad.length} Part${bad.length === 1 ? " Needs" : "s Need"} a Look` : "Everything Is Running";
             const line = (label, value, note, cls) => `<div class="st-line"><span>${label}${note ? `<br><span class="small muted">${note}</span>` : ""}</span><strong class="${cls || ""}">${value}</strong></div>`;
@@ -6412,7 +6470,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     const parts = (s.health || []).length, ok = parts - bad.length, asked = t.asked ?? 0;
                     return `<div class="ring-row">
                         ${F.ring("Parts OK", ok, ok / Math.max(1, parts), bad.length ? "bad" : "good", "", `of ${parts}`)}
-                        ${F.ring("Claude", c.worker_up ? 1 : 0, c.worker_up ? 1 : 0, c.worker_up ? "good" : "bad", "", "on the NAS", c.worker_up ? "Running" : "Stopped")}
+                        ${claudeOn ? F.ring("Claude", c.worker_up ? 1 : 0, c.worker_up ? 1 : 0, c.worker_up ? "good" : "bad", "", "on the NAS", c.worker_up ? "Running" : "Stopped")
+                            : F.ring("Claude", 0, 0, "", "", "not used", claudeWord)}
                         ${F.ring("Questions Today", asked, c.cap ? asked / c.cap : 0, c.cap && asked >= c.cap ? "bad" : c.cap && c.cap - asked <= 5 ? "warn" : "", "", `of ${F.count(c.cap)} a day`)}
                         ${F.ring("Data on the NAS", files.bytes, files.bytes ? 1 : 0, "tx", "", `${F.count(files.count)} files`, F.bytes(files.bytes))}
                     </div>`;
@@ -6469,7 +6528,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <div class="small muted">Server started ${F.dateTime(s.server.started_at)} · code dated ${F.dateTime(s.server.code_dated)}</div>
                         </section>
                         <section class="st-box cd-box">
-                            <div class="st-head"><h2>Claude</h2>${F.pill(c.worker_up ? "RUNNING" : "NOT RUNNING", c.worker_up ? "good" : "bad")}</div>
+                            <div class="st-head"><h2>Claude</h2>${claudeOn ? F.pill(c.worker_up ? "RUNNING" : "NOT RUNNING", c.worker_up ? "good" : "bad") : F.pill(claudeWord.toUpperCase(), "muted")}</div>
                             <div class="st-list">
                                 ${line("Model", F.esc(c.model), "every question uses it")}
                                 ${line("Your Questions", `${F.count(t.asked ?? 0)} / ${F.count(c.cap)} today`, "Ask Claude and Ask Again buttons, every page")}
@@ -6486,7 +6545,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 </div>
                 ${(u => !u ? "" : `<section class="st-box"><div class="st-head"><h2>Setup</h2></div>
                     <!-- The guided setup's parts, each opened at its own step (owner, 30 Nov 2026). -->
-                    <div class="st-list">${[["Router Access", u.router, 2], ["Email Alerts", u.mail, 5], ["Ask Claude", u.claude, 6]].map(([name, ok, step]) =>
+                    <div class="st-list">${[["Router Access", u.router, 2], ["Email Alerts", u.mail, 5]].map(([name, ok, step]) =>
                         `<div class="st-line"><span>${name}</span><span>${F.pill(ok ? "SET UP" : "NOT SET UP", ok ? "good" : "muted")} <a class="go" href="/setup#${step}">${ok ? "Change" : "Add"}</a></span></div>`).join("")}</div>
                     <div class="small muted">Add or change these any time. Setup asks for this start's setup code first: ${u.windows
                         ? "Start menu › Firewalla Dashboard › Show the Setup Code."
@@ -6503,6 +6562,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     </div>
                     <div class="small muted">${m.set ? "Used only to read your target lists and alarms. Removing it empties those pages; nothing changes in your MSP."
                         : "Optional. In MSP: Settings › API Tokens › Create, read-only. Without it the Alarms page and the target lists in rule popups stay empty."}</div></section>`)(s.msp)}
+                ${settingsClaudeBox(s.ask_claude)}
                 <section class="st-box"><div class="st-head"><h2>Credits and Licences</h2></div>
                     <div class="small">The software, lists and services this dashboard uses, and their licences: ${F.go("Credits and Licences", "credits")}.</div></section>
             </div>`;
@@ -9422,7 +9482,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 ${(s.messages || []).map(m => m.role === "you"
                     ? `<div class="q-msg q-you"><div class="q-who">You · ${F.dateTime(m.at)}</div><div>${F.esc(m.text || "")}</div>
                         ${m.status === "hourly" || m.status === "batched" ? `<div class="small muted">Waiting for the hourly answer${s.next_batch ? ` (about ${F.time(s.next_batch)})` : ""} · ${btn("plain ai", "q-now-msg", String(m.id), "Ask Now")}${m.error ? `<br><span class="warn">${F.esc(m.error)}</span>` : ""}</div>` : ""}
-                        ${m.status === "queued" || m.status === "working" ? `<div class="small muted"><span class="ai-spin"></span> ${s.worker_up ? "Claude is answering (about a minute)…" : s.ask_off ? CLAUDE_OFF : "Waiting for Claude: it isn't running on the NAS right now."}</div>` : ""}
+                        ${m.status === "queued" || m.status === "working" ? `<div class="small muted"><span class="ai-spin"></span> ${s.worker_up ? "Claude is answering (about a minute)…" : s.ask_off ? claudeOff(s) : "Waiting for Claude: it isn't running on the NAS right now."}</div>` : ""}
                         ${m.status === "error" ? `<div class="small bad">Claude couldn't answer: ${F.esc(m.error || "")}. Ask again to retry.</div>` : ""}</div>`
                     : `<div class="q-msg q-claude"><div class="q-who">Claude · ${F.dateTime(m.at)}</div>${qAnswer(m.answer)}</div>`).join("")}
                 <textarea class="q-follow-text" data-keep-text="follow-${open.id}" rows="2" placeholder="Ask a follow-up…"></textarea>
@@ -9430,9 +9490,9 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             </section>` : `<section class="st-box q-panel"><div class="muted small">Click a question to see the conversation and ask a follow-up.</div></section>`;
             return `<div class="status-view q-view">
                 <section class="st-box q-askbox" data-busy-scope>
-                    ${s.ask_off ? `<div class="warn">${CLAUDE_OFF}</div>` : ""}
+                    ${s.ask_off ? `<div class="${claudeOffTone(s)}">${claudeOff(s)}</div>` : ""}
                     <div class="q-ask-row"><textarea class="q-main-text" rows="2" placeholder="Ask Claude anything about your network…"></textarea>${btn("plain ai", "q-ask", "1", "Ask")}${btn("plain", "q-ask", "1|now", "Ask Now")}</div>
-                    <div class="small muted">Ask: answered with the hourly check${s.next_batch ? ` (next about ${F.time(s.next_batch)})` : ""}, the least use of your Claude allowance · Ask Now: in about a minute, ${s.asked_today} of ${s.cap} used today · Claude also gets your equipment, groups, a rules summary, recent changes, alarms and your related past questions${s.worker_up ? "" : ` · <span class="warn">Claude isn't running on the NAS right now: questions wait until it is</span>`}</div>
+                    <div class="small muted">Ask: answered with the hourly check${s.next_batch ? ` (next about ${F.time(s.next_batch)})` : ""}, the least use of your Claude allowance · Ask Now: in about a minute, ${s.asked_today} of ${s.cap} used today · Claude also gets your equipment, groups, a rules summary, recent changes, alarms and your related past questions${s.worker_up || s.ask_off ? "" : ` · <span class="warn">Claude isn't running on the NAS right now: questions wait until it is</span>`}</div>
                 </section>
                 <div class="q-tools"><label class="cl-search"><span aria-hidden="true">⌕</span><input data-view-search="q" aria-label="Search questions" placeholder="Search questions and answers" value="${F.esc(f.q || "")}"></label>
                     <div class="lt-tabs">${chips}</div></div>

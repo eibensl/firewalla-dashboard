@@ -280,8 +280,7 @@ def setup_summary():
     """Settings' Setup box: which parts of the guided setup are in place
     (yes or no only), and where this copy's setup code is found."""
     return {"windows": ON_WINDOWS, "router": not setup_needed() and setup_tunnel_up(),
-            "msp": setup_msp_set(), "mail": setup_file_ok("mail_settings"),
-            "claude": setup_file_ok("claude_api_key")}
+            "msp": setup_msp_set(), "mail": setup_file_ok("mail_settings")}
 
 
 @app.get("/api/setup/state")
@@ -713,8 +712,9 @@ def api_setup_claude(request: Request, payload: dict = Body(default={})):
     check, no question asked) within a minute, and step 6 shows the result."""
     if not setup_signed_in(request):
         return setup_refuse()
+    from assistant import CLAUDE_KEY_RULE, claude_forget_off   # the same rule as Settings' Ask Claude box
     key = str(payload.get("key") or "").strip()
-    if not re.fullmatch(r"sk-ant-[A-Za-z0-9_\-]{20,300}", key):
+    if not CLAUDE_KEY_RULE.fullmatch(key):
         return {"ok": False, "error": "An Anthropic API key starts with sk-ant-. Copy it again from the Claude Console."}
     # Which Claude answers (from the real install test, 24 Nov 2026: a cheaper choice): Sonnet
     # (better answers) or Haiku (about a twentieth of the cost). Takes effect at Finish's restart.
@@ -723,6 +723,7 @@ def api_setup_claude(request: Request, payload: dict = Body(default={})):
         return {"ok": False, "error": "Pick Claude Sonnet or Claude Haiku."}
     setup_write_file("claude_api_key", key + "\n")
     setup_write_settings({"FIREWALLA_CLAUDE_MODEL": model})
+    claude_forget_off()   # undoes a Remove on Settings
     return {"ok": True, "note": f"Saved, with Claude {model.title()}. The Claude worker checks the key with Anthropic within a minute."}
 
 

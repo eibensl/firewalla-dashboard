@@ -264,7 +264,7 @@
                 <option value="sonnet">Claude Sonnet: better answers (about 2 to 5 cents each)</option>
                 <option value="haiku">Claude Haiku: cheaper (a fraction of a cent each)</option>
             </select>
-            <div class="row"><button class="primary" data-do="s6">Save</button><button data-go="7">Skip</button></div>
+            <div class="row"><button class="primary" data-do="s6">Save</button><button data-go="7">Skip</button><button data-do="s6remove" id="s6Remove" hidden>Remove Claude</button></div>
             <div class="result" id="s6Result"></div>
         </section>
 
@@ -322,6 +322,7 @@ function show() {
     nav();
     if (current === 3 && state.signed_in) runChecks();
     $("s4Remove").hidden = !state.msp.token;
+    $("s6Remove").hidden = !state.claude.key;
     if (current === 6) claudeStatus();
     if (current === 7) summary();
 }
@@ -389,6 +390,11 @@ async function act(what, button) {
             $("appPw").value = "";
             $("s5Result").innerHTML = r.ok ? line(true, r.note) + `<div class="row"><button class="primary" data-go="6">Continue</button></div>` : line(false, r.error);
             await refresh();
+        } else if (what === "s6remove") {
+            if (!confirm("Remove Claude from the dashboard?\n\nThe API key is deleted from this copy, and the Ask buttons, Questions, the hourly answers and the digest's summary stop. Nothing changes in your Anthropic account; you can add a key here again.")) return;
+            const r = await api("/api/setup/claude-change", { remove: true });
+            await refresh();
+            $("s6Result").innerHTML = line(r.ok, r.ok ? r.note : r.error);
         } else if (what === "s6") {
             const r = await api("/api/setup/claude", { key: $("apiKey").value, model: $("claudeModel").value });
             $("apiKey").value = "";
