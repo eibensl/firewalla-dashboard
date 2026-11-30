@@ -16,6 +16,7 @@ from fastapi import Body, Request
 import core
 
 from core import (
+    CONFIG_DIR, DATA_DIR,
     FLOW_HISTORY_HOURS, Fields, StateFileError, app, claude_load, claude_lock, claude_public, msp,
     policy_read_json, public_error, router_ready, state, wan_networks,
 )
@@ -76,7 +77,7 @@ from policy import (
 # stay on the Policy page. Kept in /data/outbound_state.json.
 # ============================================================
 
-OUTBOUND_STATE_FILE = os.environ.get("FIREWALLA_OUTBOUND_STATE_FILE", "/data/outbound_state.json")
+OUTBOUND_STATE_FILE = os.environ.get("FIREWALLA_OUTBOUND_STATE_FILE", os.path.join(DATA_DIR, "outbound_state.json"))
 OUTBOUND_CHECK_SECONDS = 300
 OUTBOUND_LEARNING_SECONDS = 14 * 86400
 OUTBOUND_DAILY_CAP = 5
@@ -542,7 +543,7 @@ def api_outbound_decide(payload: dict = Body(default={})):
 # Ports aimed at are known from 13 Nov 2026 on (see normalize_recent_flow).
 # ============================================================
 
-INBOUND_HOURLY_FILE = os.environ.get("FIREWALLA_INBOUND_HOURLY_FILE", "/data/inbound_hourly.json")
+INBOUND_HOURLY_FILE = os.environ.get("FIREWALLA_INBOUND_HOURLY_FILE", os.path.join(DATA_DIR, "inbound_hourly.json"))
 INBOUND_KEEP_SECONDS = 30 * 86400
 INBOUND_SPIKE_FACTOR = 3
 INBOUND_SPIKE_MIN = 100
@@ -550,12 +551,12 @@ SPEEDTEST_SLOW_SHARE = 0.8
 # A slow speed test you acknowledged (owner, 20 Nov 2026) stays on the
 # Internet page but no longer needs a look; the next slow test does again.
 # {WAN key: the acknowledged test's time}.
-SPEEDTEST_ACK_FILE = os.environ.get("FIREWALLA_SPEEDTEST_ACK_FILE", "/data/speedtest_ack.json")
+SPEEDTEST_ACK_FILE = os.environ.get("FIREWALLA_SPEEDTEST_ACK_FILE", os.path.join(DATA_DIR, "speedtest_ack.json"))
 # Speed-test history (owner, 22 Nov 2026: Max Speed Test beside Peak
 # Throughput). The router keeps only its last 50 results (about 6 days for
 # both WANs), so each result is kept here 31 days: {timestamp: result in
 # the router's own shape, trimmed}.
-SPEEDTEST_HISTORY_FILE = os.environ.get("FIREWALLA_SPEEDTEST_HISTORY_FILE", "/data/speedtest_history.json")
+SPEEDTEST_HISTORY_FILE = os.environ.get("FIREWALLA_SPEEDTEST_HISTORY_FILE", os.path.join(DATA_DIR, "speedtest_history.json"))
 SPEEDTEST_KEEP_SECONDS = 31 * 86400
 SPEEDTEST_PEAK_WINDOWS = (1, 3, 7, 14, 30)   # days, as Peak Throughput
 INTERNET_PAGE_SECONDS = 60
@@ -1052,9 +1053,9 @@ def api_internet_speedtest_ack(payload: dict = Body(default={})):
 # ============================================================
 
 MSP_URL = os.environ.get("FIREWALLA_MSP_URL", "").rstrip("/")
-MSP_TOKEN_FILE = os.environ.get("FIREWALLA_MSP_TOKEN_FILE", "/run/secrets/msp_api_token")
+MSP_TOKEN_FILE = os.environ.get("FIREWALLA_MSP_TOKEN_FILE", os.path.join(CONFIG_DIR, "msp_api_token"))
 MSP_SECONDS = 300
-MSP_CACHE_FILE = os.environ.get("FIREWALLA_MSP_CACHE_FILE", "/data/msp_cache.json")
+MSP_CACHE_FILE = os.environ.get("FIREWALLA_MSP_CACHE_FILE", os.path.join(DATA_DIR, "msp_cache.json"))
 # Alarm type numbers (MSP data model); the "_type" name is used first.
 MSP_ALARM_TYPES = {1: "Security Activity", 2: "Abnormal Upload", 3: "Large Bandwidth Usage", 4: "Monthly Data Plan",
                    5: "New Device", 6: "Device Back Online", 7: "Device Offline", 8: "Video Activity",
@@ -1241,7 +1242,7 @@ def msp_worker():
 # Nothing is written to Firewalla. Kept in /data/alarm_state.json.
 # ============================================================
 
-ALARM_STATE_FILE = os.environ.get("FIREWALLA_ALARM_STATE_FILE", "/data/alarm_state.json")
+ALARM_STATE_FILE = os.environ.get("FIREWALLA_ALARM_STATE_FILE", os.path.join(DATA_DIR, "alarm_state.json"))
 ALARM_SEVERITY = {"critical": 3, "high": 2, "normal": 1}
 ALARM_CRITICAL_KINDS = ("security", "intel", "open port", "malware")
 ALARM_UPLOAD_KINDS = ("Large Upload", "Abnormal Upload", "Abnormal Bandwidth Usage", "Large Bandwidth Usage")
@@ -1760,7 +1761,7 @@ def api_group(gid: str):
 # kept 30 days in /data/site_tests.json. Nothing is changed at Firewalla.
 # ============================================================
 
-SITE_TEST_FILE = os.environ.get("FIREWALLA_SITE_TESTS_FILE", "/data/site_tests.json")
+SITE_TEST_FILE = os.environ.get("FIREWALLA_SITE_TESTS_FILE", os.path.join(DATA_DIR, "site_tests.json"))
 SITE_TEST_MAX_SECONDS = 600
 SITE_TEST_KEEP_SECONDS = 30 * 86400
 SITE_TEST_SETTLE_SECONDS = 60    # flow records arrive a few seconds late; rule hit counters up to ~40 s late
@@ -2103,7 +2104,7 @@ def api_site_test_delete(payload: dict = Body(default={})):
 # (site_test_kind). The three files live in /data/lists and are fetched
 # again after 30 days (agreed 14 Nov 2026: these three addresses only).
 # ============================================================
-DEST_LIST_DIR = os.environ.get("FIREWALLA_LIST_DIR", "/data/lists")
+DEST_LIST_DIR = os.environ.get("FIREWALLA_LIST_DIR", os.path.join(DATA_DIR, "lists"))
 DEST_REFRESH_SECONDS = 30 * 86400
 DEST_SOURCES = {
     "tds": ("extension-tds.json", "https://staticcdn.duckduckgo.com/trackerblocking/v6/current/extension-tds.json",
@@ -2457,8 +2458,8 @@ def dest_flow_facts(connection, names, where, params):
 # Test Internet Access and Claude still see them. Exact names only. Kept for good:
 # no Unhide yet.
 TRAFFIC_HIDDEN_MAX = 10000   # 15 Nov 2026: 1,000 was reached; 10,000 adds ~0.1 s per Traffic query
-TRAFFIC_HIDDEN_FILE = os.environ.get("FIREWALLA_TRAFFIC_HIDDEN_FILE", "/data/traffic_hidden.json")
-TRAFFIC_COMPANIONS_FILE = os.environ.get("FIREWALLA_TRAFFIC_COMPANIONS_FILE", "/data/traffic_companions.json")
+TRAFFIC_HIDDEN_FILE = os.environ.get("FIREWALLA_TRAFFIC_HIDDEN_FILE", os.path.join(DATA_DIR, "traffic_hidden.json"))
+TRAFFIC_COMPANIONS_FILE = os.environ.get("FIREWALLA_TRAFFIC_COMPANIONS_FILE", os.path.join(DATA_DIR, "traffic_companions.json"))
 TRAFFIC_SESSION_GAP = 20          # seconds of quiet that end a session
 TRAFFIC_SESSION_MAX = 900         # a session is at most 15 minutes
 TRAFFIC_WAVE_GAP = 3              # flows this close start together ("loaded with")
@@ -4349,7 +4350,7 @@ CLIENT_USAGE_WINDOWS = (1, 3, 6, 12, 24)
 # done: [{group, name, kind, sites, title, at, done_at}], changed}.
 # ============================================================
 
-PATTERNS_FILE = os.environ.get("FIREWALLA_PATTERNS_FILE", "/data/internet_patterns.json")
+PATTERNS_FILE = os.environ.get("FIREWALLA_PATTERNS_FILE", os.path.join(DATA_DIR, "internet_patterns.json"))
 PATTERNS_MOST = 0.75             # the share of a group (or of a maker's devices) that counts as all of it
 PATTERNS_NOW_ALLOWED_SECONDS = 7 * 86400
 PATTERNS_FIREWALLA_PURPOSES = ("family", "region_blocking", "advanced_threat_filtering", "firewall")
@@ -4800,7 +4801,7 @@ def patterns_net_others(net, mine):
     return [m for m in protected if m not in mine and m not in locked]
 
 
-PATTERNS_NAMES_FILE = os.environ.get("FIREWALLA_PATTERNS_NAMES_FILE", "/data/patterns_list_names.json")
+PATTERNS_NAMES_FILE = os.environ.get("FIREWALLA_PATTERNS_NAMES_FILE", os.path.join(DATA_DIR, "patterns_list_names.json"))
 patterns_names_lock = threading.Lock()
 
 

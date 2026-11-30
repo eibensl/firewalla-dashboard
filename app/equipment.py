@@ -13,6 +13,7 @@ import requests
 from fastapi import Body
 
 from core import (
+    DATA_DIR,
     claude_reply_format,
     APS_URL, CLAUDE_KINDS, FWAPC_BASE_URL, FWAPC_CONFIG_URL, Fields,
     ROUTER_MODEL, STATIONS_URL, SWITCHES_URL, SWITCH_FAST_STALE_SECONDS, app, router_read_hook,
@@ -1725,7 +1726,7 @@ def switch_fast_metrics_watchdog():
 # systemStatus.uptime). Seen 15 Nov 2026: AP7 1.18.26 / image 0.2.10,
 # Switch X 0.6.35.
 # ============================================================
-EQUIPMENT_HEALTH_DATABASE = os.environ.get("FIREWALLA_EQUIPMENT_HEALTH_DB", "/data/equipment_health.db")
+EQUIPMENT_HEALTH_DATABASE = os.environ.get("FIREWALLA_EQUIPMENT_HEALTH_DB", os.path.join(DATA_DIR, "equipment_health.db"))
 EH_KEEP_SECONDS = 365 * 86400
 EH_RED_AFTER = 60          # seconds a bad label must last before the unit shows red
 # A blip up to 90 s with cable, power and the controller's link normal is

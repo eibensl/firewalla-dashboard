@@ -9,6 +9,7 @@ import traceback
 import requests
 
 from core import (
+    DATA_DIR,
     AWG_PEER_ACTIVE_RATE_MBPS, AWG_PEER_ONLINE_SECONDS, DEFAULT_OFFLINE_IDLE_SECONDS,
     DEVICE_FLOW_RATE_STALE_SECONDS, HOSTS_URL, INTERFACE_METADATA, ROUTER_POLL_SECONDS, router_read_hook, router_system,
     VPN_DISCOVERY_POLL_SECONDS, awg_peer_rate_state, device_flow_counter_state, router_ips,
@@ -1379,7 +1380,7 @@ def normalize_policy_rule(
 # with no pid).
 # ============================================================
 
-DAP_BLOCKS_FILE = os.environ.get("FIREWALLA_DAP_BLOCKS_FILE", "/data/dap_blocks.json")
+DAP_BLOCKS_FILE = os.environ.get("FIREWALLA_DAP_BLOCKS_FILE", os.path.join(DATA_DIR, "dap_blocks.json"))
 DAP_BLOCKS_KEEP_SECONDS = 366 * 86400
 DAP_BLOCKS_MAX = 50000
 dap_blocks = {}

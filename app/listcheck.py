@@ -34,14 +34,14 @@ from collections import Counter
 
 from fastapi import Body
 
-from core import Fields, INTERFACE_METADATA, app, msp, policy_read_json, router_ready, state
+from core import DATA_DIR, Fields, INTERFACE_METADATA, app, msp, policy_read_json, router_ready, state
 from router import feature_settings, internet_interface_name
 from access import (
     ACCESS_HA_PAIRS, access_is_gear, access_rule_text, access_sides, access_target_list_side, howto_addresses, howto_app, howto_id,
     howto_list_owners, howto_own_list_name, howto_reserve_step, howto_reserved,
 )
 
-LIST_CHECK_FILE = os.environ.get("FIREWALLA_LIST_CHECK_FILE", "/data/list_check.json")
+LIST_CHECK_FILE = os.environ.get("FIREWALLA_LIST_CHECK_FILE", os.path.join(DATA_DIR, "list_check.json"))
 LIST_CHECK_EVERY = 60       # seconds between looks
 TARGET_LIST_LIMIT = 100     # Firewalla MSP Professional and Business: up to 100 lists of your own, 2,000 lines each (its help page on Target Lists)
 list_check_lock = threading.Lock()

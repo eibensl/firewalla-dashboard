@@ -51,11 +51,11 @@ import time
 from fastapi import Body
 from fastapi.responses import FileResponse, Response
 
-from core import Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, state
+from core import DATA_DIR, Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, state
 from flows import local_history_fetch
 from router import access_device_protect, feature_settings
 
-ASSESSMENT_FILE = os.environ.get("FIREWALLA_ASSESSMENT_FILE", "/data/assessment.json")
+ASSESSMENT_FILE = os.environ.get("FIREWALLA_ASSESSMENT_FILE", os.path.join(DATA_DIR, "assessment.json"))
 ASSESSMENT_EVERY = 60                  # seconds between looks
 ASSESSMENT_HISTORY_EVERY = 24 * 3600   # how often the router's history length is checked
 ASSESSMENT_TRAFFIC_EVERY = 600         # how often the 7-day traffic findings are worked out again (D-1088)
@@ -72,8 +72,8 @@ assessment_lock = threading.Lock()
 # photos: copyright) by kind for non-Firewalla gear, or your own photo of
 # any unit, kept only in /data/gear-photos and never shared. The drawings
 # themselves are in cards.js (GEAR_ART), with live port lights.
-GEAR_PICTURES_FILE = os.environ.get("FIREWALLA_GEAR_PICTURES_FILE", "/data/gear-pictures.json")
-GEAR_PHOTO_DIR = os.environ.get("FIREWALLA_GEAR_PHOTO_DIR", "/data/gear-photos")
+GEAR_PICTURES_FILE = os.environ.get("FIREWALLA_GEAR_PICTURES_FILE", os.path.join(DATA_DIR, "gear-pictures.json"))
+GEAR_PHOTO_DIR = os.environ.get("FIREWALLA_GEAR_PHOTO_DIR", os.path.join(DATA_DIR, "gear-photos"))
 GEAR_ART = ("modem", "router", "switch5", "switch8", "switch16", "ap-ceiling", "ap-wall", "mesh", "powerline",
             "switch24", "switch48", "ap-outdoor", "cellular",
             # Firewalla's current models (part 2): for Firewalla units of that kind

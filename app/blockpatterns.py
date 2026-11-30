@@ -42,11 +42,11 @@ import time
 import requests
 from fastapi import Body
 
-from core import Fields, app, policy_read_json, state
+from core import DATA_DIR, Fields, app, policy_read_json, state
 from access import access_is_gear
 from policy import LOCAL_PORT_SERVICES, local_no_client, policy_data
 
-BP_FILE = os.environ.get("FIREWALLA_BLOCKED_PATTERNS_FILE", "/data/blocked_patterns.json")
+BP_FILE = os.environ.get("FIREWALLA_BLOCKED_PATTERNS_FILE", os.path.join(DATA_DIR, "blocked_patterns.json"))
 BP_SEARCH_ADDRESSES = 5
 BP_PORTSCAN_PORTS = 5
 BP_STALE_TRIES = 3

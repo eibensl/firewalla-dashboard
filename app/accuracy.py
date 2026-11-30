@@ -21,13 +21,13 @@ import os
 import threading
 import time
 
-from core import app, policy_read_json, router_ready, state
+from core import DATA_DIR, app, policy_read_json, router_ready, state
 from access import (
     access_isolated, access_local_rows, access_local_rules, access_paused, access_rule_text,
     access_sides, check_local_access,
 )
 
-ACCURACY_FILE = os.environ.get("FIREWALLA_ACCURACY_FILE", "/data/model_accuracy.json")
+ACCURACY_FILE = os.environ.get("FIREWALLA_ACCURACY_FILE", os.path.join(DATA_DIR, "model_accuracy.json"))
 ACCURACY_EVERY = 3600     # seconds between reports
 ACCURACY_DAYS = 30        # days of summary lines kept
 ACCURACY_SHOWN = 200      # most disagreements kept, the most connections first

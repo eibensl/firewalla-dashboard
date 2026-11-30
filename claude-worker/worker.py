@@ -45,7 +45,8 @@ FALLBACK_BETA = "server-side-fallback-2026-07-01"
 MAX_TOKENS = 16000
 
 
-SECRETS_DIR = os.environ.get("WORKER_SECRETS_DIR", "/run/secrets")
+# This copy's config folder: its own setting, else the dashboard's (FIREWALLA_CONFIG_DIR), else the container's.
+SECRETS_DIR = os.environ.get("WORKER_SECRETS_DIR") or os.environ.get("FIREWALLA_CONFIG_DIR", "/run/secrets")
 
 
 def secret(name):

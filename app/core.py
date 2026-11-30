@@ -15,6 +15,12 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
+# The two base folders the dashboard keeps its files and its secrets in.
+# Every saved file's default is built from one of these; each file's own
+# FIREWALLA_..._FILE setting still wins over it.
+DATA_DIR = os.environ.get("FIREWALLA_DATA_DIR", "/data")
+CONFIG_DIR = os.environ.get("FIREWALLA_CONFIG_DIR", "/run/secrets")
+
 
 
 # ============================================================
@@ -111,7 +117,7 @@ DEFAULT_OFFLINE_IDLE_SECONDS = 1800
 
 INTERFACE_METADATA_FILE = os.environ.get(
     "FIREWALLA_NETWORK_NAMES_FILE",
-    "/data/network_names.json",
+    os.path.join(DATA_DIR, "network_names.json"),
 )
 
 
@@ -735,7 +741,7 @@ dest_claude = {}
 # batch (the hourly question, by its hour) and digest (by day; see DAILY
 # DIGEST below).
 # ============================================================
-CLAUDE_STATE_FILE = os.environ.get("FIREWALLA_CLAUDE_STATE_FILE", "/data/claude_state.json")
+CLAUDE_STATE_FILE = os.environ.get("FIREWALLA_CLAUDE_STATE_FILE", os.path.join(DATA_DIR, "claude_state.json"))
 CLAUDE_DAILY_CAP = int(os.environ.get("FIREWALLA_CLAUDE_DAILY_CAP", "40"))
 CLAUDE_KEEP_SECONDS = 30 * 86400   # answers and usage are kept 30 days
 CLAUDE_BATCH_DAILY_CAP = int(os.environ.get("FIREWALLA_CLAUDE_BATCH_DAILY_CAP", "24"))

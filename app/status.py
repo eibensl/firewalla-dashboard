@@ -14,6 +14,7 @@ import requests
 from fastapi import Body
 
 from core import (
+    DATA_DIR,
     FLOW_HISTORY_DATABASE, Fields, INTERFACE_METADATA, LIVE_URL, RECENT_FLOW_MAX_RECORDS, ROUTER_IS_GOLD_PRO, router_read_note, router_reads, router_reads_lock,
     SYSTEM_LIVESTATS_STALE_SECONDS, app, claude_load, claude_lock, internet_flow_fingerprints,
     StateFileError, internet_flow_lock, internet_flow_records, mbps, msp, policy_read_json, recent_flow_lock, replace_contents,
@@ -50,7 +51,7 @@ recent_flow_sequence = 0
 # connection to two public servers every 30 s (over whichever WAN is in
 # use). Checked 13 Nov 2026.
 # ------------------------------------------------------------
-STATUS_HISTORY_FILE = os.environ.get("FIREWALLA_STATUS_HISTORY_FILE", "/data/status_history.json")
+STATUS_HISTORY_FILE = os.environ.get("FIREWALLA_STATUS_HISTORY_FILE", os.path.join(DATA_DIR, "status_history.json"))
 STATUS_EVENT_DAYS = 7
 STATUS_EVENT_TYPES = {"wan_state", "overall_wan_state", "ethernet_state", "ping", "dns", "ap_connect_state",
                       "ap_ethernet_state", "ap_ethernet_speed_change", "switch_port_speed_change", "diskspace"}
@@ -549,8 +550,8 @@ def status_local_blocked(hours=24):
 # client's own setting, else its group's, else the default (Never: the
 # owner picks who warns). The alert itself is in assistant.py.
 # ------------------------------------------------------------
-MISSING_FILE = os.environ.get("FIREWALLA_MISSING_FILE", "/data/missing_devices.json")
-MISSING_SETTINGS_FILE = os.environ.get("FIREWALLA_MISSING_SETTINGS_FILE", "/data/missing_settings.json")
+MISSING_FILE = os.environ.get("FIREWALLA_MISSING_FILE", os.path.join(DATA_DIR, "missing_devices.json"))
+MISSING_SETTINGS_FILE = os.environ.get("FIREWALLA_MISSING_SETTINGS_FILE", os.path.join(DATA_DIR, "missing_settings.json"))
 MISSING_KEEP_SECONDS = 8 * 86400
 MISSING_DEFAULT_WAIT = "never"
 MISSING_NO_GROUP = ("none", "No Group")
@@ -879,7 +880,7 @@ def api_status_page(digest: str = None):
 # its time, kept for 7 days in /data/wan_uptime.json (a few KB). The WAN
 # Uptime card reads /api/wan-uptime.
 # ------------------------------------------------------------
-WAN_UPTIME_FILE = os.environ.get("FIREWALLA_WAN_UPTIME_FILE", "/data/wan_uptime.json")
+WAN_UPTIME_FILE = os.environ.get("FIREWALLA_WAN_UPTIME_FILE", os.path.join(DATA_DIR, "wan_uptime.json"))
 
 # ------------------------------------------------------------
 # WAN peak throughput (owner, 20 Nov 2026: the Internet page's top download
@@ -904,7 +905,7 @@ WAN_UPTIME_FILE = os.environ.get("FIREWALLA_WAN_UPTIME_FILE", "/data/wan_uptime.
 #  "user_tests": [[start, end], ...], "left_out": {wan: [[minute, down, up]]}}
 # in Mb/s and seconds.
 # ------------------------------------------------------------
-WAN_PEAKS_FILE = os.environ.get("FIREWALLA_WAN_PEAKS_FILE", "/data/wan_peaks.json")
+WAN_PEAKS_FILE = os.environ.get("FIREWALLA_WAN_PEAKS_FILE", os.path.join(DATA_DIR, "wan_peaks.json"))
 WAN_PEAKS_KEEP_HOURS = 31 * 24
 WAN_PEAKS_SAVE_SECONDS = 300
 WAN_PEAKS_HOLD_MINUTES = 15       # a minute is folded into its hour once this old

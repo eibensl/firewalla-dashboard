@@ -23,11 +23,11 @@ import time
 
 from fastapi import Body
 
-from core import Fields, INTERFACE_METADATA, app, policy_read_json, router_ready, state
+from core import DATA_DIR, Fields, INTERFACE_METADATA, app, policy_read_json, router_ready, state
 from router import feature_settings, wan_load_shares
 from access import access_rule_text, access_sides
 
-ROUTES_FILE = os.environ.get("FIREWALLA_ROUTES_FILE", "/data/routes.json")
+ROUTES_FILE = os.environ.get("FIREWALLA_ROUTES_FILE", os.path.join(DATA_DIR, "routes.json"))
 ROUTES_EVERY = 60
 ROUTES_CHANGES_KEPT = 90 * 86400
 routes_lock = threading.Lock()

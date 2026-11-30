@@ -41,10 +41,10 @@ import requests
 from fastapi import Body, Request, Response
 
 import core
-from core import BASE_URL, SYSTEM_URL, app, claude_worker, router_system
+from core import BASE_URL, CONFIG_DIR, SYSTEM_URL, app, claude_worker, router_system
 from router import feature_settings
 
-SETUP_DIR = "/run/secrets"
+SETUP_DIR = CONFIG_DIR
 ROUTER_FILES_DIR = "/router"   # the project's router/ folder, mounted read-only
 ASKPASS = "/usr/local/bin/dashboard-askpass"   # built into the image (Dockerfile)
 SETUP_WORK_DIR = "/tmp"   # the container's scratch area in memory: the new key waits here until it works

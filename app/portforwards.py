@@ -25,13 +25,13 @@ import time
 
 from fastapi import Body
 
-from core import Fields, INTERFACE_METADATA, app, policy_read_json, router_ready, state
+from core import DATA_DIR, Fields, INTERFACE_METADATA, app, policy_read_json, router_ready, state
 from router import feature_settings
 from flows import flush_internet_traffic, internet_traffic_connection, recent_flow_device_name
 from access import access_covers, access_rule_text, access_sides, open_unused_load
 from traffic import inbound_service
 
-PF_FILE = os.environ.get("FIREWALLA_PORT_FORWARDS_FILE", "/data/port_forwards.json")
+PF_FILE = os.environ.get("FIREWALLA_PORT_FORWARDS_FILE", os.path.join(DATA_DIR, "port_forwards.json"))
 PF_EVERY = 60
 PF_DAYS = 7
 PF_CHANGES_KEPT = 90 * 86400

@@ -34,6 +34,7 @@ from fastapi import Body, Response
 from fastapi.responses import FileResponse, RedirectResponse
 
 from core import (
+    DATA_DIR,
     BASE_URL, app, claude_load, claude_lock, claude_public, policy_read_json, router_system, state,
     update_interface_metadata, wan_networks,
 )
@@ -97,7 +98,7 @@ from setup import (   # the guided setup (its addresses register when it loads)
 # lists). Settings themselves are changed in the files (.env and the
 # config/ folder).
 # ============================================================
-SETTINGS_DATA_DIR = os.environ.get("FIREWALLA_DATA_DIR", "/data")
+SETTINGS_DATA_DIR = DATA_DIR
 
 
 def settings_files():
@@ -493,7 +494,7 @@ def dashboard():
 # the NAS so every browser sees the same arrangement.
 DASHBOARD_LAYOUTS_FILE = os.environ.get(
     "FIREWALLA_LAYOUTS_FILE",
-    "/data/dashboard_layouts.json",
+    os.path.join(DATA_DIR, "dashboard_layouts.json"),
 )
 dashboard_layouts_lock = threading.Lock()
 

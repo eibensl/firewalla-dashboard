@@ -40,6 +40,7 @@ import uuid
 from fastapi import Body
 
 from core import (
+    DATA_DIR,
     Fields, app, claude_load, claude_lock, claude_public, policy_read_json, router_ready, state,
 )
 from router import (
@@ -63,7 +64,7 @@ CONNECTIONS_DAYS = 365
 connections_lock = threading.Lock()
 connections_cache = {"at": 0, "data": None}
 connections_past = {"stamp": None, "found": [], "oldest": None}   # local traffic of the days before today, as connections_build read it
-DEVICE_DETAILS_FILE = os.environ.get("FIREWALLA_DEVICE_DETAILS_FILE", "/data/device_details.json")
+DEVICE_DETAILS_FILE = os.environ.get("FIREWALLA_DEVICE_DETAILS_FILE", os.path.join(DATA_DIR, "device_details.json"))
 DETAIL_FIELDS = ("type", "maker", "model")
 details_lock = threading.Lock()
 

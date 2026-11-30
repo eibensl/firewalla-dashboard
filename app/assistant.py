@@ -16,6 +16,7 @@ from fastapi import Body, Request, Response
 import core
 
 from core import (
+    CONFIG_DIR, DATA_DIR,
     CLAUDE_BATCH_DAILY_CAP, CLAUDE_DAILY_CAP, CLAUDE_KINDS, CLAUDE_STATE_FILE,
     DEFAULT_OFFLINE_IDLE_SECONDS, FLOW_HISTORY_HOURS, Fields, SITE_NAME, SITE_OTHERS, app, claude_load, claude_lock, claude_public, claude_running, claude_today, claude_worker, log_safe,
     site_mail_name,
@@ -53,7 +54,7 @@ from traffic import (
 )
 
 
-CLAUDE_WORKER_KEY_FILE = os.environ.get("FIREWALLA_CLAUDE_WORKER_KEY_FILE", "/run/secrets/claude_worker_key")
+CLAUDE_WORKER_KEY_FILE = os.environ.get("FIREWALLA_CLAUDE_WORKER_KEY_FILE", os.path.join(CONFIG_DIR, "claude_worker_key"))
 CLAUDE_MODEL = os.environ.get("FIREWALLA_CLAUDE_MODEL", "sonnet")
 CLAUDE_WORK_SECONDS = 300          # a question taken but not answered in 5 minutes goes back in the queue (once)
 CLAUDE_BATCH_WORK_SECONDS = 420    # the hourly question (up to 15 items) gets 7
@@ -1196,7 +1197,7 @@ CLAUDE_CHOICE_WORDS = {"keep_allowing": "Allow", "keep_blocking": "Block", "star
                        "carry_on": "Carry On", "look_again": "Look Again", "return_to_new": "Return to New",
                        "keep_my_rule": "Keep My Rule", "make_my_rule_work": "Make My Rule Work", "change_my_rule": "Change My Rule",
                        "undo": "Show Me How to Undo"}
-QUESTIONS_DATABASE = os.environ.get("FIREWALLA_QUESTIONS_DB", "/data/questions.db")
+QUESTIONS_DATABASE = os.environ.get("FIREWALLA_QUESTIONS_DB", os.path.join(DATA_DIR, "questions.db"))
 QUESTION_PAGES = {"policy": "Policy", "alarm": "Alarms", "outbound": "Outbound", "traffic": "Device Activity",
                   "equipment": "Equipment Health", "sitetest": "Test Internet Access", "reach": "Access Test",
                   "need": "Planned Changes", "blockpattern": "Blocked Traffic Patterns",
@@ -2090,7 +2091,7 @@ DIGEST_HOUR = int(os.environ.get("FIREWALLA_DIGEST_HOUR", "7"))   # the time unt
 # go to (else the mail file's "to"). Changing the address first emails the
 # old one (the dashboard has no login, so a change can't go unnoticed);
 # if that notice can't be sent, the address isn't changed.
-DIGEST_SETTINGS_FILE = os.environ.get("FIREWALLA_DIGEST_SETTINGS_FILE", "/data/digest_settings.json")
+DIGEST_SETTINGS_FILE = os.environ.get("FIREWALLA_DIGEST_SETTINGS_FILE", os.path.join(DATA_DIR, "digest_settings.json"))
 DIGEST_ADDRESS = re.compile(r"^[^@\s,;<>\"]+@[^@\s,;<>\"]+\.[^@\s,;<>\".]+$")
 
 
@@ -2109,7 +2110,7 @@ def digest_settings_save(s):
 
 
 digest_settings_lock = threading.Lock()   # one change at a time: read, change, save
-DIGEST_MAIL_FILE =os.environ.get("FIREWALLA_MAIL_SETTINGS_FILE", "/run/secrets/mail_settings")
+DIGEST_MAIL_FILE =os.environ.get("FIREWALLA_MAIL_SETTINGS_FILE", os.path.join(CONFIG_DIR, "mail_settings"))
 # The address the digest and alert emails link to: a name or address every
 # network reaches (an mDNS-only name breaks from the other networks).
 # FIREWALLA_DASHBOARD_URL, filled in by compose.yaml (later by the setup page).
@@ -2266,7 +2267,7 @@ def digest_violations(policy_page, now):
 # prepares and tests any fix, and after the owner's Build checks the live
 # dashboard. It saves what it found here; the digest shows it every day
 # until the Build is checked. The dashboard only reads this file.
-SECURITY_MAINTENANCE_FILE = os.environ.get("FIREWALLA_SECURITY_MAINTENANCE_FILE", "/data/security_maintenance.json")
+SECURITY_MAINTENANCE_FILE = os.environ.get("FIREWALLA_SECURITY_MAINTENANCE_FILE", os.path.join(DATA_DIR, "security_maintenance.json"))
 SECURITY_BUILD_OVERDUE_DAYS = 7   # Critical / High fixes go in within 7 days (owner's choice)
 
 
@@ -2620,7 +2621,7 @@ def api_digest_test_mail():
 # one email. At most 30 a day, then one "paused until midnight" email.
 # State and the 30-day log: /data/alert_state.json.
 # ============================================================
-ALERT_STATE_FILE = os.environ.get("FIREWALLA_ALERT_STATE_FILE", "/data/alert_state.json")
+ALERT_STATE_FILE = os.environ.get("FIREWALLA_ALERT_STATE_FILE", os.path.join(DATA_DIR, "alert_state.json"))
 ALERT_DAILY_CAP = int(os.environ.get("FIREWALLA_ALERT_DAILY_CAP", "30"))
 ALERT_HOLD_SECONDS = 150
 ALERT_WAN_DOWN_SECONDS = 120

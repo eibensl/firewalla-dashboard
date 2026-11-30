@@ -12,6 +12,7 @@ from datetime import datetime
 from fastapi import Body
 
 from core import (
+    DATA_DIR,
     Fields, INTERFACE_METADATA, app, msp, policy_read_json, public_error, router_ips,
     router_macs, router_ready, state,
 )
@@ -1149,7 +1150,7 @@ def api_access_test(a: str = "", b: str = "", dir: str = "ab", proto: str = "any
 # sees it: such rules can't be judged and are only counted.
 # Keep Open hides a row until its rule changes; Undo brings it back.
 # ============================================================
-OPEN_UNUSED_FILE = os.environ.get("FIREWALLA_OPEN_UNUSED_FILE", "/data/open_unused.json")
+OPEN_UNUSED_FILE = os.environ.get("FIREWALLA_OPEN_UNUSED_FILE", os.path.join(DATA_DIR, "open_unused.json"))
 OPEN_UNUSED_DAYS = 30
 open_unused_lock = threading.Lock()
 
@@ -1937,7 +1938,7 @@ def api_access_client(mac: str):
 # targets come later).
 # Refs: "g:<group id>", "n:<network uuid>", "d:<MAC>".
 # ============================================================
-HOWTO_FILE = os.environ.get("FIREWALLA_HOWTO_FILE", "/data/howto_changes.json")
+HOWTO_FILE = os.environ.get("FIREWALLA_HOWTO_FILE", os.path.join(DATA_DIR, "howto_changes.json"))
 HOWTO_KEEP = 30 * 86400
 HOWTO_MAX_PAIRS = 400
 howto_lock = threading.Lock()
@@ -4765,7 +4766,7 @@ def api_howto_remove(payload: dict = Body(default={})):
 # and given to Claude with every question.
 # ============================================================
 CHANGE_DAYS = 30
-FIREWALLA_CHANGES_FILE = os.environ.get("FIREWALLA_CHANGES_FILE", "/data/firewalla_changes.json")
+FIREWALLA_CHANGES_FILE = os.environ.get("FIREWALLA_CHANGES_FILE", os.path.join(DATA_DIR, "firewalla_changes.json"))
 firewalla_changes_lock = threading.Lock()
 
 

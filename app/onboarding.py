@@ -27,7 +27,7 @@ import time
 
 from fastapi import Body
 
-from core import Fields, INTERFACE_METADATA, app, msp, policy_read_json, state
+from core import DATA_DIR, Fields, INTERFACE_METADATA, app, msp, policy_read_json, state
 from router import access_device_protect, feature_settings, internet_interface_name
 from access import (
     HOWTO_GROUP_SWITCHES, HOWTO_STEP_KEYS, HOWTO_UNTRIED_INTERNET, access_allowed_owner, access_is_gear, access_isolated, access_local_rules, access_paused, access_rule_text,
@@ -51,7 +51,7 @@ OB_PURPOSES = [["print", "Printing"], ["files", "File Sharing"], ["stream", "Str
                ["smart", "Smart Home Control"], ["cameras", "Cameras"], ["backup", "Backup"], ["media", "Media Server"], ["gaming", "Gaming"],
                ["other", "Other"]]
 OB_PORTS = r"\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*"   # "445", "80,443", "8000-8100"
-OB_LEARNING_FILE = os.environ.get("FIREWALLA_OB_LEARNING_FILE", "/data/onboarding_learning.json")
+OB_LEARNING_FILE = os.environ.get("FIREWALLA_OB_LEARNING_FILE", os.path.join(DATA_DIR, "onboarding_learning.json"))
 ob_learning_lock = threading.Lock()
 
 
@@ -338,7 +338,7 @@ def ob_quarantine_check():
 # "acked": [keys]}, by each problem's key (ob_quarantine_check); a file
 # from before 28 Nov 2026 holds the notes' words, which still match while
 # the words are the same.
-QCHECK_FILE = os.environ.get("FIREWALLA_QCHECK_FILE", "/data/quarantine_check.json")
+QCHECK_FILE = os.environ.get("FIREWALLA_QCHECK_FILE", os.path.join(DATA_DIR, "quarantine_check.json"))
 qcheck_lock = threading.Lock()
 
 
@@ -554,7 +554,7 @@ def ob_connect(x, where, want, wport):
 # client is watched: if its entry goes quiet while a new private-address entry
 # with its name appears (private addressing turned back on), that is listed
 # under Changed Address on Client Onboarding and in Needs You.
-ROTATION_FILE = os.environ.get("FIREWALLA_ROTATION_FILE", "/data/mac_rotation.json")
+ROTATION_FILE = os.environ.get("FIREWALLA_ROTATION_FILE", os.path.join(DATA_DIR, "mac_rotation.json"))
 ROTATION_EVERY = 60   # seconds between checks (26 Nov 2026: was 300; a resolved one now clears within a minute)
 rotation_lock = threading.Lock()
 
@@ -1444,7 +1444,7 @@ def off_has(x):
     return {"lists": lists, "allowed": allowed, "rules": rules, "forwards": forwards, "reserved": howto_reserved(x["mac"])}
 
 
-OFF_EMPTY_FILE = os.environ.get("FIREWALLA_EMPTY_GROUPS_FILE", "/data/empty_groups.json")
+OFF_EMPTY_FILE = os.environ.get("FIREWALLA_EMPTY_GROUPS_FILE", os.path.join(DATA_DIR, "empty_groups.json"))
 off_empty_lock = threading.Lock()
 
 

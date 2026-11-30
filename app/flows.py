@@ -12,6 +12,7 @@ from contextlib import contextmanager
 import requests
 
 from core import (
+    DATA_DIR,
     BLOCKED_WAN_HISTORY_FILE, BLOCKED_WAN_HISTORY_HOURS, BLOCKED_WAN_HISTORY_SAVE_SECONDS,
     FLOW_HISTORY_CLEANUP_SECONDS, FLOW_HISTORY_DATABASE, FLOW_HISTORY_HOURS,
     BASE_URL, INTERFACE_METADATA, INTERNET_FLOW_WINDOW_SECONDS, LIVE_URL, StateFileError, blocked_wan_history_lock, policy_read_json, router_read_hook, router_read_note,
@@ -1374,7 +1375,7 @@ def cleanup_flow_history(force=False):
 # result is kept in /data so a restart doesn't lose it, and shown on the
 # Telemetry Health card. It reports; it never repairs anything.
 # ------------------------------------------------------------
-FLOW_DB_CHECK_FILE = os.environ.get("FIREWALLA_DB_CHECK_FILE", "/data/flow_db_check.json")
+FLOW_DB_CHECK_FILE = os.environ.get("FIREWALLA_DB_CHECK_FILE", os.path.join(DATA_DIR, "flow_db_check.json"))
 # Worked out in UTC whatever the container's own time zone (Central since
 # 14 Nov 2026): 09:00 UTC is 3 AM Central Standard Time (4 AM during
 # daylight saving time).
@@ -1447,7 +1448,7 @@ def publish_flow_history_status(force=False):
 # flows are recorded as before; see local_history_worker.
 # ============================================================
 
-LOCAL_TRAFFIC_DATABASE = os.environ.get("FIREWALLA_LOCAL_TRAFFIC_DB", "/data/local_traffic.db")
+LOCAL_TRAFFIC_DATABASE = os.environ.get("FIREWALLA_LOCAL_TRAFFIC_DB", os.path.join(DATA_DIR, "local_traffic.db"))
 LOCAL_TRAFFIC_RETENTION_SECONDS = 7 * 86400
 LOCAL_TRAFFIC_DAILY_SECONDS = 365 * 86400
 LOCAL_TRAFFIC_FLUSH_SECONDS = 60
@@ -2054,7 +2055,7 @@ def local_history_worker():
 # stream can repeat a record; repeats within 30 minutes count once.
 # ============================================================
 
-INTERNET_TRAFFIC_DATABASE = os.environ.get("FIREWALLA_INTERNET_TRAFFIC_DB", "/data/internet_traffic.db")
+INTERNET_TRAFFIC_DATABASE = os.environ.get("FIREWALLA_INTERNET_TRAFFIC_DB", os.path.join(DATA_DIR, "internet_traffic.db"))
 INTERNET_TRAFFIC_HOURLY_SECONDS = 30 * 86400
 INTERNET_TRAFFIC_DAILY_SECONDS = 365 * 86400
 INTERNET_TRAFFIC_FLUSH_SECONDS = 60

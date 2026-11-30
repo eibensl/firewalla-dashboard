@@ -10,6 +10,7 @@ from collections import Counter
 from fastapi import Body
 
 from core import (
+    DATA_DIR,
     CLAUDE_STATE_FILE, Fields, app, claude_load, claude_lock, claude_public, policy_read_json,
     state,
 )
@@ -67,7 +68,7 @@ from status import (
 # /data/policy_state.json.
 # ============================================================
 
-POLICY_STATE_FILE = os.environ.get("FIREWALLA_POLICY_STATE_FILE", "/data/policy_state.json")
+POLICY_STATE_FILE = os.environ.get("FIREWALLA_POLICY_STATE_FILE", os.path.join(DATA_DIR, "policy_state.json"))
 POLICY_BUILD_SECONDS = 60
 POLICY_KEEP_SECONDS = 90
 POLICY_INTERNET_SECONDS = 300
