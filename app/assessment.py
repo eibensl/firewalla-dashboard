@@ -336,7 +336,45 @@ def assessment_build(st):
     return {"at": now, "clients": clients, "counts": counts, "gear": gear, "links": links,
             "asks": sorted(asks.values(), key=lambda q: (q["answer"] is not None, q["title"])),
             "open_asks": sum(1 for q in asks.values() if q["answer"] is None),
+            "past_answers": assessment_past_answers(st, asks, clients, switches),
             "findings": findings, "open_findings": sum(1 for x in findings if not x["declined"]), "list_check": lc, "open_unused": ou, "others": others}
+
+
+def assessment_past_answers(st, asks, clients, switches):
+    """Answers kept for questions that no longer apply (owner, 30 Nov 2026: the
+    Questions box showed 1 of 13 answers, which read as answers lost). Each
+    with the question as it was asked, the answer, and why it isn't asked now;
+    newest first. A kept answer is used again if its question comes back."""
+    by_mac = {c["mac"]: c for c in clients if c.get("mac")}
+    kinds = {"client": ["unplaced"], "port": ["shared_port", "empty_port"], "link": ["gear_link"], "router-port": ["router_port"]}
+    out = []
+    for qid, a in st["answers"].items():
+        if qid in asks:
+            continue
+        kind, _, rest = qid.partition("|")
+        label = next((c[1] for k in kinds.get(kind, []) for c in ASSESSMENT_CHOICES[k] if c[0] == a.get("answer")), None)
+        if not label:
+            continue
+        facts = []
+        if kind == "client":
+            c = by_mac.get(rest)
+            title = f"How Is {c['name'] if c else rest} Connected?"
+            place = (c or {}).get("place") or {}
+            why = "The client is no longer in Firewalla's list" if not c \
+                else f"Now reported by {place.get('gear')}" + (f" port {place['port']}" if place.get("port") else "") if place.get("gear") \
+                else "Not asked right now"
+            if c:
+                facts = [f for f in [["Network", c.get("network")], ["IP Address", c.get("ip")], ["MAC Address", rest]] if f[1]]
+        elif kind in ("port", "link"):
+            smac, _, pn = rest.partition("|")
+            name = next((s.get("name") for m, s in switches.items() if str(m).upper() == smac), None) or smac
+            title = f"What Is Plugged Into {name} port {pn}?" if kind == "port" else f"What Links the Firewalla Units on {name} port {pn}?"
+            why = "The port no longer shows what was asked about"
+        else:
+            title = f"What Is Plugged Into Router {gold_pro_port(rest)}?"
+            why = "A Firewalla switch or access point is found on the port now, or its link is down"
+        out.append({"id": qid, "title": title, "facts": facts, "answer_label": label, "answered_at": a.get("at"), "why": why})
+    return sorted(out, key=lambda x: -(x["answered_at"] or 0))
 
 
 def assessment_rules_say(rows, sides, groups):
@@ -662,6 +700,15 @@ def api_assessment_answer(payload: dict = Body(default={})):
     f_ = Fields(payload)
     qid, answer = f_.text("id", 200), f_.text("answer", 40)
     current = next((q for q in (assessment_full or {}).get("asks") or [] if q["id"] == qid), None)
+    if not current and not answer:
+        # Forget a kept answer whose question no longer applies (No Longer Asked).
+        with assessment_lock:
+            st = assessment_load()
+            had = st["answers"].pop(qid, None)
+            assessment_save(st)
+        if had:
+            assessment_run()
+        return {"ok": True} if had else {"ok": False, "error": "That answer is already gone."}
     if not current:
         return {"ok": False, "error": "That question is gone: what it asked about has changed."}
     if answer and answer not in {c[0] for c in ASSESSMENT_CHOICES[current["kind"]]}:

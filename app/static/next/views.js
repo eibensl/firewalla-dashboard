@@ -3649,7 +3649,11 @@
                     : `<div class="small good">Nothing to answer.</div>`}
                 ${done.length ? `<details class="lc-declined"><summary>Answered <span class="small muted">· ${F.count(done.length)}</span></summary>
                     ${done.map(x => `<div class="lc-no"><b>${F.esc(x.title)}</b>${askFacts(x)} <span class="muted">· ${F.esc(x.answer_label)} · ${F.dateTime(x.answered_at)}</span>
-                        <details class="as-change"><summary class="small">Change</summary>${choices(x)}</details></div>`).join("")}</details>` : ""}</section>`;
+                        <details class="as-change"><summary class="small">Change</summary>${choices(x)}</details></div>`).join("")}</details>` : ""}
+                ${(a.past_answers || []).length ? `<details class="lc-declined"><summary>No Longer Asked <span class="small muted">· ${F.count(a.past_answers.length)} · answers kept for questions that don't apply now</span></summary>
+                    <div class="small muted">Each answer is kept and used again if its question comes back. Forget removes it, so the question would be asked again.</div>
+                    ${a.past_answers.map(x => `<div class="lc-no"><b>${F.esc(x.title)}</b>${askFacts(x)} <span class="muted">· ${F.esc(x.answer_label)} · ${F.dateTime(x.answered_at)} · ${F.esc(x.why)}</span>
+                        ${btn("plain", "as-answer", JSON.stringify([x.id, ""]), "Forget", "Remove this kept answer.")}</div>`).join("")}</details>` : ""}</section>`;
             // Findings (D-1072, the ones that need no traffic history; owner, 25 Nov 2026: right after
             // Questions): one box per job, as List Check's (D-1062), with Decline (D-1063).
             // List Check's own findings: one line each, done on Target Lists.
