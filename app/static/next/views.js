@@ -6466,7 +6466,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     const parts = (s.health || []).length, ok = parts - bad.length, asked = t.asked ?? 0;
                     return `<div class="ring-row">
                         ${F.ring("Parts OK", ok, ok / Math.max(1, parts), bad.length ? "bad" : "good", "", `of ${parts}`)}
-                        ${claudeOn ? F.ring("Claude", c.worker_up ? 1 : 0, c.worker_up ? 1 : 0, c.worker_up ? "good" : "bad", "", "on the NAS", c.worker_up ? "Running" : "Stopped")
+                        ${claudeOn ? F.ring("Claude", c.worker_up ? 1 : 0, c.worker_up ? 1 : 0, c.worker_up ? "good" : "bad", "", "Ask Claude", c.worker_up ? "Running" : "Stopped")
                             : F.ring("Claude", 0, 0, "", "", "not used", claudeWord)}
                         ${F.ring("Questions Today", asked, c.cap ? asked / c.cap : 0, c.cap && asked >= c.cap ? "bad" : c.cap && c.cap - asked <= 5 ? "warn" : "", "", `of ${F.count(c.cap)} a day`)}
                         ${F.ring("Data on the NAS", files.bytes, files.bytes ? 1 : 0, "tx", "", `${F.count(files.count)} files`, F.bytes(files.bytes))}

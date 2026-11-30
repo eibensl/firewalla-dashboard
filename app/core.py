@@ -513,7 +513,9 @@ app.mount(
 # ============================================================
 
 state = {
-    "site": {"name": SITE_NAME, "others": SITE_OTHERS, "router_model": ROUTER_MODEL, "gold_pro": ROUTER_IS_GOLD_PRO},
+    # photos: whether this copy has the product photos (the shareable one doesn't: the pages then draw every unit).
+    "site": {"name": SITE_NAME, "others": SITE_OTHERS, "router_model": ROUTER_MODEL, "gold_pro": ROUTER_IS_GOLD_PRO,
+             "photos": os.path.isfile(os.path.join("static", "next", "img", "gold-pro-front.png"))},
     "connected": False,
     "router": {"ips": [], "macs": []},
     "last_update": None,

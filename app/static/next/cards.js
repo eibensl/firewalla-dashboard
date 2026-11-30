@@ -32,9 +32,12 @@
     // in data.site): its name in titles and hover details. Only a Gold Pro
     // gets the Gold Pro's photo and port order (Port 1 = eth3 ... Port 4 =
     // eth0); another model gets a plain drawn front panel, eth0 first.
-    let routerName = "Firewalla", routerGoldPro = false;
+    // site.photos false (a copy without the product photos, as the shareable
+    // one): every unit gets its drawing and no photo is asked for (30 Nov 2026).
+    let routerName = "Firewalla", routerGoldPro = false, fwPhotosOk = true;
     function routerSeen(data) {
         const s = (data || {}).site;
+        if (s) fwPhotosOk = s.photos !== false;
         if (s && s.router_model) { routerName = s.router_model; routerGoldPro = s.gold_pro !== false; }
         return routerName;
     }
@@ -1232,11 +1235,12 @@
     // Which model drawing a Firewalla unit gets: the one you picked, else (only
     // where the dashboard has no photo of it, as in the shareable copy) the
     // detected model: the router by its name, a switch by its port count.
-    let fwPhotosOk = true;
-    (() => { const i = new Image(); i.onerror = () => { fwPhotosOk = false; }; i.src = "/static/next/img/gold-pro-front.png"; })();
+    // Whether the photos are there comes with the data (site.photos), so no
+    // photo is asked for just to find out.
     function fwArtFor(data, n) {
         const pick = gearPicks(data)[n.id];
         if (pick?.art) return FW_ART[pick.art]?.kind === n.kind ? FW_ART[pick.art] : null;
+        routerSeen(data);
         if (pick || fwPhotosOk) return null;
         if (n.kind === "router") return Object.values(FW_ART).find(a => a.kind === "router" && a.match.test(routerSeen(data))) || null;
         if (n.kind === "switch") {
@@ -1734,7 +1738,7 @@
         .sort((a, b) => (routerGoldPro ? -1 : 1) * String(a.name).localeCompare(String(b.name), undefined, { numeric: true })));
     // The front panel's body: the Gold Pro's photo, or for another model a
     // plain white panel with a dark opening for each port.
-    const routerBody = (W, H, ports) => routerGoldPro
+    const routerBody = (W, H, ports) => routerGoldPro && fwPhotosOk
         ? `<image href="/static/next/img/gold-pro-front.png" width="${W}" height="${H}" preserveAspectRatio="none" clip-path="inset(0 round 14px)"/>`
         : `<rect width="${W}" height="${H}" rx="14" fill="url(#fw-shell)"/>`
           + ports.map((p, i) => `<rect x="${ROUTER_PHOTO_PORTS[i] - 2}" y="68" width="41" height="38" rx="3" fill="url(#fw-jack)"/>

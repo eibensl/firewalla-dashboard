@@ -2333,7 +2333,7 @@ DIGEST_MAIL_FILE =os.environ.get("FIREWALLA_MAIL_SETTINGS_FILE", os.path.join(CO
 DIGEST_DASHBOARD_URL = os.environ.get("FIREWALLA_DASHBOARD_URL", "").strip().rstrip("/")
 # Who an email is from, in its last line: with other copies of the dashboard
 # (another router), which network's (owner, 21 Nov 2026).
-MAIL_FROM_DASHBOARD = "your Firewalla dashboard on the NAS" + (f" ({SITE_NAME} Network)" if SITE_OTHERS else "")
+MAIL_FROM_DASHBOARD = "your Firewalla dashboard" + (f" ({SITE_NAME} Network)" if SITE_OTHERS else "")
 
 CLAUDE_DIGEST_SYSTEM = """You write the daily digest of a home network for its owner, from their Firewalla dashboard. The owner is not a network engineer: plain, short English, no jargon without a few words saying what it means. Write times in 24-hour form (14:05, never 2:05 PM).
 

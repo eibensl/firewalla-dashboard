@@ -172,7 +172,7 @@ Say 'The program'
 # product photos left out of the shared copy) can end up in the installer.
 $Tracked = @(& git -C $Repo ls-files --cached --others --exclude-standard -- app router claude-worker windows LICENSE NOTICES.md)
 if ($LASTEXITCODE -ne 0 -or $Tracked.Count -eq 0) { throw 'git ls-files found no program files: run this inside the git checkout.' }
-$Leave = @('windows/build.ps1', 'windows/installer.iss', 'windows/README-draft.md', 'claude-worker/Dockerfile')
+$Leave = @('windows/build.ps1', 'windows/installer.iss', 'claude-worker/Dockerfile')
 foreach ($path in $Tracked) {
     if ($Leave -contains $path) { continue }
     $from = Join-Path $Repo $path

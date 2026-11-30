@@ -1,8 +1,6 @@
 # Firewalla Dashboard
 
-A home-network dashboard for a Firewalla router. It runs on your own NAS (in Docker) and shows what your network is doing: outages, devices, traffic, rules, alarms and more. It only **reads** your router: it can't change any setting there.
-
-This guide installs it on a **Synology NAS** with Container Manager. It takes about 30 minutes, most of it waiting.
+A home-network dashboard for a Firewalla router. It runs on your own NAS (in Docker) or on a Windows PC, and shows what your network is doing: outages, devices, traffic, rules, alarms and more. It only **reads** your router: it can't change any setting there.
 
 **The manual** (every page explained, with pictures): [docs/manual-light.pdf](docs/manual-light.pdf) (light pictures, 18 MB) or [docs/manual-scifi.pdf](docs/manual-scifi.pdf) (Sci-Fi pictures, 79 MB). New to it? Start with the 8-page [Getting Started guide](docs/getting-started.pdf). The names, addresses and accounts in it are stand-ins from an example home network. For installing, updating and looking after it, follow this guide.
 
@@ -10,14 +8,29 @@ This guide installs it on a **Synology NAS** with Container Manager. It takes ab
 
 ---
 
+## Which One Is for You?
+
+There are two separate ways to install it. Choose one before you start:
+
+| You Have | Follow |
+|---|---|
+| A **NAS**, or another machine that is always on and runs **Docker** (for example a Proxmox server) | The NAS steps below, from [What You Need](#what-you-need) to [Step 5](#step-5-open-the-setup-page-and-follow-it). They install it on a **Synology NAS** with Container Manager in about 30 minutes, most of it waiting. On Proxmox, see [Running It on Proxmox](#running-it-on-proxmox-untested). |
+| A **Windows 11 PC** that can stay on | [Install on Windows 11](#install-on-windows-11): download the Windows installer from the release page and run it. No Docker. |
+
+They are two different installs, not one installer that offers both: the Windows installer only runs on Windows, and the NAS install needs Docker. Both end at the dashboard's own guided setup page, and from there everything is the same.
+
+---
+
 ## What You Need
+
+*(For a NAS. On a Windows PC, see [Install on Windows 11](#install-on-windows-11).)*
 
 * A **Firewalla Gold or Purple** (Gold Pro, Gold Plus, Gold SE, Gold, Purple, Purple SE) running in **Router mode**.
 * The **Firewalla app** on your phone, signed in as the box's owner.
 * A **Synology NAS** with DSM 7.2 or later that can run **Container Manager** (most Plus models; check Package Center), on a network your Firewalla manages, with about **2 GB of free memory**. On **Proxmox** instead, see [Running It on Proxmox](#running-it-on-proxmox-untested).
 * A computer on the same network, with a web browser.
 * Optional:
-  * **Firewalla MSP**, for your target lists in the rule pop-ups; it is required to read target-list contents for the **Show Me How** function, which gives detailed instructions for adding or removing client access based on your existing rules and groups.
+  * **Firewalla MSP**, for your target lists in the rule pop-ups; it is required to read target-list contents for the **Show Me How** function, which gives detailed instructions for adding or removing client access based on your existing rules and groups. You add its address and a read-only token in setup step 4 or later in the dashboard's **Settings › Firewalla MSP**.
   * An **email account** (Gmail, iCloud Mail, Yahoo Mail or another provider) that can make an **app password**, for the daily digest and alerts by email. See [Email Alerts and App Passwords](#email-alerts-and-app-passwords).
   * An **Anthropic API key** with a little credit, for Ask Claude (about $5 to $20 a month). See [Ask Claude and the Anthropic API Key](#ask-claude-and-the-anthropic-api-key).
 
@@ -131,6 +144,104 @@ You can skip the optional steps and come back to them any time (see [Changing Se
 
 ---
 
+## Install on Windows 11
+
+The dashboard can run on a Windows PC instead of a NAS: no Docker, nothing else to install. It runs in the background whenever the PC is on, even before anyone signs in, and you open it in your web browser. It only **reads** your router, exactly as on a NAS.
+
+### What You Need
+
+* A **Firewalla Gold or Purple** in **Router mode**, and the **Firewalla app** on your phone, signed in as the box's owner.
+* **SSH turned on** in the Firewalla app: **Settings › Advanced › Configurations › SSH Console**. Keep it on: if it is turned off, the dashboard stops until it is on again.
+* A PC with **Windows 11**, 64-bit, that **stays on and awake**: the dashboard watches your network only while the PC runs. (The installer also runs on Windows 10 version 22H2.) You need an administrator account to install it.
+* **Windows' OpenSSH Client.** Most PCs have it. If yours doesn't, the installer says so; add it in **Settings › System › Optional features › View features**, search for **OpenSSH Client**, tick it and click **Next**, then **Add**.
+* A **fixed address** for the PC: in the Firewalla app, tap **Devices**, find the PC, tap its **IP address** and choose **Reserved**. The dashboard's key on your router works only from that address.
+* A few GB of free space on the drive that holds `C:\ProgramData` (the program takes about 100 MB; the rest is room for its history), and **1 GB** of free memory.
+* The optional extras are the same as on a NAS (MSP, email, Ask Claude): you add them later in the dashboard. The installer asks for no keys or passwords.
+
+### Download
+
+1. On the dashboard's GitHub page, click **Releases** (on the right), then the newest release.
+2. Under **Assets**, download **FirewallaDashboard-Setup-*version*.exe**.
+
+### Run the Installer
+
+1. Double-click the downloaded file. (If your browser warns about the download first, choose **Keep**.)
+2. **"Windows protected your PC"**: the installer isn't signed with a paid certificate, so Windows doesn't know it yet. Click **More info**, check that it says **FirewallaDashboard-Setup**, then click **Run anyway**.
+3. Windows asks whether to let it make changes to your device: click **Yes**.
+
+The installer's pages:
+
+1. **Welcome** and **License Agreement**: what it is, and the licence (free for personal use, you may change it, not to be sold or used to make money without the author's permission; as it is, no warranty). Choose **I accept** and **Next**.
+2. **What You Need**: the list above. It tells you first if the OpenSSH Client is missing; you can go on and add it before the setup.
+3. **Select Destination Location**: leave it as it is (`C:\Program Files\Firewalla Dashboard`). Only the program goes there: your settings, keys and history are always kept in this PC's ProgramData folder (`C:\ProgramData\Firewalla Dashboard`), whatever folder you choose. A folder of its own is needed: the installer replaces what is in it.
+4. **Who May Open It**:
+   * **Only this PC**: the dashboard opens only in a browser on this PC. Nothing in Windows Firewall changes.
+   * **This PC and other devices on my home network**: phones, tablets and other computers on your network can open it too. The installer adds **one** Windows Firewall rule, named **Firewalla Dashboard**, for the dashboard's port, only for devices on your own network (never the internet) and only while Windows treats the network as **Private** (it says so if it isn't). Never forward a port to it on your router: it has no login.
+5. **Port**: **8180** is offered. If the installer says it is in use, type another number from 1024 to 65535 (for example 8181 or 8280) and remember it: it is part of the address.
+6. **Keep This PC Awake**: tick **Never let this PC sleep while it is plugged in** to set Windows' sleep and hibernate settings for when the PC is plugged in to **Never**. Off unless you tick it. The screen still turns off, and on battery the PC still sleeps as before. To change it back later: **Settings › System › Power & battery › Screen, sleep & hibernate timeouts**.
+7. **Ready to Install** shows your choices; click **Install**. It copies the program, starts the dashboard and waits until it answers (up to a minute).
+8. **Finish**: it shows the dashboard's address and the **setup code**. Leave **Open the dashboard now** ticked and click **Finish**.
+
+### Set It Up
+
+The dashboard opens at **http://localhost:8180/next** (with your port) and shows its setup page. Type the setup code from the last page and follow the steps, as in [Step 5](#step-5-open-the-setup-page-and-follow-it). From another device on your network (if you allowed that), the address is **http://PC-NAME:8180/next** or **http://PC-ADDRESS:8180/next**.
+
+A new setup code is made each time the dashboard starts: **Start menu › Firewalla Dashboard › Show the Setup Code**.
+
+On Windows the dashboard uses the PC's own time zone: set it to your router's in **Settings › Time & language**.
+
+### The Start Menu
+
+**Start menu › Firewalla Dashboard**:
+
+* **Open Firewalla Dashboard**: the dashboard in your browser.
+* **Start Firewalla Dashboard** and **Stop Firewalla Dashboard**: they ask for an administrator. Stopped, it stays stopped until you start it again or Windows restarts.
+* **Show the Setup Code**: asks for an administrator.
+* **Open the Log Folder**: the dashboard's logs. If Windows says you don't have permission, click **Continue** (an administrator account is needed).
+* **Uninstall Firewalla Dashboard**.
+
+### Where Its Files Are
+
+* **The program**: `C:\Program Files\Firewalla Dashboard` (or the folder you chose). An update replaces it completely.
+* **This copy's own files**: `C:\ProgramData\Firewalla Dashboard`, the same folders as on a NAS:
+  * `config`: the router key, your other keys and passwords, `settings.env`, the setup code, and `windows.env` (the port and who may open it).
+  * `data`: the database and history.
+  * `logs`: `dashboard.log` (everything the dashboard does) and `FirewallaDashboard.wrapper.log` (the Windows service starting and stopping).
+
+  Only administrators (and Windows itself) can open this folder: it holds your keys. File Explorer asks you to click **Continue**. To edit `settings.env`, open Notepad with **Run as administrator**, then open the file; after changing it, stop and start the dashboard.
+
+The dashboard runs as a Windows service named **Firewalla Dashboard**, under Windows' own low-rights account **Local Service**, not as you.
+
+### Updating on Windows
+
+1. Download the newer installer (see [Download](#download)) and run it over the installed one.
+2. Its Welcome page says **Update the Firewalla Dashboard**: it updates the copy where it is, and offers your earlier answers (who may open it, the port), which you can change. It stops the dashboard, replaces the program and starts it again.
+
+Your settings, keys and history stay.
+
+**Moving it to another folder:** uninstall it (choose **No** when it asks whether to delete the settings), then install it again in the new folder. It finds its settings, keys and history again.
+
+### Removing It From Windows
+
+1. **Settings › Apps › Installed apps › Firewalla Dashboard › Uninstall** (or **Start menu › Firewalla Dashboard › Uninstall Firewalla Dashboard**).
+2. It stops and removes the dashboard's service and its Windows Firewall rule, then asks: **Also delete this copy's settings, keys and history?**
+   * **No** (the default): they stay in `C:\ProgramData\Firewalla Dashboard`, and a new install uses them again.
+   * **Yes**: that folder is deleted too. This can't be undone.
+3. Uninstalling never touches your router. Its last message gives the end of this copy's key line on the router (`firewalla-dashboard-shared-` and this copy's ID). The key line and the read-only filter stay on the router: remove the key as in [Remove Its Key From the Router](#3-remove-its-key-from-the-router), using that ID, and the filter there too only if no other copy of the dashboard watches this router. (If you kept the files, the ID is also in `C:\ProgramData\Firewalla Dashboard\config\copy_id`.) Then tidy up your accounts as in [step 4](#4-tidy-up-your-accounts-if-you-made-them).
+
+If you ticked **Keep This PC Awake**, uninstalling doesn't put the sleep setting back: change it in **Settings › System › Power & battery › Screen, sleep & hibernate timeouts** if you like.
+
+> **Known limit:** if you uninstall with **Yes** (settings deleted) and install again, the new copy makes a new key with a new ID. The old copy's key line stays on the router, unused, until you remove it as in step 3 above.
+
+### If Something Goes Wrong (Windows)
+
+* **The installer says the dashboard didn't answer**: open the log (**Start menu › Firewalla Dashboard › Open the Log Folder**, then `dashboard.log`) and look at the last lines. **Start Firewalla Dashboard** tries again.
+* **Other devices can't open it**: check that you chose **This PC and other devices** (run the installer again to change it), that Windows treats your network as **Private** (**Settings › Network & internet › Wi-Fi** or **Ethernet** › your network › **Network profile type**), and that you use the PC's name or address, not `localhost`.
+* **It stops when the PC sleeps**: run the installer again and tick **Keep This PC Awake**, or change the sleep setting yourself.
+* **The router connection waits**: the log says so when Windows' OpenSSH Client is missing; add it (see [What You Need](#what-you-need-1)), then stop and start the dashboard.
+
+---
+
 ## Email Alerts and App Passwords
 
 The dashboard can email you a short digest each morning and alerts when something needs you. It sends them **from** one of your email accounts; they can go **to** any address.
@@ -144,7 +255,7 @@ It needs an **app password from your email provider**, never your normal email p
 | **Yahoo Mail** | **login.yahoo.com › Account Info › Account Security › Generate app password**: name it, copy the 16 letters. |
 | **Another provider** | Look in your account's security settings for "app password" (or "app-specific" / "third-party app password"), and in its help pages for the outgoing mail (SMTP) server and port (465 or 587). |
 
-The setup page's step 5 asks for your provider, your email address, the app password and where the emails should go, then sends a test email. (Menu names come from each provider's help pages and may differ slightly on your screen.)
+The setup page's step 5 asks for your provider, your email address, the app password and where the emails should go, then sends a test email. To change it later, the dashboard's **Settings › Setup › Email Alerts** opens that step. (Menu names come from each provider's help pages and may differ slightly on your screen.)
 
 ---
 
@@ -183,9 +294,11 @@ A Claude **Pro or Max subscription doesn't cover this**, and its sign-in can't b
 2. Open **Billing**, add a card and buy some credit, for example $10.
 3. Open **Limits** and set a monthly spend limit, for example $20.
 4. Open **API Keys**, click **Create Key**, name it "Dashboard" and copy it. It is shown only once: if you lose it, delete it and make a new one.
-5. Paste it in the setup page's step 6 and click **Save**. The dashboard checks it with Anthropic (free) and tells you if it works.
+5. Paste it in the setup page's step 6 and click **Save**, or later in the dashboard's **Settings › Ask Claude** and click **Check and Save**. The dashboard checks it with Anthropic (free) and tells you if it works.
 
-Keep the key private, like a password: it is saved only on your NAS. To stop Claude at any time, delete the key in the Console. Without a working key, the dashboard's Ask boxes and Questions page say "Ask Claude is off"; questions asked then are answered once a key is added.
+Keep the key private, like a password: it is saved only on your NAS (or PC). To stop Claude at any time, click **Remove Claude** in **Settings › Ask Claude**, or delete the key in the Console.
+
+Without a key (never added, or removed), every Ask button is greyed out and nothing is asked or counted; Dashboard Health shows Claude as **N/A**, and nothing turns yellow or red. The daily digest is still written and emailed, without Claude, and says so. If a key you added stops working for 10 minutes (refused, or the credit or monthly limit used up), Status turns red with **Claude Is Disconnected** and why, until it works again, you remove it, or you click **Acknowledge** in Needs You.
 
 ---
 
@@ -196,7 +309,7 @@ Keep the key private, like a password: it is saved only on your NAS. To stop Cla
 * The dashboard has **no login** and uses plain **http** (not https). Anyone who can reach the NAS on port **8180** can see every page and press its buttons (Ask Claude, test emails, acknowledging and deciding items).
 * Open it only from your own network. **Never forward a port to it** in Firewalla, and don't publish it through Synology QuickConnect, a reverse proxy or a DDNS name. Away from home, connect to your network with Firewalla's **VPN Server** first, then open it as usual.
 * If others use your network (guests, housemates, children's devices), keep them on a network or group that can't reach the NAS, or block port 8180 to the NAS for them with a Firewalla rule.
-* The setup page also needs the **setup code**, which changes at every start and is shown only in the container's log and `config/setup_code.txt`.
+* The setup page also needs the **setup code**, which changes at every start and is shown only in the container's log and `config/setup_code.txt` (on Windows, to an administrator: **Start menu › Firewalla Dashboard › Show the Setup Code**). Firewalla MSP and Ask Claude can be changed on the Settings page without it: their tokens and keys are checked with their service and never shown back.
 * Built in: the dashboard answers only when opened by an IP address or a local name (other names are refused, so a web page can't reach it through a borrowed name); its buttons refuse clicks sent by other websites open in your browser; both containers run with every special Linux power removed, their program files read-only and their memory capped; the Claude worker has no port at all.
 
 ### What It Can Do to Your Router
@@ -206,7 +319,7 @@ Keep the key private, like a password: it is saved only on your NAS. To stop Cla
 
 ### Your Keys and Passwords
 
-* They are kept only in the `config` folder on your NAS: the router key, the MSP token, the email app password and the Anthropic API key. They are never sent to the author, and `config` is never part of a download or an update.
+* They are kept only in the `config` folder on your NAS (on Windows, `C:\ProgramData\Firewalla Dashboard\config`): the router key, the MSP token, the email app password and the Anthropic API key. They are never sent to the author, and `config` is never part of a download or an update.
 * Treat that folder like a password: in DSM, give the `docker` shared folder to administrators only, and leave `config` out of anything you share or post when asking for help.
 * Use the narrowest keys you can: an email **app password** (not your normal password), and an Anthropic key with a **monthly spend limit**. The dashboard only ever reads with the MSP token. Each can be deleted at its provider at any time, which stops it at once.
 
@@ -227,8 +340,9 @@ Keep the key private, like a password: it is saved only on your NAS. To stop Cla
 
 ## Changing Settings Later
 
-* Open **http://NAS-ADDRESS:8180/setup** again and type the setup code. The code is in the container's log or in `config/setup_code.txt` (a new one after each restart). Click any step on the left to change it; keys and passwords take effect without a restart.
-* Advanced settings that the page doesn't show are in `config/settings.env` (see `settings.env.example`). After changing that file, restart the project in Container Manager.
+* **Firewalla MSP** and **Ask Claude**: change or remove them on the dashboard's **Settings** page, in their own boxes: type the new address and token, or the new API key, and click **Check and Save** (checked with MSP or Anthropic first), or click **Remove MSP** / **Remove Claude**. No setup code is needed, and it takes effect at once. If a set-up MSP stops answering, Status turns red with **Firewalla MSP Is Disconnected** until it answers again, you remove it, or you click **Acknowledge** in Needs You.
+* **Router Access** and **Email Alerts**: the dashboard's **Settings › Setup** box opens the setup page at that step (**Change** or **Add**). Or open **http://NAS-ADDRESS:8180/setup** again. Either way it asks for the setup code first: on a NAS it is in the container's log or in `config/setup_code.txt`; on Windows, **Start menu › Firewalla Dashboard › Show the Setup Code** (a new one after each restart). Keys and passwords take effect without a restart.
+* Advanced settings that the page doesn't show are in `config/settings.env` (see `settings.env.example`). After changing that file, restart the project in Container Manager (on Windows: stop and start the dashboard, see [Where Its Files Are](#where-its-files-are)).
 
 To rename your network, use **Network Name** at the top of the dashboard's **Settings** page: the menu and the browser tab change at once, and the emails from the next start.
 
@@ -342,11 +456,13 @@ To update: run `docker compose up -d` again in that folder: it downloads the new
 | "The router doesn't answer on SSH from this NAS" | Turn SSH on in the app for the network the NAS is on, and check the NAS isn't in Quarantine. |
 | "A different read-only filter is already installed" | Another version of the dashboard already watches this router. Nothing was changed; ask whoever set that one up. |
 | The test email fails | Make sure you pasted an **app password** from your email provider, not your normal password, and picked the right provider. |
-| "Ask Claude is off" | Add an Anthropic API key in setup step 6. |
+| The Ask buttons are greyed out | Claude isn't set up or was removed: add an Anthropic API key in **Settings › Ask Claude**. |
+| Status is red: **Claude Is Disconnected** | Read the reason on **Settings › Ask Claude** (key refused, credit or monthly limit used up): fix it in the Console, add a new key there, or click **Remove Claude**. |
+| Status is red: **Firewalla MSP Is Disconnected** | The token was refused (revoked or expired) or MSP didn't answer: make a new read-only token and save it in **Settings › Firewalla MSP**, or click **Remove MSP**. |
 | The header doesn't show **LIVE** | Wait a minute. If it stays off, check SSH is still on in the app and the NAS kept its reserved address. |
 
 ---
 
 ## Credits
 
-The dashboard downloads three free lists itself, on your NAS, every 30 days: **DuckDuckGo Tracker Radar** (which company a site belongs to; CC BY-NC-SA 4.0), the **Disconnect** tracking protection list, and **iptoasn.com** (which network owns an address). It checks your internet connection against Google, Cloudflare and Quad9. It is built with Python, FastAPI, Uvicorn and Requests, and Ask Claude uses Anthropic's Python library. Licence: MIT (see `LICENSE`). Every package, list and service it uses, with its licence, is in `NOTICES.md` and on the dashboard's **Credits and Licences** page (Settings).
+The dashboard downloads three free lists itself, on your NAS, every 30 days: **DuckDuckGo Tracker Radar** (which company a site belongs to; CC BY-NC-SA 4.0), the **Disconnect** tracking protection list, and **iptoasn.com** (which network owns an address). It checks your internet connection against Google, Cloudflare and Quad9. It is built with Python, FastAPI, Uvicorn and Requests, and Ask Claude uses Anthropic's Python library. Licence: the Firewalla Dashboard Personal Use Licence (see `LICENSE`); versions 1.3 and 1.4 were published under MIT and stay under it. Every package, list and service it uses, with its licence, is in `NOTICES.md` and on the dashboard's **Credits and Licences** page (Settings).
