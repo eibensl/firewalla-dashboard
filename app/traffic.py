@@ -1138,7 +1138,7 @@ def msp_change_allowed(request):
 
 def msp_settings_public():
     url, token, source = msp_settings()
-    return {"set": bool(url), "address": url, "source": source, "read_at": msp.get("at") or 0, "error": msp.get("error") if url else None,
+    return {"set": bool(url), "address": url, "source": source, "read_at": msp.get("at") or 0, "error": msp_link_why(msp["error"]) if url and msp.get("error") else None,
             "lists": len(msp.get("lists") or {}), "alarms": len(msp.get("alarms") or [])}
 
 
@@ -1406,7 +1406,8 @@ def msp_worker():
             print("MSP error:", msp["error"])
             if "waiting for the router" not in msp["error"]:   # a start, not a fault
                 msp["fails"] = (msp.get("fails") or 0) + 1
-                if msp["fails"] >= 2:
+                # A refused token is certain at the first read; no answer could be a blip, so two in a row.
+                if msp["fails"] >= 2 or " 401 " in msp["error"] or " 403 " in msp["error"]:
                     msp_link_set(True, msp["error"])
         # Sooner when the settings change, or while the router's client list is awaited after one.
         msp_wake.wait(30 if "waiting for the router" in (msp["error"] or "") else MSP_SECONDS)
