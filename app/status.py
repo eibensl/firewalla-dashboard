@@ -2006,6 +2006,10 @@ def dashboard_health(now):
     with claude_lock:
         seen = ((claude_load().get("worker") or {}).get("seen_at")) or 0
     ping_ok = bool(ping_status["ok_at"]) and now - ping_status["ok_at"] < 120
+    # MSP is optional (owner, 30 Nov 2026): not set up, or removed on Settings, shows N/A and is never a problem.
+    from traffic import msp_settings
+    msp_source = msp_settings()[2]
+    msp_off = msp_source in ("removed", "none")
     return [
         {"name": "Router (SSH tunnel, live statistics)", "ok": bool(state.get("connected")) and not (state.get("live_stats_health") or {}).get("stale"),
          "detail": f"last data {_ago(now, state.get('last_update'))}" if state.get("connected") else "not connected"},
@@ -2022,8 +2026,9 @@ def dashboard_health(now):
         {"name": "Flow history database", "ok": fh.get("healthy") is not False,
          "detail": fh.get("last_error") or (f"nightly check {(fh.get('check') or {}).get('result') or 'not run yet'}")},
         # Optional (30 Nov 2026): not set up, or removed on Settings, isn't a part that needs a look.
-        {"name": "Firewalla MSP", "ok": bool(msp.get("off")) or (not msp.get("error") and bool(msp.get("at"))),
-         "detail": "not set up (optional)" if msp.get("off") else msp.get("error") or f"last read {_ago(now, msp.get('at'))}"},
+        {"name": "Firewalla MSP", "ok": msp_off or (not msp.get("error") and bool(msp.get("at"))), "na": msp_off,
+         "detail": ("removed on Settings" if msp_source == "removed" else "not set up (optional)") if msp_off
+                   else msp.get("error") or f"last read {_ago(now, msp.get('at'))}"},
         {"name": "Speed tests", "ok": not speedtest_scheduler_state.get("last_error"),
          "detail": speedtest_scheduler_state.get("last_error") or "running on schedule"},
         {"name": "Claude on the NAS", "ok": now - seen < 90, "detail": f"last seen {_ago(now, seen)}"},

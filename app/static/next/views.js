@@ -6391,7 +6391,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const tone = bad.length ? "bad" : listBad.length || keyBad || !g.mail_ready ? "warn" : "good";
             const headline = bad.length ? `${bad.length} Part${bad.length === 1 ? " Needs" : "s Need"} a Look` : "Everything Is Running";
             const line = (label, value, note, cls) => `<div class="st-line"><span>${label}${note ? `<br><span class="small muted">${note}</span>` : ""}</span><strong class="${cls || ""}">${value}</strong></div>`;
-            const health = (s.health || []).map(h => `<div class="st-line"><span>${F.dot(h.ok ? "good" : "bad", h.ok ? "running" : "needs a look")}${F.esc(h.name)}<br><span class="small muted">${F.esc(h.detail || "")}</span></span><strong class="${h.ok ? "good" : "bad"}">${h.ok ? "OK" : "PROBLEM"}</strong></div>`).join("");
+            // na (30 Nov 2026): an optional part that isn't set up or was removed: grey, N/A, never a problem.
+            const health = (s.health || []).map(h => `<div class="st-line"><span>${F.dot(h.na ? "muted" : h.ok ? "good" : "bad", h.na ? "not used" : h.ok ? "running" : "needs a look")}${F.esc(h.name)}<br><span class="small muted">${F.esc(h.detail || "")}</span></span><strong class="${h.na ? "muted" : h.ok ? "good" : "bad"}">${h.na ? "N/A" : h.ok ? "OK" : "PROBLEM"}</strong></div>`).join("");
             const usage = (c.days || []).map(d => `<tr><td>${F.esc(new Date(d.day + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))}</td>
                 <td class="num">${F.count(d.asked)}</td><td class="num">${F.count(d.batch)}</td><td class="num">${F.count(d.answered)}</td><td class="num">${F.count(d.tokens)}</td><td class="num">$${d.cost_usd.toFixed(2)}</td></tr>`).join("");
             // Each list: its name, address, then when it was loaded, all left-aligned at the text size (owner, 24 Nov 2026, D-1038).
