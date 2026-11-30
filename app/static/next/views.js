@@ -6587,6 +6587,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 window.FirewallaDashboard.showPage(F.target("sitetest", { tab: "check" }), "push");
                 return { ok: true };
             }
+            // Watch's Clear (owner, 30 Nov 2026, D-1214): no client, no site, no test shown; Earlier Tests stay.
+            if (action === "watch-clear") {
+                const site = document.querySelector('[data-view-search="site"]');
+                if (site) site.value = "";
+                window.FirewallaDashboard.showPage(F.target("sitetest", {}), "push");
+                return { ok: true };
+            }
             if (action === "start") {
                 const mac = f.mac || swPage?.device?.mac;
                 const typed = document.querySelector('[data-view-search="site"]')?.value;
@@ -6645,7 +6652,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <div class="sw-go" data-busy-scope>
                         ${running ? `<span class="sw-rec">● RECORDING · ${swMinutes(elapsed)}</span>
                             <button type="button" class="btn sw-stop" data-view-action="stop" data-value="${F.esc(t.id)}">Stop Test</button>`
-                            : `<button type="button" class="btn primary sw-start" data-view-action="start" data-value="${F.esc(filter.site || "")}"${dev ? "" : " disabled"}>${t ? "Test Again" : "Start Test"}</button>${t ? " " + btn("plain ai", "ask-claude", t.id, "Ask Claude") : ""}`}
+                            : `<button type="button" class="btn primary sw-start" data-view-action="start" data-value="${F.esc(filter.site || "")}"${dev ? "" : " disabled"}>${t ? "Test Again" : "Start Test"}</button> <button type="button" class="btn" data-view-action="watch-clear">Clear</button>${t ? " " + btn("plain ai", "ask-claude", t.id, "Ask Claude") : ""}`}
                     </div>${t && !running ? aiItem(null, "sitetest", t.id) : ""}
                     <div class="sw-tip small muted">${running
                         ? `Now use ${t.site ? "the site or app" : "the client"} on ${F.esc(t.name)} (for a website, a <b>private window</b> is best) and do what fails: open pages, start a video, sign in. ${swDevice === "android" || swDevice === "apple" ? "Switch to the browser or app and come back here: recording keeps going. " : ""}Stops by itself after ${s.max_seconds / 60} minutes. Site looks fine but misbehaves? ${flush}`
