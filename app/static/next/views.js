@@ -4307,15 +4307,18 @@
     }
     function rgSide(on, data) {
         if (!on) return "--";
-        if (on.kind === "group") return `<a href="#" data-group="g${F.esc(on.id)}">${F.esc(on.label || on.name)}</a>`;
+        // A group's name shows its members on hover (D-1206).
+        if (on.kind === "group") return `<a href="#" data-group="g${F.esc(on.id)}"${on.name ? ` data-hover-name="${F.esc(on.name)}"` : ""}>${F.esc(on.label || on.name)}</a>`;
         if (on.kind === "device") return `<a href="#" data-client="${F.esc(on.id)}">${F.esc(on.label || on.name)}</a>`;
         return F.esc(on.label || on.name || "--");
     }
     function rgMatch(r, lists) {
         const m = r.matching || {};
         const id = String(m.id || r.target || "");
-        if (lists[id]) return `Target List: ${F.esc(lists[id].name)}${lists[id].count ? ` (${lists[id].count})` : ""}`;
+        // A target list's name shows its lines, a group's its members, on hover (D-1206).
+        if (lists[id]) return `Target List: ${hn(lists[id].name)}${lists[id].count ? ` (${lists[id].count})` : ""}`;
         if (RG_LIST_NAMES[id]) return `Target List: ${F.esc(RG_LIST_NAMES[id])}`;
+        if (m.kind === "group" && m.name) return hn(m.name, F.esc(m.label || m.name));
         return F.esc(m.label || r.target || "--");
     }
 
@@ -4400,7 +4403,7 @@
             // Your target lists (from your MSP) and the rules that use them.
             const listRows = Object.entries(lists).sort((x, y) => String(x[1].name).localeCompare(String(y[1].name))).map(([id, l]) => {
                 const users = rules.filter(r => String(r.matching?.id || r.target || "") === id);
-                return `<tr><td>${F.esc(l.name || id)}</td><td class="num">${F.count(l.count || 0)}</td>
+                return `<tr><td>${l.name ? hn(l.name) : F.esc(id)}</td><td class="num">${F.count(l.count || 0)}</td>
                     <td>${users.length ? users.map(r => `<a class="rule-link ${r.action === "allow" ? "good" : r.action === "block" ? "bad" : ""}" href="#" data-rule="${F.esc(r.pid)}">#${F.esc(r.pid)} ${F.esc(String(r.action || ""))}</a> <span class="muted">· ${rgSide(r.applies_on, data)}</span>`).join("<br>") : `<span class="muted">--</span>`}</td>
                     <td>${users.length ? `<span class="good">Used</span>` : `<span class="warn">Not Used</span>`}</td></tr>`;
             }).join("");
