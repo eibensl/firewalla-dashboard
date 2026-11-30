@@ -1052,8 +1052,17 @@ def api_internet_speedtest_ack(payload: dict = Body(default={})):
 # (target-list entries matched to devices by address) and its last hit.
 # ============================================================
 
-MSP_URL = os.environ.get("FIREWALLA_MSP_URL", "").rstrip("/")
+MSP_ENV_URL = os.environ.get("FIREWALLA_MSP_URL", "").rstrip("/")
 MSP_TOKEN_FILE = os.environ.get("FIREWALLA_MSP_TOKEN_FILE", os.path.join(CONFIG_DIR, "msp_api_token"))
+# The MSP address and read-only token saved from the Settings page, or that
+# MSP was removed there (owner, 30 Nov 2026, D-1223). It wins over the
+# address and token file a copy was started with. Kept in the config folder
+# where the dashboard may write there, else in the data folder (a NAS copy
+# whose keys are mounted read-only).
+MSP_SETTINGS_FILE = os.environ.get("FIREWALLA_MSP_SETTINGS_FILE") or os.path.join(
+    CONFIG_DIR if os.access(CONFIG_DIR, os.W_OK) else DATA_DIR, "msp_settings.json")
+MSP_ADDRESS_RULE = re.compile(r"^https://[a-z0-9\-]+\.firewalla\.net$")
+msp_wake = threading.Event()   # set when the settings change: the worker reads at once
 MSP_SECONDS = 300
 MSP_CACHE_FILE = os.environ.get("FIREWALLA_MSP_CACHE_FILE", os.path.join(DATA_DIR, "msp_cache.json"))
 # Alarm type numbers (MSP data model); the "_type" name is used first.
@@ -1064,10 +1073,111 @@ MSP_ALARM_TYPES = {1: "Security Activity", 2: "Abnormal Upload", 3: "Large Bandw
 MSP_WORDS = {"VPN": "VPN", "WAN": "WAN", "DUAL": "Dual"}
 
 
-def msp_get(path, token):
-    response = requests.get(f"{MSP_URL}{path}", headers={"Authorization": f"Token {token}"}, timeout=30)
+def msp_settings():
+    """-> (address, token, where they are from): "page" (saved on Settings),
+    "files" (what this copy was started with), "removed" or "none"."""
+    try:
+        with open(MSP_SETTINGS_FILE, encoding="utf-8") as handle:
+            saved = json.load(handle)
+    except (OSError, ValueError):
+        saved = None
+    if isinstance(saved, dict):
+        if saved.get("removed"):
+            return "", "", "removed"
+        if saved.get("url") and saved.get("token"):
+            return str(saved["url"]).rstrip("/"), str(saved["token"]), "page"
+    try:
+        with open(MSP_TOKEN_FILE, encoding="utf-8") as handle:
+            token = handle.read().strip()
+    except OSError:
+        token = ""
+    return (MSP_ENV_URL, token, "files") if MSP_ENV_URL and token else ("", "", "none")
+
+
+def msp_get(path, token, url=None):
+    response = requests.get(f"{url or msp_settings()[0]}{path}", headers={"Authorization": f"Token {token}"}, timeout=30)
     response.raise_for_status()
     return response.json()
+
+
+def msp_settings_write(saved):
+    temporary = MSP_SETTINGS_FILE + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump(saved, handle)
+    try:
+        os.chmod(temporary, 0o600)
+    except OSError:
+        pass
+    os.replace(temporary, MSP_SETTINGS_FILE)
+
+
+def msp_forget():
+    """What was read from the MSP is dropped: its box, lists and alarms."""
+    msp.update({"at": 0, "error": None, "box": None, "lists": {}, "alarms": [], "alarms_at": 0})
+    msp.pop("lists_at", None)
+    state["msp_alarms"] = {}
+    state.pop("msp_box", None)
+    alarms_page_cache.update(page=None, at=0)
+    try:
+        os.remove(MSP_CACHE_FILE)
+    except OSError:
+        pass
+
+
+def msp_change_allowed(request):
+    """A copy with the guided setup takes MSP changes only from a browser
+    signed in with its setup code; a copy without it, from its Settings page."""
+    try:
+        from setup import setup_signed_in
+    except ImportError:
+        return True
+    return setup_signed_in(request)
+
+
+def msp_settings_public():
+    url, token, source = msp_settings()
+    return {"set": bool(url), "address": url, "source": source, "read_at": msp.get("at") or 0, "error": msp.get("error") if url else None,
+            "lists": len(msp.get("lists") or {}), "alarms": len(msp.get("alarms") or [])}
+
+
+@app.post("/api/setup/msp-change")   # under /api/setup: the setup sign-in is kept for that path only
+def api_msp_settings(request: Request, payload: dict = Body(default={})):
+    """Settings' Firewalla MSP box: save an address and read-only token
+    (checked with the MSP first), or remove them. The token is never sent
+    back to a page."""
+    if not msp_change_allowed(request):
+        return {"ok": False, "need_code": True, "error": "Sign in to Setup with the setup code first, then try again."}
+    if payload.get("remove"):
+        msp_settings_write({"removed": True, "at": time.time()})
+        try:   # the token a copy keeps in its own config folder goes too
+            os.remove(MSP_TOKEN_FILE)
+        except OSError:
+            pass
+        try:
+            from setup import setup_write_settings
+            setup_write_settings({"FIREWALLA_MSP_URL": ""})
+        except Exception:
+            pass
+        msp_forget()
+        return {"ok": True, "note": "Firewalla MSP is removed from the dashboard. Nothing changed in your MSP."}
+    url = re.sub(r"^(https://[^/]+).*$", r"\1", str(payload.get("url") or "").strip().rstrip("/").lower())
+    token = str(payload.get("token") or "").strip()
+    if not MSP_ADDRESS_RULE.match(url):
+        return {"ok": False, "error": "The MSP address looks like https://xxxxxx.firewalla.net: copy it from your browser's address bar."}
+    if not re.fullmatch(r"[A-Za-z0-9._\-]{16,200}", token):
+        return {"ok": False, "error": "Paste the whole MSP token."}
+    try:
+        answer = requests.get(f"{url}/v2/boxes", headers={"Authorization": f"Token {token}"}, timeout=20)
+    except requests.RequestException:
+        return {"ok": False, "error": "Your MSP didn't answer. Check the address and that the dashboard reaches the internet."}
+    if answer.status_code in (401, 403):
+        return {"ok": False, "error": "MSP refused the token. Make a new read-only token and paste it."}
+    if answer.status_code != 200:
+        return {"ok": False, "error": f"MSP answered with an error ({answer.status_code})."}
+    msp_settings_write({"url": url, "token": token, "at": time.time()})
+    msp_forget()
+    msp_wake.set()
+    return {"ok": True, "note": "MSP answered with your token. It is used only to read; lists and alarms arrive within a minute."}
 
 
 def msp_box(token):
@@ -1163,11 +1273,11 @@ def msp_lists_now():
     """List Check's Check Now (24 Nov 2026, D-1063): the lists again, so a change
     just made on the MSP counts (the worker reads them every 5 minutes). Not
     more than once in 15 seconds. -> None, or why they couldn't be read."""
-    if not MSP_URL or time.time() - (msp.get("lists_at") or 0) < 15:
+    url, token, _ = msp_settings()
+    if not url or time.time() - (msp.get("lists_at") or 0) < 15:
         return None
     try:
-        with open(MSP_TOKEN_FILE, encoding="utf-8") as handle:
-            msp_lists_read(handle.read().strip())
+        msp_lists_read(token)
         msp["at"] = time.time()
         return None
     except Exception as exc:
@@ -1179,10 +1289,12 @@ def msp_worker():
     time.sleep(30)   # let the router's device list arrive first
     while True:
         try:
-            if not MSP_URL:
-                raise RuntimeError("FIREWALLA_MSP_URL is not set")
-            with open(MSP_TOKEN_FILE, encoding="utf-8") as handle:
-                token = handle.read().strip()
+            url, token, _ = msp_settings()
+            if not url:   # not set up, or removed on Settings: nothing to read
+                msp["error"] = None
+                msp_wake.wait(MSP_SECONDS)
+                msp_wake.clear()
+                continue
             box = msp_box(token)
             try:   # the router's Firewalla version, for Equipment Health
                 info = next((b for b in msp_get("/v2/boxes", token) if b.get("gid") == box), None) or {}
@@ -1218,7 +1330,9 @@ def msp_worker():
         except Exception as exc:
             msp["error"] = f"{type(exc).__name__}: {exc}"
             print("MSP error:", msp["error"])
-        time.sleep(MSP_SECONDS)
+        # Sooner when the settings change, or while the router's client list is awaited after one.
+        msp_wake.wait(30 if "waiting for the router" in (msp["error"] or "") else MSP_SECONDS)
+        msp_wake.clear()
 
 
 # ============================================================

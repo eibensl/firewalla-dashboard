@@ -74,7 +74,7 @@ from assessment import (   # Network Assessment, part 1: Learn (D-1072)
 )
 from traffic import (
     DEST_LIST_DIR, DEST_SOURCES, dest_fetch, dest_lists_status, dest_lists_worker, dest_load,
-    internet_page_worker, msp_worker, outbound_worker, patterns_needs_worker, traffic_worker,
+    internet_page_worker, msp_settings_public, msp_worker, outbound_worker, patterns_needs_worker, traffic_worker,
 )
 from portforwards import (   # Port Forwards (D-1108; its addresses register when it loads)
     pf_worker,
@@ -141,6 +141,7 @@ def api_settings_page():
         "files": settings_files(),
         "server": {"started_at": SETTINGS_STARTED_AT, "code_dated": max(os.path.getmtime(os.path.join(os.path.dirname(__file__), f)) for f in os.listdir(os.path.dirname(__file__)) if f.endswith(".py"))},
         "missing": missing_settings_view(),
+        "msp": msp_settings_public(),
         "setup": setup_summary(),
     }
 

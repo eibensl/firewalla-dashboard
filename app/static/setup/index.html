@@ -157,7 +157,7 @@
             <input id="mspUrl" placeholder="https://xxxxxx.firewalla.net">
             <label for="mspToken">Read-Only Token</label>
             <input id="mspToken" type="password" autocomplete="off">
-            <div class="row"><button class="primary" data-do="s4">Check and Save</button><button data-go="5">Skip</button></div>
+            <div class="row"><button class="primary" data-do="s4">Check and Save</button><button data-go="5">Skip</button><button data-do="s4remove" id="s4Remove" hidden>Remove MSP</button></div>
             <div class="result" id="s4Result"></div>
         </section>
 
@@ -321,6 +321,7 @@ function show() {
     document.querySelectorAll(".step").forEach(s => { s.hidden = !state.signed_in || s.id !== "s" + current; });
     nav();
     if (current === 3 && state.signed_in) runChecks();
+    $("s4Remove").hidden = !state.msp.token;
     if (current === 6) claudeStatus();
     if (current === 7) summary();
 }
@@ -371,6 +372,12 @@ async function act(what, button) {
             await refresh();
         } else if (what === "s3") {
             await runChecks();
+        } else if (what === "s4remove") {
+            if (!confirm("Remove Firewalla MSP from the dashboard?\n\nIts address and token are dropped, and the Alarms page and target lists empty. Nothing changes in your MSP; you can add it again here.")) return;
+            const r = await api("/api/setup/msp-change", { remove: true });
+            await refresh();
+            $("mspUrl").value = "";
+            $("s4Result").innerHTML = line(r.ok, r.ok ? r.note : r.error);
         } else if (what === "s4") {
             const r = await api("/api/setup/msp", { url: $("mspUrl").value, token: $("mspToken").value });
             $("mspToken").value = "";

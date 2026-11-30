@@ -6321,6 +6321,18 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return r;
             }
             if (action === "lists-refresh") return post("/api/lists/refresh", {});
+            // Firewalla MSP (30 Nov 2026, D-1223): the address and read-only token, added, changed or removed.
+            if (action === "msp-save" || action === "msp-remove") {
+                const remove = action === "msp-remove";
+                if (remove && !window.confirm("Remove Firewalla MSP from the dashboard?\n\nIts address and token are dropped, and the Alarms page and target lists empty. Nothing changes in your MSP; you can add it again here.")) return null;
+                const r = await post("/api/setup/msp-change", remove ? { remove: true }
+                    : { url: (document.getElementById("mspUrl")?.value || "").trim(), token: (document.getElementById("mspToken")?.value || "").trim() });
+                if (r && r.ok) document.querySelectorAll("#mspUrl, #mspToken").forEach(el => { el.value = ""; });
+                // A copy with the guided setup wants its setup code first: Setup's own MSP step, which has the same fields and Remove.
+                if (r && r.need_code) { if (window.confirm("Changing MSP needs this start's setup code.\n\nOpen Setup at the Firewalla MSP step?")) location.href = "/setup#4"; return null; }
+                say(r.ok ? r.note : r.error || "Not changed.");
+                return r;
+            }
             // The network's name (to-do item 12, 26 Nov 2026): the menu, the browser tab and the emails.
             if (action === "site-name-save") {
                 const name = (document.getElementById("siteNameBox")?.value || "").trim();
@@ -6472,11 +6484,23 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 </div>
                 ${(u => !u ? "" : `<section class="st-box"><div class="st-head"><h2>Setup</h2></div>
                     <!-- The guided setup's parts, each opened at its own step (owner, 30 Nov 2026). -->
-                    <div class="st-list">${[["Router Access", u.router, 2], ["Firewalla MSP", u.msp, 4], ["Email Alerts", u.mail, 5], ["Ask Claude", u.claude, 6]].map(([name, ok, step]) =>
+                    <div class="st-list">${[["Router Access", u.router, 2], ["Email Alerts", u.mail, 5], ["Ask Claude", u.claude, 6]].map(([name, ok, step]) =>
                         `<div class="st-line"><span>${name}</span><span>${F.pill(ok ? "SET UP" : "NOT SET UP", ok ? "good" : "muted")} <a class="go" href="/setup#${step}">${ok ? "Change" : "Add"}</a></span></div>`).join("")}</div>
                     <div class="small muted">Add or change these any time. Setup asks for this start's setup code first: ${u.windows
                         ? "Start menu › Firewalla Dashboard › Show the Setup Code."
                         : "it is in the dashboard container's log (Container Manager › Container › Log) and in <code>config/setup_code.txt</code>."}</div></section>`)(s.setup)}
+                ${(m => !m ? "" : `<section class="st-box"><div class="st-head"><h2>Firewalla MSP</h2>${F.pill(m.set ? "SET UP" : m.source === "removed" ? "REMOVED" : "NOT SET UP", m.set ? "good" : "muted")}</div>
+                    <!-- The MSP address and read-only token: add, change, remove (owner, 30 Nov 2026, D-1223). -->
+                    <div class="st-list dg-set">
+                        ${m.set ? `<div class="st-line"><span>Address</span><span>${F.esc(m.address.replace(/^https:\/\//, ""))}</span></div>
+                        <div class="st-line"><span>Last Read</span><span>${m.read_at ? F.dateTime(m.read_at) : "not yet"}${m.read_at ? ` <span class="muted">· ${F.count(m.lists)} target list${m.lists === 1 ? "" : "s"}, ${F.count(m.alarms)} alarm${m.alarms === 1 ? "" : "s"}</span>` : ""}</span></div>
+                        ${m.error ? `<div class="small warn">The last read failed: ${F.esc(m.error)}</div>` : ""}` : ""}
+                        <div class="st-line"><span>${m.set ? "New Address" : "MSP Address"}</span><span class="dg-to"><textarea id="mspUrl" rows="1" data-keep-text="mspUrl" placeholder="https://xxxxxx.firewalla.net" aria-label="MSP address" spellcheck="false" onkeydown="if (event.key === 'Enter') event.preventDefault()"></textarea></span></div>
+                        <div class="st-line"><span>${m.set ? "New Read-Only Token" : "Read-Only Token"}</span><span class="dg-to"><textarea id="mspToken" rows="1" data-keep-text="mspToken" placeholder="paste the token" aria-label="MSP read-only token" spellcheck="false" autocomplete="off" onkeydown="if (event.key === 'Enter') event.preventDefault()"></textarea>${btn("plain", "msp-save", "", "Check and Save")}</span></div>
+                        ${m.set ? `<div class="st-line"><span>Remove</span>${btn("plain", "msp-remove", "", "Remove MSP")}</div>` : ""}
+                    </div>
+                    <div class="small muted">${m.set ? "Used only to read your target lists and alarms. Removing it empties those pages; nothing changes in your MSP."
+                        : "Optional. In MSP: Settings › API Tokens › Create, read-only. Without it the Alarms page and the target lists in rule popups stay empty."}</div></section>`)(s.msp)}
                 <section class="st-box"><div class="st-head"><h2>Credits and Licences</h2></div>
                     <div class="small">The software, lists and services this dashboard uses, and their licences: ${F.go("Credits and Licences", "credits")}.</div></section>
             </div>`;

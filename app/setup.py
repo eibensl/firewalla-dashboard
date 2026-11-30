@@ -269,11 +269,18 @@ def api_setup_status():
                       for name, label, required in SETUP_FILES]}
 
 
+def setup_msp_set():
+    """MSP is set up: the address and token the dashboard reads with
+    (traffic.msp_settings; removed on Settings counts as not set up)."""
+    from traffic import msp_settings
+    return bool(msp_settings()[0])
+
+
 def setup_summary():
     """Settings' Setup box: which parts of the guided setup are in place
     (yes or no only), and where this copy's setup code is found."""
     return {"windows": ON_WINDOWS, "router": not setup_needed() and setup_tunnel_up(),
-            "msp": setup_file_ok("msp_api_token"), "mail": setup_file_ok("mail_settings"),
+            "msp": setup_msp_set(), "mail": setup_file_ok("mail_settings"),
             "claude": setup_file_ok("claude_api_key")}
 
 
@@ -290,7 +297,7 @@ def api_setup_state(request: Request):
         "needed": setup_needed(),
         "router": {"key": setup_file_ok("firewalla_ssh_key"), "host_key": setup_file_ok("firewalla_known_hosts"),
                    "address": bool(s.get("FIREWALLA_SSH_HOST")), "connected": setup_tunnel_up()},
-        "msp": {"url": bool(s.get("FIREWALLA_MSP_URL")), "token": setup_file_ok("msp_api_token")},
+        "msp": {"url": setup_msp_set(), "token": setup_msp_set()},
         "mail": setup_file_ok("mail_settings"),
         "claude": {"key": setup_file_ok("claude_api_key"), "key_state": worker.get("key_state"),
                    "worker_seen": bool(worker.get("seen_at") and time.time() - worker["seen_at"] < 120)},
@@ -616,6 +623,12 @@ def api_setup_msp(request: Request, payload: dict = Body(default={})):
         return {"ok": False, "error": f"MSP answered with an error ({answer.status_code})."}
     setup_write_file("msp_api_token", token + "\n")
     setup_write_settings({"FIREWALLA_MSP_URL": url})
+    # Also where the running dashboard reads them, so it takes effect now
+    # and undoes a Remove (Settings' Firewalla MSP box, D-1223).
+    import traffic
+    traffic.msp_settings_write({"url": url, "token": token, "at": time.time()})
+    traffic.msp_forget()
+    traffic.msp_wake.set()
     return {"ok": True, "note": "MSP answered with your token. It is used only to read."}
 
 
