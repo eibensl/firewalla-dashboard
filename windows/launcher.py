@@ -24,9 +24,20 @@ the container gets from .env and compose.yaml's ports:
   PORT=8180        the port the dashboard opens on
   BIND=127.0.0.1   who may open it: 127.0.0.1 this PC only, 0.0.0.0 the
                    whole network
-The Claude worker has its own Python packages (claude-worker\\requirements.txt,
-not the same pins as the dashboard's), so it may run in its own Python:
-FIREWALLA_WORKER_PYTHON names that python.exe; without it, this Python.
+The web server and the Claude worker each have their own Python packages
+(requirements.txt and claude-worker\\requirements.txt pin different
+versions of pydantic), so each may run in its own Python:
+  FIREWALLA_DASHBOARD_PYTHON  the python.exe for the web server
+  FIREWALLA_WORKER_PYTHON     the python.exe for the Claude worker
+Without them, this Python runs both. The installed copy (windows\\build.ps1)
+has one Python with three names: python.exe runs this file and needs only
+the standard library; firewalla-web.exe and firewalla-worker.exe are copies
+of it, each with its own ._pth file next to it that adds its own packages
+folder (the embeddable Python ignores PYTHONPATH). The service
+(windows\\FirewallaDashboard.xml) sets the two names.
+
+Stopping: Ctrl+C, Ctrl+Break or a service stop (the service wrapper sends
+Ctrl+C to this program's console, then gives it time to stop the rest).
 
 Standard library only: it must start even when the packages are broken.
 """
@@ -76,6 +87,30 @@ log = logging.getLogger("dashboard")
 
 # ---------- folders, log, settings ----------
 
+HOME_FOLDERS = ("config", "data", "logs", "runtime")   # all HOME may hold
+
+
+def home_problem():
+    """Why HOME can't be used, or None. Its permissions are replaced at
+    every start (make_private, and icacls /reset /T on everything in it), so
+    it must be this copy's own folder: one that doesn't exist yet or holds
+    only the four folders above. A FIREWALLA_HOME pointing at a drive, a
+    user's folder or the program would otherwise have everything in it
+    made private to this account."""
+    path = os.path.abspath(HOME)
+    if not os.path.basename(path) or os.path.dirname(path) == path:
+        return f"{path} is a drive's top folder"
+    try:
+        others = sorted(name for name in os.listdir(path) if name.lower() not in HOME_FOLDERS)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return f"{path} can't be read ({exc})"
+    if others:
+        return f"{path} holds other things too ({', '.join(others[:5])}{', ...' if len(others) > 5 else ''})"
+    return None
+
+
 def make_folders():
     for folder in (HOME, CONFIG, DATA, LOGS, RUNTIME, RUNTIME_SSH, SETUP_WORK):
         os.makedirs(folder, exist_ok=True)
@@ -124,7 +159,10 @@ def start_log():
                                                    backupCount=LOG_FILES, encoding="utf-8")
     to_file.setFormatter(form)
     log.addHandler(to_file)
-    if sys.stderr is not None:   # run by hand: on screen too
+    # Run by hand in a window: on screen too. Not when run by the service,
+    # whose wrapper keeps what is printed in a log of its own: that log then
+    # holds only what this one can't (a Python error before this point).
+    if sys.stderr is not None and sys.stderr.isatty():
         on_screen = logging.StreamHandler(sys.stderr)
         on_screen.setFormatter(form)
         log.addHandler(on_screen)
@@ -505,6 +543,13 @@ def on_signal(number, frame):
 
 def main():
     global add_to_job
+    problem = home_problem()
+    if problem:
+        # Nothing written, no permission changed. There is no log yet (it
+        # would go in HOME), so this goes to the service wrapper's log.
+        print(f"Firewalla Dashboard didn't start: {problem}. Its files' folder (FIREWALLA_HOME) must be a new "
+              f"folder or one holding only {', '.join(HOME_FOLDERS)}.", file=sys.stderr, flush=True)
+        sys.exit(2)
     make_folders()
     private_error = None
     if os.name == "nt":
@@ -542,11 +587,16 @@ def main():
     threading.Thread(target=keep_tunnel_open, name="tunnel", daemon=True).start()
     wait_for_tunnel()
 
+    web_python = os.environ.get("FIREWALLA_DASHBOARD_PYTHON") or sys.executable
     worker_python = os.environ.get("FIREWALLA_WORKER_PYTHON") or sys.executable
+    log.info(f"Web server runs in {web_python}; Claude worker in {worker_python}")
+    # The three PYTHON... settings of child_env as options too: a Python with
+    # a ._pth file (the installed copy's) may not read them from the environment.
+    flags = ["-u", "-B", "-X", "utf8"]
     children = [
-        ("web", [sys.executable, "-m", "uvicorn", "app:app", "--host", bind, "--port", str(port)],
+        ("web", [web_python] + flags + ["-m", "uvicorn", "app:app", "--host", bind, "--port", str(port)],
          os.path.join(PROGRAM_DIR, "app"), lambda: child_env(read_settings())),
-        ("claude", [worker_python, os.path.join(PROGRAM_DIR, "claude-worker", "worker.py")],
+        ("claude", [worker_python] + flags + [os.path.join(PROGRAM_DIR, "claude-worker", "worker.py")],
          os.path.join(PROGRAM_DIR, "claude-worker"),
          lambda: child_env(extra={"DASHBOARD_URL": f"http://127.0.0.1:{port}", "WORKER_SECRETS_DIR": CONFIG})),
     ]

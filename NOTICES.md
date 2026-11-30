@@ -21,6 +21,17 @@ Built on your own NAS from the official images when you press Build; each part k
 | [Debian (python:3.12-slim-trixie image)](https://www.debian.org/legal/licenses/) | trixie | Various free licences (mostly GPL / LGPL / BSD) | the operating system inside the container |
 | [OpenSSH client](https://www.openssh.com/) | Debian's | BSD-style (OpenSSH) | the read-only tunnel to the router and the one-time setup login |
 
+## The Windows Edition
+
+Only in the Windows installer (the NAS copy doesn't use these); each part keeps its own licence.
+
+| Name | Version | Licence | What for |
+| --- | --- | --- | --- |
+| [Python (embeddable package)](https://www.python.org/) | 3.12.10 | PSF-2.0 (what it includes, such as OpenSSL and SQLite, is listed in its LICENSE.txt) | runs the dashboard on Windows, its own copy |
+| [WinSW](https://github.com/winsw/winsw) | 2.12.0 | MIT | runs the dashboard as a Windows service |
+| [Inno Setup](https://jrsoftware.org/isinfo.php) | 6 | Inno Setup License (free, BSD-style) | the installer and the uninstaller |
+| OpenSSH Client | Windows' own | Part of Windows (Microsoft's build of OpenSSH) | the read-only tunnel to the router and the one-time setup login |
+
 ## Python Packages (the Dashboard)
 
 Exactly the versions in requirements.txt.

@@ -1,0 +1,85 @@
+# Builds the Windows edition's installer (windows/build.ps1, which compiles
+# windows/installer.iss with Inno Setup 6):
+#   FirewallaDashboard-Setup-<version>.exe
+# On each published release: the release's name (v1.5) gives the version
+# (1.5) and the installer is attached to the release. Run by hand (Actions >
+# Build Windows installer > Run workflow) with a version: the installer is
+# kept with the run only (Artifacts), to try a build before a release.
+#
+# Two jobs, so only the short last one may change the release: the build,
+# which downloads Python, WinSW and the Python packages, can only read.
+name: Build Windows installer
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version number for the installer, for example 1.5"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-installer-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # The pinned downloads (build.ps1 checks each one's SHA-256 either way).
+      - uses: actions/cache@v4
+        with:
+          path: windows/build/cache
+          key: windows-downloads-${{ hashFiles('windows/build.ps1') }}
+
+      # Inno Setup 6 comes with GitHub's Windows runners; installed with
+      # Chocolatey only if it is missing or older than 6.3.
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          $version = if (Test-Path $iscc) { [version](Get-Item $iscc).VersionInfo.FileVersion } else { $null }
+          if (-not $version -or $version -lt [version]'6.3') {
+            Write-Host "Inno Setup is $(if ($version) { $version } else { 'missing' }): installing it"
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $version = [version](Get-Item $iscc).VersionInfo.FileVersion
+          }
+          Write-Host "Inno Setup $version at $iscc"
+
+      - name: Build
+        shell: pwsh
+        env:
+          VERSION: ${{ github.event_name == 'release' && github.event.release.tag_name || inputs.version }}
+        run: ./windows/build.ps1 -Version $env:VERSION
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: windows/build/FirewallaDashboard-Setup-*.exe
+          if-no-files-found: error
+
+  release:
+    name: Attach to the release
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # only to attach the installer to the release
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+
+      - name: Attach
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" FirewallaDashboard-Setup-*.exe --clobber --repo "$GITHUB_REPOSITORY"

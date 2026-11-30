@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-27",
+ "updated": "2026-11-30",
  "sections": [
   {
    "title": "This Dashboard",
@@ -37,6 +37,40 @@
      "version": "Debian's",
      "licence": "BSD-style (OpenSSH)",
      "url": "https://www.openssh.com/",
+     "use": "the read-only tunnel to the router and the one-time setup login"
+    }
+   ]
+  },
+  {
+   "title": "The Windows Edition",
+   "note": "Only in the Windows installer (the NAS copy doesn't use these); each part keeps its own licence.",
+   "items": [
+    {
+     "name": "Python (embeddable package)",
+     "version": "3.12.10",
+     "licence": "PSF-2.0 (what it includes, such as OpenSSL and SQLite, is listed in its LICENSE.txt)",
+     "url": "https://www.python.org/",
+     "use": "runs the dashboard on Windows, its own copy"
+    },
+    {
+     "name": "WinSW",
+     "version": "2.12.0",
+     "licence": "MIT",
+     "url": "https://github.com/winsw/winsw",
+     "use": "runs the dashboard as a Windows service"
+    },
+    {
+     "name": "Inno Setup",
+     "version": "6",
+     "licence": "Inno Setup License (free, BSD-style)",
+     "url": "https://jrsoftware.org/isinfo.php",
+     "use": "the installer and the uninstaller"
+    },
+    {
+     "name": "OpenSSH Client",
+     "version": "Windows' own",
+     "licence": "Part of Windows (Microsoft's build of OpenSSH)",
+     "url": "",
      "use": "the read-only tunnel to the router and the one-time setup login"
     }
    ]

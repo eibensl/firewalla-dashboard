@@ -17,3 +17,6 @@ __pycache__/
 #   detail on 24 Nov 2026 (their README says how).
 app/static/next/img/gold-pro-front.png
 app/static/next/img/switch-x-front.png
+# - windows/build: what windows/build.ps1 makes (the staged folder, the
+#   installer) and its download cache
+windows/build/

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The Windows service that runs the Firewalla Dashboard: its settings for
+  WinSW 2.12.0, the service wrapper (element names as in that version's
+  doc/xmlConfigFile.md; WinSW 3 names some of them differently).
+
+  The installer puts this file next to the wrapper, as
+  service\FirewallaDashboard.xml and service\FirewallaDashboard.exe; the
+  wrapper reads it at every start, so a change here needs only a restart
+  of the service. %BASE% is that service folder.
+
+  It runs windows\launcher.py, which starts and watches everything else
+  (the web server, the Claude worker, the router tunnel), as Windows' own
+  low-rights account LOCAL SERVICE.
+-->
+<service>
+  <id>FirewallaDashboard</id>
+  <name>Firewalla Dashboard</name>
+  <description>Read-only dashboard for a Firewalla router: reads the router, never changes it. Its files are in %ProgramData%\Firewalla Dashboard.</description>
+
+  <executable>%BASE%\..\python\python.exe</executable>
+  <!-- -I: the launcher takes nothing from PYTHON... settings or the user's folders. -->
+  <arguments>-I "%BASE%\..\windows\launcher.py"</arguments>
+  <workingdirectory>%BASE%\..</workingdirectory>
+
+  <!-- Starts with Windows, before anyone signs in. -->
+  <startmode>Automatic</startmode>
+  <serviceaccount>
+    <domain>NT AUTHORITY</domain>
+    <user>LocalService</user>
+  </serviceaccount>
+
+  <!-- This copy's own files (config, data, logs, runtime), and which Python
+       runs the web server and which the Claude worker (each finds its own
+       packages: windows\build.ps1). -->
+  <env name="FIREWALLA_HOME" value="%ProgramData%\Firewalla Dashboard"/>
+  <env name="FIREWALLA_DASHBOARD_PYTHON" value="%BASE%\..\python\firewalla-web.exe"/>
+  <env name="FIREWALLA_WORKER_PYTHON" value="%BASE%\..\python\firewalla-worker.exe"/>
+
+  <!-- Stopping: Ctrl+C to the launcher first (it then stops the web server,
+       the worker and the tunnel itself, waiting up to 10 s for each, all at
+       once), then whatever is left. 30 s before it is ended. -->
+  <stopparentprocessfirst>true</stopparentprocessfirst>
+  <stoptimeout>30 sec</stoptimeout>
+
+  <!-- If the launcher itself ever fails, Windows starts it again: after
+       10 s, then 30 s, then every 60 s; the count starts over after an
+       hour of running. -->
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="30 sec"/>
+  <onfailure action="restart" delay="60 sec"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <!-- The wrapper's own log (FirewallaDashboard.wrapper.log) and what the
+       launcher prints (only a Python error before its own log starts:
+       everything else goes to dashboard.log), 1 MB at most, 3 kept. -->
+  <logpath>%ProgramData%\Firewalla Dashboard\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>1024</sizeThreshold>
+    <keepFiles>3</keepFiles>
+  </log>
+</service>
