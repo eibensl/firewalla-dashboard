@@ -461,6 +461,11 @@
         if (ok) window.FirewallaDashboard.note("Copied.");
         else window.prompt("Copy this:", String(value));
     }
+    // A group or target list name that shows its members or lines on hover
+    // (D-1205): inner is what is shown (default: the name itself).
+    const hn = (name, inner) => name ? `<span data-hover-name="${F.esc(name)}">${inner ?? F.esc(name)}</span>` : (inner ?? "--");
+    // One side of a rule as [name, kind]: hover only for a group or a target list.
+    const hnSide = side => side && ["group", "target_list"].includes(side[1]) ? hn(side[0]) : F.esc(side?.[0] || "--");
     const btn = (kind, action, value, label, tip = "") =>
         `<button type="button" class="card-button small pl-btn ${kind}" data-view-action="${action}" data-value="${F.esc(value)}"${tip ? ` data-tip="${F.esc(tip)}"` : ""}>${label}</button>`;
     // Policy buttons: what each one does, shown on hover (owner, 18 Nov
@@ -3089,7 +3094,7 @@
             if (!page) return `<div class="status-view"><section class="st-box">${F.empty("Loading…")}</section></div>`;
             const q = String(f.search || "").toLowerCase();
             const hit = (...v) => !q || v.some(x => String(x ?? "").toLowerCase().includes(q));
-            const rule = u => `<a class="rule-link ${u.action === "allow" ? "good" : u.action === "block" ? "bad" : ""}" href="#" data-rule="${F.esc(u.pid)}">#${F.esc(u.pid)} ${F.esc(u.action)}</a> <span class="muted">On ${F.esc(u.on)}</span>`;
+            const rule = u => `<a class="rule-link ${u.action === "allow" ? "good" : u.action === "block" ? "bad" : ""}" href="#" data-rule="${F.esc(u.pid)}">#${F.esc(u.pid)} ${F.esc(u.action)}</a> <span class="muted">On ${hn(u.on)}</span>`;
             const lists = page.lists.filter(l => hit(l.name, l.notes, ...l.used_by.map(u => u.on + " #" + u.pid)));
             const pick = f.list ? page.lists.find(l => l.id === f.list) : null;
             const lines = page.lines.filter(x => (!pick || x.list_id === pick.id) && hit(x.list, x.line, x.client, x.group, x.ports));
@@ -3137,16 +3142,16 @@
                             <span class="muted">· ${F.esc(x.title)} · declined ${F.dateTime(x.declined)}</span> ${btn("plain", "lc-decline", "offer|" + x.id, "Offer Again")}</div>`).join("")}
                         <div class="small muted">To do one of these after all, use ${F.go("Show Me How", F.target("howto", {}))}.</div></details>` : ""}`}</section>`;
             const listRows = lists.map(l => `<tr class="${pick?.id === l.id ? "on" : ""}">
-                <td><a href="${F.href(F.target("targetlists", { ...f, list: pick?.id === l.id ? undefined : l.id }))}"><b>${F.esc(l.name)}</b></a>${l.notes ? `<div class="small muted">${F.esc(l.notes)}</div>` : ""}</td>
+                <td><a href="${F.href(F.target("targetlists", { ...f, list: pick?.id === l.id ? undefined : l.id }))}"><b>${hn(l.name)}</b></a>${l.notes ? `<div class="small muted">${F.esc(l.notes)}</div>` : ""}</td>
                 <td data-sort="${l.lines}">${F.count(l.lines)}</td><td data-sort="${l.clients}">${F.count(l.clients)}</td>
                 <td data-sort="${l.unmatched}">${l.unmatched ? `<span class="warn">${F.count(l.unmatched)}</span>` : `<span class="muted">0</span>`}</td>
                 <td data-sort="${l.used_by.length}">${l.used_by.length ? l.used_by.map(rule).join("<br>") : `<span class="muted">--</span>`}</td>
                 <td>${l.used_by.length ? `<span class="good">Used</span>` : `<span class="warn">Not Used</span>`}</td>
                 <td>${l.findings.length ? l.findings.map(x => `<div class="small ${x.declined ? "muted" : "warn"}">${F.esc(LC_KIND[x.kind][0])}${x.declined ? " (declined)" : ""}</div>`).join("") : `<span class="muted">--</span>`}</td>
                 <td data-sort="${l.updated || 0}">${l.updated ? F.dateTime(l.updated > 1e12 ? l.updated / 1000 : l.updated) : "--"}</td></tr>`).join("");
-            const lineRows = lines.map(x => `<tr><td>${F.esc(x.list)}</td><td><code>${F.esc(x.line)}</code></td><td>${F.esc(x.address)}${x.mac ? `<div class="small muted">(${F.esc(x.client)})</div>` : ""}</td><td>${F.esc(x.protocol)}</td><td>${F.esc(x.ports)}</td>
+            const lineRows = lines.map(x => `<tr><td>${hn(x.list)}</td><td><code>${F.esc(x.line)}</code></td><td>${F.esc(x.address)}${x.mac ? `<div class="small muted">(${F.esc(x.client)})</div>` : ""}</td><td>${F.esc(x.protocol)}</td><td>${F.esc(x.ports)}</td>
                 <td>${x.mac ? `<a href="#" data-client="${F.esc(x.mac)}">${F.esc(x.client)}</a>` : x.client ? `<span class="muted">${F.esc(x.client)}</span>` : `<span class="warn">no client</span>`}</td>
-                <td>${F.esc(x.group || "--")}</td>
+                <td>${x.group ? hn(x.group) : "--"}</td>
                 <td>${x.online == null ? "--" : x.online ? `<span class="good">Online</span>` : `<span class="muted">Offline</span>`}</td>
                 <td>${x.reserved == null ? "--" : x.reserved ? "Yes" : `<span class="warn">No</span>`}</td></tr>`).join("");
             return `<div class="status-view rules-view">
@@ -4675,14 +4680,14 @@
         const since = r => r.since && Date.now() / 1000 - r.since < d.days * 86400 ? ` <span class="small muted">(watched since ${F.dateTime(r.since)})</span>` : "";
         // An Allowed Devices entry (D-1204): said so, and each way on its own.
         const apTag = r => r.ap_allow ? `<div><span class="pl-tag muted" data-tip="${F.esc("From a group's Allowed Devices list: it opens every port, both ways, and can't be narrowed. Used one way only, it can become an allow that way, on the ports used.")}">Allowed Devices · both ways</span></div>` : "";
-        const ways = r => (r.dirs || []).map(w => `<div class="small${w.ports.length ? "" : " muted"}">${F.esc(w.from)} → ${F.esc(w.to)}: ${w.ports.length ? F.esc(w.ports.join(", ")) : `<span class="warn">none</span>`}${w.last ? ` · last ${F.dateTime(w.last)}` : " · never seen"}</div>`).join("");
+        const ways = r => (r.dirs || []).map(w => `<div class="small${w.ports.length ? "" : " muted"}">${hn(w.from)} → ${hn(w.to)}: ${w.ports.length ? F.esc(w.ports.join(", ")) : `<span class="warn">none</span>`}${w.last ? ` · last ${F.dateTime(w.last)}` : " · never seen"}</div>`).join("");
         const t1 = ports.map(r => `<tr data-row-id="${F.esc(r.id)}"><td data-sort="${F.esc(r.kind)}">${tag(r.kind)}${apTag(r)}</td>
-            <td><b>${r.pid ? `<a class="rule-link" href="#" data-rule="${F.esc(r.pid)}">${F.esc(r.rule)}</a>` : F.esc(r.rule)}</b><div class="small muted">${F.esc(r.where)}</div></td>
-            <td>${F.esc(r.allowed)}</td><td>${F.esc(r.grants)}</td><td>${r.dirs ? ways(r) : r.used.length ? F.esc(r.used.join(", ")) : `<span class="warn">none</span>`}</td>
+            <td><b>${r.pid ? `<a class="rule-link" href="#" data-rule="${F.esc(r.pid)}">${F.esc(r.rule)}</a>` : F.esc(r.rule)}</b><div class="small muted">${r.sides && r.sides[0][1] === "group" ? hn(r.sides[0][0], F.esc(r.where)) : F.esc(r.where)}</div></td>
+            <td>${r.sides ? `${hnSide(r.sides[0])} ${r.ap_allow ? "↔" : "→"} ${hnSide(r.sides[1])}` : F.esc(r.allowed)}</td><td>${F.esc(r.grants)}</td><td>${r.dirs ? ways(r) : r.used.length ? F.esc(r.used.join(", ")) : `<span class="warn">none</span>`}</td>
             <td data-sort="${F.esc(r.state)}">${tag(r.state)}<div class="small muted">${r.state === "New" ? `made ${F.dateTime(r.made)}` : r.state === "One Way Used" ? `${F.esc(r.dirs[1 - r.used_way].from)} → ${F.esc(r.dirs[1 - r.used_way].to)} never` : F.esc((r.unused || []).join(", "))}</div></td>
             <td data-sort="${r.last || 0}">${last(r)}${r.last ? "" : since(r)}</td>
             <td class="ou-acts">${acts(r, r.state === "One Way Used" ? "Make It One Way" : r.state === "Partly Used" && r.used.length ? "Narrow It" : "Close It")}</td></tr>`).join("");
-        const t2 = clients.map(r => `<tr data-row-id="${F.esc(r.id)}"><td><b><a href="#" data-client="${F.esc(r.mac)}">${F.esc(r.client)}</a></b></td><td>${F.esc(r.how)}</td>
+        const t2 = clients.map(r => `<tr data-row-id="${F.esc(r.id)}"><td><b><a href="#" data-client="${F.esc(r.mac)}">${F.esc(r.client)}</a></b></td><td>${r.group ? `member of ${hn(r.group)}` : F.esc(r.how)}</td>
             <td><a class="rule-link" href="#" data-rule="${F.esc(r.pid)}">${F.esc(r.rule)}</a></td><td>${F.esc(r.grants)}</td>
             <td data-sort="${F.esc(r.state)}">${tag(r.state === "Never" ? "Never" : "Not Lately")}</td>
             <td data-sort="${r.last || 0}">${last(r)}${r.last ? "" : since(r)}</td><td class="muted">${F.esc(r.others)}</td>

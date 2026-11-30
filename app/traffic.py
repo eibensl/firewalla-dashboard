@@ -1661,6 +1661,25 @@ def api_rule_names():
             for pid, r in list(router.policy_rules_by_pid.items())}
 
 
+@app.get("/api/hover-names")
+def api_hover_names():
+    """Groups and target lists by name, for the hover tips (D-1205, owner 29
+    Nov 2026): a group's name shows its members, a target list's name its
+    lines. By name, because pages show them by name."""
+    sides, groups = access_sides()
+    out_groups = {}
+    for g in groups.values():
+        members = sorted(({"name": sides[m]["name"], "ip": sides[m].get("ip_text") or sides[m].get("ip") or ""}
+                          for m in g.get("members") or [] if m in sides), key=lambda x: x["name"].lower())
+        out_groups[g["name"]] = {"id": g["id"], "members": members}
+    out_lists = {}
+    for lid, tl in list(msp["lists"].items()):
+        if tl and tl.get("name") and str(lid).startswith("TL-"):
+            lines = [str(t).strip() for t in tl.get("targets") or [] if str(t).strip() and not str(t).strip().startswith("#")]
+            out_lists[tl["name"]] = {"id": lid, "lines": lines}
+    return {"groups": out_groups, "lists": out_lists}
+
+
 @app.get("/api/rule/{pid}")
 def api_rule(pid: str):
     rule = policy_rule_for_pid(pid)

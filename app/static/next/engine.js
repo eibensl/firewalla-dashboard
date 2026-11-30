@@ -204,6 +204,31 @@
         const r = ruleNames.map?.[pid];
         return r ? `Rule #${pid}: ${r.text}${r.action ? " · " + r.action[0].toUpperCase() + r.action.slice(1) : ""}` : "";
     };
+    // Groups and target lists by name (/api/hover-names, D-1205, owner 29
+    // Nov 2026): a part marked data-hover-name="<name>" shows the group's
+    // members or the list's lines on hover. Read when first needed, then
+    // again after a minute (members and lines change in the app).
+    const hoverNames = { at: 0, map: null, loading: null };
+    const loadHoverNames = () => {
+        if (hoverNames.loading || Date.now() - hoverNames.at < 60000) return;
+        hoverNames.loading = fetch("/api/hover-names").then(r => r.ok ? r.json() : Promise.reject(r.status))
+            .then(m => { hoverNames.map = m; hoverNames.at = Date.now(); }).catch(() => {}).finally(() => { hoverNames.loading = null; });
+    };
+    const HOVER_MAX = 30;   // lines shown; the rest counted
+    const hoverTipHtml = name => {
+        const g = hoverNames.map?.groups?.[name], l = hoverNames.map?.lists?.[name];
+        const more = (shown, all) => all > shown ? `<div class="tip-more">… and ${all - shown} more</div>` : "";
+        if (g) {
+            const m = g.members;
+            return `<div class="tip-title">${F.esc(name)}</div><div class="muted">Group · ${m.length} member${m.length === 1 ? "" : "s"}</div>`
+                + (m.length ? `<div class="tip-lines">${m.slice(0, HOVER_MAX).map(x => `<div>${F.esc(x.name)}${x.ip ? ` <span class="muted">${F.esc(x.ip)}</span>` : ""}</div>`).join("")}</div>${more(HOVER_MAX, m.length)}` : "");
+        }
+        if (l) {
+            return `<div class="tip-title">${F.esc(name)}</div><div class="muted">Target list · ${l.lines.length} line${l.lines.length === 1 ? "" : "s"}</div>`
+                + (l.lines.length ? `<div class="tip-lines mono">${l.lines.slice(0, HOVER_MAX).map(x => `<div>${F.esc(x)}</div>`).join("")}</div>${more(HOVER_MAX, l.lines.length)}` : "");
+        }
+        return "";
+    };
     // A rule named by its number in a page's text opens that rule's popup
     // (owner, 20 Nov 2026) and shows its name on hover: "rule #913", "rules
     // #12 and #15" always, and any other "#980" that is one of the router's
@@ -1079,6 +1104,17 @@
     function tipAt(el, x, y) {
         const root = tipRoot();
         if (!el?.closest || !root.contains(el)) return null;
+        // A group or target list name (D-1205): its members or lines, built
+        // here as HTML with every part escaped.
+        const named = el.closest("[data-hover-name]");
+        if (named && root.contains(named)) {
+            const html = hoverTipHtml(named.getAttribute("data-hover-name"));
+            if (html) {
+                named.setAttribute("data-tip", html);
+                named.setAttribute("data-tip-html", "");
+                return { target: named, text: html };
+            }
+        }
         const marked = el.closest("[data-tip], [data-rule], [title]");
         const target = marked && root.contains(marked) ? marked : null;
         if (target?.hasAttribute("title")) {
@@ -1138,6 +1174,7 @@
 
     function onTipMove(e) {
         loadRuleNames();
+        loadHoverNames();
         const found = tipAt(e.target, e.clientX, e.clientY);
         if (found) showTip(found.target, e, found.text); else hideTip();
     }

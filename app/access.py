@@ -1534,6 +1534,9 @@ def open_unused_rows(now=None):
                                "grants": grants, "used": recent, "unused": unused if exact else (["every other port"] if recent else ["all"]), "state": state_, "last": used["last"] or None,
                                "since": since, "sig": sig, "ap_allow": r.get("purpose") == "ap_allow", "dirs": dirs, "used_way": used_way,
                                "made": made or None, "judge_at": judge_at,
+                               # The two sides by name, each shown with its members or lines on hover (D-1205).
+                               "sides": [[(r.get("applies_on") or {}).get("name") or "all clients", (r.get("applies_on") or {}).get("kind") or ""],
+                                         [target, match.get("kind") or ""]],
                                "grid": open_unused_grid(r, on, used, exact, sides, cut) if local and exact and not by_router and r.get("purpose") != "ap_allow" and not judge_at else None})
         # Clients: devices the rule covers on its own side, and for an
         # Allowed Devices entry both sides (it works both ways).
