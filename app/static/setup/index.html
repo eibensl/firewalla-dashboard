@@ -42,6 +42,11 @@
         code { background: #0f1528; border: 1px solid var(--line); border-radius: 6px; padding: 1px 6px; font-size: 14px; }
         details summary { cursor: pointer; color: var(--muted); margin-top: 12px; }
         [hidden] { display: none; }
+        /* The Windows edition's wording (setup.py says which; body.win). */
+        .win-only, body.win .nas-only { display: none; }
+        body.win span.win-only { display: inline; }
+        body.win li.win-only { display: list-item; }
+        body.win details.win-only, body.win div.win-only { display: block; }
     </style>
 </head>
 <body>
@@ -58,8 +63,10 @@
             <h2>Type the Setup Code</h2>
             <p>The setup code keeps anyone else on your network from changing your keys. A new one is made each time the dashboard starts.</p>
             <ol class="steps">
-                <li>On your NAS, open <strong>Container Manager</strong> › <strong>Container</strong>, click the dashboard's container (its name ends in <code>dashboard</code> or is the one you chose), then <strong>Log</strong>.</li>
-                <li>Find the line <code>SETUP CODE for this start: XXXX-XXXX-XXXX</code>. (It is also in the file <code>config/setup_code.txt</code> in the dashboard's folder, in File Station.)</li>
+                <li class="win-only">On this PC, open the <strong>Start menu</strong> › <strong>Firewalla Dashboard</strong> › <strong>Show the Setup Code</strong>, and answer <strong>Yes</strong> when Windows asks for an administrator.</li>
+                <li class="win-only">A window shows the code, like <code>XXXX-XXXX-XXXX</code>. (The installer's last screen shows it too, and it is in the file <code>C:\ProgramData\Firewalla Dashboard\config\setup_code.txt</code>, which only an administrator can open.)</li>
+                <li class="nas-only">On your NAS, open <strong>Container Manager</strong> › <strong>Container</strong>, click the dashboard's container (its name ends in <code>dashboard</code> or is the one you chose), then <strong>Log</strong>.</li>
+                <li class="nas-only">Find the line <code>SETUP CODE for this start: XXXX-XXXX-XXXX</code>. (It is also in the file <code>config/setup_code.txt</code> in the dashboard's folder, in File Station.)</li>
                 <li>Type it below and click <strong>Continue</strong>.</li>
             </ol>
             <label for="code">Setup Code</label>
@@ -80,7 +87,7 @@
             <div class="hint">Used for the times on every page and in emails. Filled in from this computer.</div>
             <label for="router">Router Address</label>
             <input id="router" placeholder="192.168.1.1">
-            <div class="hint">Your Firewalla's own address on the network this NAS is on, usually the same as the NAS's address with .1 at the end (filled in as a guess). The Firewalla app shows it for each network under <strong>Network Manager</strong>.</div>
+            <div class="hint">Your Firewalla's own address on the network <span class="nas-only">this NAS</span><span class="win-only">this PC</span> is on, usually the same as <span class="nas-only">the NAS's</span><span class="win-only">this PC's</span> address with .1 at the end (filled in as a guess). The Firewalla app shows it for each network under <strong>Network Manager</strong>.</div>
             <label for="model">Router Model</label>
             <select id="model">
                 <option value="Firewalla Gold Pro">Firewalla Gold Pro</option>
@@ -95,7 +102,7 @@
             <details>
                 <summary>More (most people leave this empty)</summary>
                 <label for="hosts">Extra Names for This Dashboard</label>
-                <input id="hosts" placeholder="nas.example.com">
+                <input id="hosts" placeholder="dashboard.example.com">
                 <div class="hint">If you open the dashboard by a name with a dot in it (not an IP address), type that name here, or the dashboard refuses it.</div>
             </details>
             <div class="row"><button class="primary" data-do="s1">Save and Continue</button></div>
@@ -110,13 +117,13 @@
             <ol class="steps">
                 <li>Open the <strong>Firewalla app</strong> on your phone and tap your box.</li>
                 <li>Tap <strong>Settings</strong> › <strong>Advanced</strong> › <strong>Configurations</strong> › <strong>SSH Console</strong>.</li>
-                <li>Turn SSH <strong>on</strong> for the network this NAS is on. (On Gold and Purple, each network has its own switch.)</li>
+                <li>Turn SSH <strong>on</strong> for the network <span class="nas-only">this NAS</span><span class="win-only">this PC</span> is on. (On Gold and Purple, each network has its own switch.)</li>
                 <li>Copy the <strong>password</strong> shown there. It changes whenever the router restarts; that is fine, the dashboard needs it only this once.</li>
                 <li>Paste it below and click <strong>Connect</strong>.</li>
             </ol>
             <label for="pw">SSH Password</label>
             <input id="pw" type="password" autocomplete="off">
-            <details>
+            <details class="nas-only">
                 <summary>More (only for two NAS units working as a pair)</summary>
                 <label for="alsoFrom">Also Allow From</label>
                 <input id="alsoFrom" placeholder="192.168.1.11">
@@ -124,7 +131,7 @@
             </details>
             <div class="row"><button class="primary" data-do="s2">Connect</button><span class="muted" id="s2Wait" hidden>Setting up the router and checking it: this takes up to two minutes.</span></div>
             <div class="result" id="s2Result"></div>
-            <p class="muted">What happens: the dashboard makes its own key, adds it on the router so it can only open a tunnel to a read-only filter (no commands, no other connections, only from this NAS), puts the read-only filter in place (or uses the one already there), and then tests all of it. Your other keys on the router are left alone. <strong>Keep SSH turned on</strong> in the app afterwards: if you turn it off, the dashboard stops until you turn it back on.</p>
+            <p class="muted">What happens: the dashboard makes its own key, adds it on the router so it can only open a tunnel to a read-only filter (no commands, no other connections, only from <span class="nas-only">this NAS</span><span class="win-only">this PC</span>), puts the read-only filter in place (or uses the one already there), and then tests all of it. Your other keys on the router are left alone. <strong>Keep SSH turned on</strong> in the app afterwards: if you turn it off, the dashboard stops until you turn it back on.</p>
         </section>
 
         <!-- Step 3 -->
@@ -249,7 +256,7 @@
                 <li>Open <strong>API Keys</strong>, click <strong>Create Key</strong>, name it "Dashboard" and copy it. It is shown only once: if you lose it, delete it and make a new one.</li>
                 <li>Paste it below and click <strong>Save</strong>. The dashboard checks it with Anthropic (free) and tells you if it works.</li>
             </ol>
-            <p class="muted">Keep the key private, like a password: it is saved only on this NAS. To stop Claude at any time, delete the key in the Console.</p>
+            <p class="muted">Keep the key private, like a password: it is saved only on <span class="nas-only">this NAS</span><span class="win-only">this PC</span>. To stop Claude at any time, delete the key in the Console.</p>
             <label for="apiKey">Anthropic API Key</label>
             <input id="apiKey" type="password" autocomplete="off" placeholder="sk-ant-…">
             <label for="claudeModel">Which Claude</label>
@@ -335,6 +342,7 @@ function fill() {
 
 async function refresh() {
     state = await api("/api/setup/state");
+    document.body.classList.toggle("win", !!state.windows);
     if (state.signed_in && !fill.done) { fill(); fill.done = true; }
     show();
 }

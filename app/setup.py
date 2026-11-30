@@ -233,7 +233,9 @@ def api_setup_sign_in(payload: dict = Body(default={})):
         given = re.sub(r"[^A-Z0-9]", "", str(payload.get("code") or "").upper())
         if not secrets.compare_digest(given, SETUP_CODE.replace("-", "")):
             setup_tries.append(now)
-            return {"ok": False, "error": "That isn't this start's setup code. It is in the container's log and in config/setup_code.txt."}
+            return {"ok": False, "error": "That isn't this start's setup code. "
+                    + ("Start menu › Firewalla Dashboard › Show the Setup Code shows it." if os.name == "nt"
+                       else "It is in the container's log and in config/setup_code.txt.")}
         session = secrets.token_urlsafe(32)
         setup_sessions.add(session)
     response = Response('{"ok": true}', media_type="application/json")
@@ -251,6 +253,11 @@ def setup_tunnel_up():
         except OSError:
             return False
     return True
+
+
+# The Windows edition (windows/launcher.py) words a few lines for a PC.
+ON_WINDOWS = os.name == "nt"
+HERE = "this PC" if ON_WINDOWS else "this NAS"
 
 
 @app.get("/api/setup-status")
@@ -271,6 +278,7 @@ def api_setup_state(request: Request):
     worker = dict(claude_worker)
     out = {
         "signed_in": signed_in,
+        "windows": ON_WINDOWS,
         "needed": setup_needed(),
         "router": {"key": setup_file_ok("firewalla_ssh_key"), "host_key": setup_file_ok("firewalla_known_hosts"),
                    "address": bool(s.get("FIREWALLA_SSH_HOST")), "connected": setup_tunnel_up()},
@@ -321,7 +329,7 @@ def api_setup_settings(request: Request, payload: dict = Body(default={})):
                           "FIREWALLA_DASHBOARD_URL": url})
     reachable = setup_port_open(str(address), 22)
     return {"ok": True, "router_ssh_answers": reachable,
-            "note": "" if reachable else "Saved. The router doesn't answer on SSH yet from this NAS: turn SSH on in the next step."}
+            "note": "" if reachable else f"Saved. The router doesn't answer on SSH yet from {HERE}: turn SSH on in the next step."}
 
 
 def setup_port_open(host, port):
@@ -444,7 +452,7 @@ def setup_router_run(host, password, extra, work):
         if "Permission denied" in err:
             reason = "The router refused the password. Copy it again from the Firewalla app (Settings › Advanced › Configurations › SSH Console) and paste it: it changes whenever the router restarts."
         elif "Connection refused" in err or "timed out" in err.lower() or "No route" in err:
-            reason = "The router doesn't answer on SSH from this NAS. Turn SSH on in the Firewalla app for the network this NAS is on."
+            reason = f"The router doesn't answer on SSH from {HERE}. Turn SSH on in the Firewalla app for the network {HERE} is on."
         else:
             reason = "The login to the router failed: " + err.strip().splitlines()[-1][:200] if err.strip() else "The login to the router failed."
         return {"ok": False, "error": reason, "steps": steps}
@@ -455,7 +463,7 @@ def setup_router_run(host, password, extra, work):
     from_address = next((l.split("=", 1)[1] for l in lines if l.startswith("FROM_ADDRESS=")), "")
     steps.append({"ok": True, "text": "Logged in once with your password; the password is not kept anywhere."})
     steps.append({"ok": True, "text": next((l for l in lines if "filter" in l.lower() and ("reused" in l or "installed" in l)), "Read-only filter in place.")})
-    steps.append({"ok": True, "text": f"Key {key_name} added on the router, accepted only from {', '.join([from_address] + extra) or 'this NAS'}; every other key left alone."})
+    steps.append({"ok": True, "text": f"Key {key_name} added on the router, accepted only from {', '.join([from_address] + extra) or HERE}; every other key left alone."})
     with open(known, encoding="utf-8") as handle:
         host_line = next((l for l in handle.read().splitlines() if l.strip()), "")
     finger = subprocess.run(["ssh-keygen", "-lf", known], capture_output=True, text=True, timeout=10).stdout.split()
@@ -593,7 +601,7 @@ def api_setup_msp(request: Request, payload: dict = Body(default={})):
     try:
         answer = requests.get(f"{url}/v2/boxes", headers={"Authorization": f"Token {token}"}, timeout=20)
     except requests.RequestException:
-        return {"ok": False, "error": "Your MSP didn't answer. Check the address and that this NAS reaches the internet."}
+        return {"ok": False, "error": f"Your MSP didn't answer. Check the address and that {HERE} reaches the internet."}
     if answer.status_code in (401, 403):
         return {"ok": False, "error": "MSP refused the token. Make a new read-only token and paste it."}
     if answer.status_code != 200:

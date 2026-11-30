@@ -780,8 +780,11 @@ begin
       'Your router still has this copy''s key line';
     if CopyId <> '' then
       Note := Note + ' (it ends in firewalla-dashboard-shared-' + CopyId + ')';
-    Note := Note + '. It can only read the router through the read-only filter, but you may remove it: the README''s ' +
-      'section Removing It, step 3 (Remove Its Key From the Router), says how.';
+    Note := Note + '. It can only read the router through the read-only filter, and only from this PC''s address, ' +
+      'but you may remove it: the README''s section Removing It, step 3 (Remove Its Key From the Router), says how ' +
+      '(github.com/eibensl/firewalla-dashboard).' + #13#10#13#10 +
+      'The read-only filter on the router stays too. Leave it there if another copy of the dashboard, for example ' +
+      'on a NAS, still watches this router; the same README section says how to remove it when none does.';
     if not DeleteHome then
       Note := Note + #13#10#13#10 + 'This copy''s settings, keys and history are kept in ' + HomeDir +
         '. A new install uses them again; delete that folder to remove them.';
