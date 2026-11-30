@@ -6503,14 +6503,69 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <div class="sw-kind ${b.needed ? "warn" : "muted"}">${F.esc([b.site ? "this site's own" : "", b.kind].filter(Boolean).join(" · "))}</div>
                 <div class="sw-count">${F.count(b.n)} × <span class="muted">${b.how.join(" + ")}</span></div>
                 <div class="sw-at muted">+${swMinutes(Math.max(0, b.at))}</div>
-                <div class="sw-rule">${b.rules.length ? b.rules.map(swRule).join("<br>") : `<span class="muted">no rule named</span>`}</div>
+                <div class="sw-rule">${[...b.rules.map(swRule), ...(b.blocked_by || []).filter(x => !x.pid).map(x => bbCell(x, swPage?.test?.mac || swFilter().mac, b.domain))].join("<br>") || `<span class="muted">no rule named</span>`}</div>
                 <div class="sw-fix"><a class="btn small" href="${F.href(F.target("sitetest", { ...swFilter(), allow: b.domain, at: "sw-allow" }))}">How to allow</a></div>
             </div>`).join("");
+    }
+    // Check (owner, 30 Nov 2026, D-1209): will these clients reach these
+    // sites? Pick clients and groups (a group: each member), type up to 10
+    // sites, press Check: the server reads your rules, lists and settings
+    // in Firewalla's order and holds each answer against 30 days of history
+    // (traffic.py api_site_check). Nothing at Firewalla changes. Watch is
+    // the old Test Internet Access: what really happens while you use one client.
+    const SW_TABS = [["watch", "Watch"], ["check", "Check"]];
+    const swTabs = f => `<div class="lt-tabs sw-tabs">${SW_TABS.map(([id, label]) =>
+        `<a class="lt-tab${(f.tab === "check" ? "check" : "watch") === id ? " on" : ""}" href="${F.href(F.target("sitetest", id === "check" ? { tab: "check", ck: f.ck, cg: f.cg, cs: f.cs } : {}))}">${label}</a>`).join("")}</div>`;
+    const SC_WORD = { allowed: ["Allowed", "ok"], blocked: ["Blocked", "bad"], unclear: ["Unclear", "warn"] };
+    function scCell(s, row, c) {
+        const [word, tone] = SC_WORD[c.verdict] || SC_WORD.unclear;
+        const h = c.hist || {};
+        const hist = [h.allowed ? `reached ${F.dateTime(h.allowed)}` : "", h.blocked ? `blocked ${F.dateTime(h.blocked)}${h.blocked_by.length ? " (" + h.blocked_by.join(", ") + ")" : ""}` : ""]
+            .filter(Boolean).join(" · ") || `not tried in ${s.days} days`;
+        const tip = [c.text, ...(c.notes || []), c.disagree || "", `History: ${hist}.`,
+            c.others ? `${c.others} other client${c.others === 1 ? "" : "s"} reached this name.` : ""].filter(Boolean).join(" ");
+        const inner = `<span class="tf-res ${tone}">${word}</span>${c.seen ? ` <span class="small muted">(seen)</span>` : ""}${c.disagree ? ` <span class="warn" aria-label="The history disagrees">⚠</span>` : ""}
+            <div class="small">${F.esc(c.label || "")}</div><div class="small muted">${F.esc(hist)}</div>`;
+        return c.verdict !== "allowed" || c.disagree
+            ? `<a href="#" class="sc-cell" data-why-blocked="${F.esc(row.mac + "|" + c.site)}" data-tip="${F.esc(tip + " Click for Why Blocked.")}">${inner}</a>`
+            : `<span class="sc-cell" data-tip="${F.esc(tip)}">${inner}</span>`;
+    }
+    function swCheck(s, f) {
+        if (!s || !s.clients) return F.empty("Loading…");
+        const ck = new Set(String(f.ck || "").split(",").filter(Boolean)), cg = new Set(String(f.cg || "").split(",").filter(Boolean));
+        const groups = s.groups.map(g => `<label class="sc-opt"><input type="checkbox" data-sc="group" value="${F.esc(g.id)}"${cg.has(String(g.id)) ? " checked" : ""}>
+                ${hn(g.name)} <span class="small muted">${g.members}</span></label>`).join("");
+        const clients = s.clients.map(c => `<label class="sc-opt"><input type="checkbox" data-sc="client" value="${F.esc(c.mac)}"${ck.has(c.mac) ? " checked" : ""}>
+                ${F.esc(c.name)} <span class="small muted">${F.esc(c.groups.join(", "))}${c.online ? "" : " · offline"}</span></label>`).join("");
+        const sites = String(f.cs || "").split(",").filter(Boolean).join("\n");
+        const picks = `<section class="st-box sc-picks">
+                <div class="sc-col"><div class="cl-pop-title">Groups <span class="small muted">· each member is checked</span></div><div class="sc-list">${groups}</div></div>
+                <div class="sc-col"><div class="cl-pop-title">Clients</div><div class="sc-list">${clients}</div></div>
+                <div class="sc-col"><div class="cl-pop-title">Sites <span class="small muted">· up to ${s.max_sites}, one per line</span></div>
+                    <textarea data-sc="sites" rows="7" aria-label="Sites to check" placeholder="e.g. alexa.amazon.com&#10;foxnews.com" autocapitalize="off" spellcheck="false">${F.esc(sites)}</textarea>
+                    <div class="sc-go"><button type="button" class="btn primary" data-view-action="check">Check</button></div>
+                    <div class="small muted">Reads your rules, lists and settings; nothing at Firewalla changes. For what really happens, use Watch on one client.</div></div>
+            </section>`;
+        const results = (s.sections || []).map(sec => {
+            const head = s.sites.map(x => `<th>${F.esc(x)}${s.countries?.[x] ? ` <span class="small muted">${F.esc(s.countries[x])}</span>` : ""}</th>`).join("");
+            const sum = sec.summary.map(x => `<div class="small"><b>${F.esc(x.site)}:</b> ${[x.allowed ? `<span class="good">${F.count(x.allowed)} allowed</span>` : "",
+                x.blocked ? `<span class="bad">${F.count(x.blocked)} blocked</span>${x.blocked_names.length ? ` (${F.esc(x.blocked_names.join(", "))}${x.blocked > x.blocked_names.length ? " …" : ""})` : ""}` : "",
+                x.unclear ? `<span class="warn">${F.count(x.unclear)} unclear</span>` : ""].filter(Boolean).join(", ")}</div>`).join("");
+            const rows = sec.rows.map(r => `<tr><td data-sort="${F.esc(r.name.toLowerCase())}"><a href="#" data-client="${F.esc(r.mac)}">${F.esc(r.name)}</a>${r.online ? "" : ` <span class="small muted">offline</span>`}</td>
+                ${r.cells.map(c => `<td data-sort="${c.verdict}">${scCell(s, r, c)}</td>`).join("")}</tr>`).join("");
+            return `<section class="st-box"><div class="st-head"><h2>${sec.group ? hn(sec.group) : "Clients You Picked"} <span class="small muted">· ${F.count(sec.rows.length)} client${sec.rows.length === 1 ? "" : "s"}</span></h2></div>
+                ${sum}<div class="cl-scroll"><table class="cl-table tf-table sc-table"><thead><tr><th>Client</th>${head}</tr></thead><tbody>${rows}</tbody></table></div></section>`;
+        }).join("");
+        const none = (f.ck || f.cg) && f.cs ? "" : `<section class="st-box"><div class="muted lt-empty">Pick clients or groups, type the sites, and press Check.</div></section>`;
+        return `<div class="status-view sitetest-view">${swTabs(f)}${picks}${results || none}
+            ${s.cut ? `<div class="small warn">Only the first ${s.max_clients} clients are checked: pick fewer.</div>` : ""}
+            <section class="st-box small muted">Allowed or Blocked: a rule (or no rule) decides it for sure. Unclear: something that can't be read ahead could change it: a list Firewalla keeps (OISD), a category, a region before the site's address is known, Device Active Protect's learned list, Ad Block's lists. Then the last ${s.days} days decide when the client tried it lately <i>(seen)</i>. ⚠ = the history disagrees with the rules. Hover a cell for the whole answer; click a Blocked or Unclear one for Why Blocked: who reached it and how to remove the block.</section></div>`;
     }
     views.sitetest = {
         noFilterBar: true,
         source() {
             const f = swFilter();
+            if (f.tab === "check") return `/api/site-check?macs=${encodeURIComponent(f.ck || "")}&groups=${encodeURIComponent(f.cg || "")}&sites=${encodeURIComponent(f.cs || "")}`;
             const mac = f.mac;
             const q = [f.test ? `test=${encodeURIComponent(f.test)}` : "", mac ? `mac=${encodeURIComponent(mac)}` : ""].filter(Boolean).join("&");
             return "/api/site-test-page" + (q ? "?" + q : "");
@@ -6519,6 +6574,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         async onAction(action, value) {
             const f = swFilter();
             const go = filter => window.FirewallaDashboard.showPage(F.target("sitetest", filter), "replace");
+            if (action === "check") {
+                const ticked = kind => [...document.querySelectorAll(`[data-sc="${kind}"]:checked`)].map(x => x.value).join(",") || undefined;
+                const sites = (document.querySelector('[data-sc="sites"]')?.value || "").split(/[\s,]+/).map(x => x.trim()).filter(Boolean).join(",") || undefined;
+                if (!sites || !(ticked("client") || ticked("group"))) { say("Pick clients or groups and type at least one site."); return null; }
+                window.FirewallaDashboard.showPage(F.target("sitetest", { tab: "check", ck: ticked("client"), cg: ticked("group"), cs: sites }), "push");
+                return { ok: true };
+            }
             if (action === "start") {
                 const mac = f.mac || swPage?.device?.mac;
                 const typed = document.querySelector('[data-view-search="site"]')?.value;
@@ -6544,6 +6606,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         },
         render(data, ctx) {
             const s = ctx.source;
+            if ((ctx.filter || {}).tab === "check") return swCheck(s, ctx.filter || {});
             if (!s || !s.devices) return F.empty("Waiting for data…");
             swPage = s;
             const filter = ctx.filter || {};
@@ -6645,7 +6708,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const earlier = (s.tests || []).map(x => `<div class="sw-test${t && x.id === t.id ? " on" : ""}" data-busy-scope><a class="st-line" href="${F.href(F.target("sitetest", { test: x.id }))}"><span>${F.esc(x.site || "any site")}<br><span class="small muted">${F.esc(x.name || "")} · ${F.dateTime(x.start)}</span></span>
                     <span class="small ${x.running ? "warn" : x.blocked ? "bad" : "muted"}">${x.running ? "recording" : x.blocked === null ? "saving…" : `${x.blocked} blocked · ${swMinutes(x.seconds)}`}</span></a>
                     <button type="button" class="btn small subtle sw-del" data-view-action="delete" data-value="${F.esc(x.id)}" title="Delete this test" aria-label="Delete this test">✕</button></div>`).join("");
-            return `<div class="status-view sitetest-view">
+            return `<div class="status-view sitetest-view">${swTabs(filter)}
                 ${controls}
                 <div class="st-columns">
                     <div class="st-main">${body}</div>
@@ -6731,6 +6794,16 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     };
     const tfRule = (pid, name) => pid ? `<a href="#" data-rule="${F.esc(pid)}">${F.esc(tfRuleName(name))}</a>` : F.esc(name || "");
     const tfResult = kind => kind === "blocked" ? `<span class="tf-res bad">Blocked</span>` : `<span class="tf-res ok">Allowed</span>`;
+    // Blocked By (owner, 30 Nov 2026, D-1209): the server's one answer
+    // (traffic.py block_why) in every table. The label in the column, the
+    // whole answer on hover; an inferred answer is in italics ("(likely)").
+    const bbCell = (b, mac, dest) => !b ? "" : mac && dest && !String(mac).startsWith("IF:")
+        ? `<a href="#" class="bb${b.sure ? "" : " bb-guess"}" data-why-blocked="${F.esc(mac + "|" + dest)}" data-tip="${F.esc(b.text + " Click for who reached it and how to remove the block.")}">${F.esc(b.label)}</a>`
+        : `<span class="bb${b.sure ? "" : " bb-guess"}" data-tip="${F.esc(b.text)}">${F.esc(b.label)}</span>`;
+    const bbSort = b => F.esc(String(b?.label || "").toLowerCase());
+    // Result for a row whose Blocked By has its own column: an allowed row
+    // still names the rule that let it through.
+    const tfResultOnly = (kind, rule, pid) => `${tfResult(kind)}${kind !== "blocked" && rule ? ` <span class="small">${tfRule(pid, rule)}</span>` : ""}`;
     const tfDomain = name => name && name !== "--" ? ` <button type="button" class="tf-info" data-domain="${F.esc(name)}" title="About this site" aria-label="About ${F.esc(name)}">i</button>` : "";
     const tfPort = r => r.protocol === "DNS" || !r.port ? F.esc(r.protocol || "--") : `${F.esc(r.protocol)} ${F.esc(r.port)}`;
     const tfBytes = (down, up) => down === null && up === null ? "--" : `${F.bytes(down || 0)} / ${F.bytes(up || 0)}`;
@@ -6825,9 +6898,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     function tfRecords(p, f) {
         const rows = p.records || [];
         (window.FirewallaExports ||= {}).traffic = {
-            header: ["Time", "Client", "MAC", "Destination", "Who Runs It", "Country", "Protocol", "Port", "Way", "WAN", "Result", "Rule", "Tries", "Downloaded", "Uploaded"],
+            header: ["Time", "Client", "MAC", "Destination", "Who Runs It", "Country", "Protocol", "Port", "Way", "WAN", "Result", "Rule", "Blocked By", "Tries", "Downloaded", "Uploaded"],
             rows: rows.map(r => [new Date(r.at * 1000).toISOString(), r.device, r.mac, r.destination, [r.owner, r.what].filter(Boolean).join(" · "), r.country, r.protocol, r.port ?? "",
-                r.way === "in" ? "In" : "Out", r.wan, r.kind === "blocked" ? "Blocked" : "Allowed", tfRuleName(r.rule), r.count, r.down ?? "", r.up ?? ""]) };
+                r.way === "in" ? "In" : "Out", r.wan, r.kind === "blocked" ? "Blocked" : "Allowed", tfRuleName(r.rule), r.blocked_by?.label || "", r.count, r.down ?? "", r.up ?? ""]) };
         const pickValues = rows.filter(r => tfPickable(r.destination, r.mac)).map(r => r.mac + "|" + r.destination);
         const body = rows.map(r => `<tr${r.id === Number(f.related) ? ` class="on"` : ""}>${tfPickCell(r.destination, r.mac)}
                 <td class="da-dotcell" data-sort="${r.kind === "blocked" ? 1 : 0}">${daDot(1, r.kind === "blocked" ? 1 : 0)}</td>
@@ -6835,12 +6908,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <td data-sort="${F.esc(String(r.device || "").toLowerCase())}">${F.go(F.esc(r.device), tfGo({ ...f, mac: r.mac, device: undefined }))}</td>
                 <td class="tf-dest" data-sort="${F.esc(String(r.destination || "").toLowerCase())}">${F.go(F.esc(r.destination), tfGo({ ...f, destination: r.destination }))}${tfDomain(r.destination)} <span class="small muted">${F.esc(r.country)}</span>${r.owner || r.what ? `<div class="small muted">${F.esc([r.owner, r.what].filter(Boolean).join(" · "))}</div>` : ""}</td>
                 <td>${tfPort(r)}</td><td class="muted">${r.way === "in" ? "In" : "Out"}</td><td class="muted">${F.esc(r.wan || "--")}</td>
-                <td data-sort="${r.kind === "blocked" ? "blocked" : "allowed"} ${F.esc(tfRuleName(r.rule).toLowerCase())}">${tfResult(r.kind)} ${r.rule ? `<span class="small">${tfRule(r.rule_pid, r.rule)}</span>` : ""}</td>
+                <td data-sort="${r.kind === "blocked" ? "blocked" : "allowed"} ${F.esc(tfRuleName(r.rule).toLowerCase())}">${tfResultOnly(r.kind, r.rule, r.rule_pid)}</td>
+                <td data-sort="${bbSort(r.blocked_by)}">${bbCell(r.blocked_by, r.mac, r.destination)}</td>
                 <td class="num" data-sort="${r.kind === "blocked" ? r.count : (r.down || 0) + (r.up || 0)}">${r.kind === "blocked" ? `${F.count(r.count)} ${r.count === 1 ? "try" : "tries"}` : tfBytes(r.down, r.up)}</td>
                 <td class="num tf-btns" data-sort=""><a class="btn small" href="${F.href(F.target("activity", { mac: r.mac, pick: Math.floor(r.at) }))}" title="What the client was doing around this flow (Client Activity)">Activity</a>${tfHideBtn(r.destination, r.mac)}</td></tr>`).join("");
         return `<section class="st-box"><div class="st-head"><h2>Records <span class="small muted">· newest first · ${F.count(p.totals.records)} match${tfHiddenNote(p, "records")}</span></h2>
                 <span class="tf-head-btns">${tfPickBtn()}</span></div>
-            <div class="cl-scroll tf-scroll" data-keep-scroll="traffic-records"><table class="cl-table tf-table" data-export="traffic"><thead><tr>${tfPickHead(pickValues)}${DA_DOT_TH}<th>Time</th><th>Client</th><th>Destination</th><th>Port</th><th>Way</th><th>WAN</th><th>Result</th><th class="num">↓ / ↑</th><th></th></tr></thead><tbody>${body}</tbody></table>
+            <div class="cl-scroll tf-scroll" data-keep-scroll="traffic-records"><table class="cl-table tf-table" data-export="traffic"><thead><tr>${tfPickHead(pickValues)}${DA_DOT_TH}<th>Time</th><th>Client</th><th>Destination</th><th>Port</th><th>Way</th><th>WAN</th><th>Result</th><th>Blocked By</th><th class="num">↓ / ↑</th><th></th></tr></thead><tbody>${body}</tbody></table>
             ${rows.length ? "" : `<div class="muted lt-empty">No records match.</div>`}</div>
             <div class="small muted lt-note">The newest 500 that match · Way: Out = your client started it, In = the internet reached for your WAN · <strong>Activity</strong> opens what the client was doing around that flow · ⓘ tells you about a site · tick rows (or the box at the top for all) and <strong>Hide Selected</strong> to hide them at once · Export saves these rows.</div></section>`;
     }
@@ -7171,7 +7245,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <div class="small muted">${F.esc([g.picked ? "the lead" : "", g.owner, g.what, key === "background" ? (g.every ? `about every ${F.duration(g.every)}` : "") : g.timing].filter(Boolean).join(" · "))}</div></td>
                 <td class="num"${grp} data-sort="${g.records}">${F.count(g.records)}${g.kind === "blocked" && g.tries > g.records ? ` <span class="small muted">(${F.count(g.tries)} tries)</span>` : ""}</td>
                 <td class="tf-time"${grp} data-sort="${g.first}">${tfClock(g.first)}${g.last - g.first >= 1 ? " to " + tfClock(g.last).replace(/^\d+\/\d+ /, "") : ""}</td>
-                <td${grp}>${tfResult(g.kind)} ${g.rule ? `<span class="small">${tfRule(g.rule_pid, g.rule)}</span>` : ""}</td>
+                <td${grp}>${tfResultOnly(g.kind, g.rule, g.rule_pid)}</td>
+                <td${grp} data-sort="${bbSort(g.blocked_by)}">${bbCell(g.blocked_by, r.mac, g.destination)}</td>
                 <td class="num"${grp} data-sort="${g.kind === "blocked" ? "" : (g.down || 0) + (g.up || 0)}">${g.kind === "blocked" ? "--" : tfBytes(g.down, g.up)}</td></tr>`;
     }
     function daConnections(r) {
@@ -7182,7 +7257,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const parts = keys.map(k => `<span><i class="tf-dot" style="--c:${DA_GROUPS[k][1]}"></i> ${DA_GROUPS[k][0]} ${F.count(r.groups[k].length)}</span>`).join("");
         return `<section class="st-box tf-group"><div class="st-head"><h2>Connections In It <span class="small muted">· ${count} destination${count === 1 ? "" : "s"}${r.service ? " · " + F.esc(r.service) : ""}</span></h2><span class="small muted tf-legend">${parts}</span></div>
             <div class="small muted">Hover over a part for what it means. If something didn't work, look at the Main Service's blocked rows, then Blocked.</div>
-            <div class="ob-table da-rows5" data-keep-scroll="da-conns"><table class="cl-table tf-table da-table"><thead><tr>${DA_DOT_TH}<th>Part</th><th>Destination</th><th class="num">Records</th><th>When</th><th>Result</th><th class="num">↓ / ↑</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+            <div class="ob-table da-rows5" data-keep-scroll="da-conns"><table class="cl-table tf-table da-table"><thead><tr>${DA_DOT_TH}<th>Part</th><th>Destination</th><th class="num">Records</th><th>When</th><th>Result</th><th>Blocked By</th><th class="num">↓ / ↑</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
     }
     function daBackground(r) {
         const items = (r.groups || {}).background || [];
@@ -7190,7 +7265,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const [title, color] = DA_GROUPS.background;
         const sum = items.reduce((n, g) => n + g.records, 0);
         return `<details class="st-box tf-group"><summary class="st-head"><h2><i class="tf-dot" style="--c:${color}"></i> ${title} <span class="small muted">· ${items.length} destination${items.length === 1 ? "" : "s"} · ${F.count(sum)} record${sum === 1 ? "" : "s"}</span></h2><span class="small muted">Show ▾</span></summary>
-            <div class="small muted">${DA_WHY.background}</div><div class="ob-table"><table class="cl-table tf-table da-table"><thead><tr>${DA_DOT_TH}<th>Destination</th><th class="num">Records</th><th>When</th><th>Result</th><th class="num">↓ / ↑</th></tr></thead><tbody>${items.map(g => daGroupRow(r, "background", g, false)).join("")}</tbody></table></div></details>`;
+            <div class="small muted">${DA_WHY.background}</div><div class="ob-table"><table class="cl-table tf-table da-table"><thead><tr>${DA_DOT_TH}<th>Destination</th><th class="num">Records</th><th>When</th><th>Result</th><th>Blocked By</th><th class="num">↓ / ↑</th></tr></thead><tbody>${items.map(g => daGroupRow(r, "background", g, false)).join("")}</tbody></table></div></details>`;
     }
     function daSelected(p, sel) {
         if (!sel) return `<section class="st-box"><div class="muted">No activity in this period${p.totals?.records ? " matches the Show choice" : ""}.</div></section>`;
@@ -7207,7 +7282,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             : `<div class="small muted">The only time in the period it did this.</div>`) : "";
         const recs = (sel.records || []).map(r => `<tr><td class="da-dotcell">${daDot(1, r.kind === "blocked" ? 1 : 0)}</td><td class="tf-time" data-sort="${r.at || 0}">${tfClock(r.at)}</td><td class="tf-dest">${F.esc(r.destination)}${tfDomain(r.destination)}</td>
                 <td>${F.esc(r.protocol === "DNS" || !r.port ? r.protocol || "" : `${r.protocol} ${r.port}`)}</td>
-                <td>${tfResult(r.kind)} ${r.kind === "blocked" && r.rule ? `<span class="small">${tfRule(r.rule_pid, r.rule)}</span>` : ""}</td>
+                <td>${tfResult(r.kind)}</td>
+                <td data-sort="${bbSort(r.blocked_by)}">${bbCell(r.blocked_by, sel.mac, r.destination)}</td>
                 <td class="num" data-sort="${r.kind === "blocked" ? r.count || 1 : (r.down || 0) + (r.up || 0)}">${r.kind === "blocked" ? (r.count > 1 ? `${F.count(r.count)} tries` : "1 try") : tfBytes(r.down, r.up)}</td></tr>`).join("");
         // The activity's numbers, small, in the middle of the card's top row
         // (owner, 20 Nov 2026): its destination over the last 24 hours (the
@@ -7229,7 +7305,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             </section>
             ${daConnections(sel)}
             ${recs ? `<details class="st-box tf-group"><summary class="st-head"><h2>The Records <span class="small muted">· ${F.count(sel.records_count || sel.records.length)} in time order</span></h2><span class="small muted">Show ▾</span></summary>
-                <div class="ob-table"><table class="cl-table tf-table da-table"><thead><tr>${DA_DOT_TH}<th>Time</th><th>Destination</th><th>Port</th><th>Result</th><th class="num">↓ / ↑</th></tr></thead><tbody>${recs}</tbody></table></div></details>` : ""}
+                <div class="ob-table"><table class="cl-table tf-table da-table"><thead><tr>${DA_DOT_TH}<th>Time</th><th>Destination</th><th>Port</th><th>Result</th><th>Blocked By</th><th class="num">↓ / ↑</th></tr></thead><tbody>${recs}</tbody></table></div></details>` : ""}
             ${daBackground(sel)}`;
     }
     function daMain(p, f) {
@@ -9167,7 +9243,9 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                     : byPill((r.by_parts || [])[0] || { by: r.by })}
                 ${!r.rules.length ? "" : r.rules.length > 3 ? `<div class="small muted" title="${F.esc(r.rules.map(x => x.pid ? "#" + x.pid : x.text).join(", "))}">${F.count(r.rules.length)} rules, one per client</div>`
                     : `<div class="small">${r.rules.map(x => /\(since removed\)$/.test(x.text) ? `<span class="muted">rule #${F.esc(x.pid || "")}, since removed</span>`
-                        : x.pid ? `<a class="rule-link" href="#" data-rule="${F.esc(x.pid)}" title="Show this rule">#${F.esc(x.pid)} ${F.esc(x.text)}</a>` : F.esc(x.text)).join("<br>")}</div>`}`;
+                        : x.pid ? `<a class="rule-link" href="#" data-rule="${F.esc(x.pid)}" title="Show this rule">#${F.esc(x.pid)} ${F.esc(x.text)}</a>`
+                        : blocked && r.devices?.[0] ? `<a href="#" class="bb bb-guess" data-why-blocked="${F.esc(r.devices[0].mac + "|" + r.dest)}" data-tip="${F.esc(`Click for why it was blocked for ${r.devices[0].name}, who reached it and how to remove the block`)}">${F.esc(x.text)}</a>`
+                        : F.esc(x.text)).join("<br>")}</div>`}`;
             // Its List (D-1197): the line of its list that lets a destination through today, or that none does.
             // How past connections got through (No Rule, a rule since removed) is history: in the hover.
             const was = r => (r.by_parts || []).map(x => `${PT_BY[x.by][0]}${x.past ? " (its rule is off or gone now)" : ""}, ${F.count(x.clients)} client${x.clients === 1 ? "" : "s"}`).join("; ");

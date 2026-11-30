@@ -1971,6 +1971,21 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 .tf-res { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 9px; }
 .tf-res.ok { background: var(--info-bg); color: var(--info-text); }
 .tf-res.bad { background: var(--bad-bg); color: var(--bad-text); }
+.tf-res.warn { background: var(--warn-bg, rgba(214, 160, 40, .18)); color: var(--warn-text, #d8a63a); }
+/* Blocked By (D-1209): an inferred answer in italics; Why Blocked's ways; the Check tab */
+.bb-guess { font-style: italic; }
+a.bb { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+.bb-fix { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+.bb-fix ol { margin: 4px 0 4px 18px; padding: 0; }
+.sw-tabs { margin-bottom: 10px; align-self: flex-start; }
+.sc-picks { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 14px; }
+.sc-list { max-height: 260px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+.sc-opt { display: block; padding: 2px 0; white-space: nowrap; }
+.sc-col textarea { width: 100%; box-sizing: border-box; font-family: var(--mono); }
+.sc-go { margin: 6px 0; }
+a.sc-cell { color: inherit; text-decoration: none; display: block; }
+a.sc-cell:hover .tf-res { outline: 1px solid currentColor; }
+@media (max-width: 900px) { .sc-picks { grid-template-columns: 1fr; } }
 a.go.bad { color: var(--bad-text); }
 .tf-info { font: inherit; font-size: 11px; font-weight: 700; width: 18px; height: 18px; padding: 0; border-radius: 50%; border: 1px solid var(--line-strong); background: var(--raised); color: var(--muted); cursor: pointer; vertical-align: 1px; }
 .tf-info:hover { color: var(--text); border-color: var(--accent); }

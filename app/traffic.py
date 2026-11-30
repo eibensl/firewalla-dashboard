@@ -38,7 +38,8 @@ from status import (
     api_status_page, wan_peaks_summary, wan_uptime_summary,
 )
 from access import (
-    access_covers, access_local_rules, access_peer_sides, access_rule_text, access_sides, howto_app, howto_fit, howto_group_list_prefix, howto_list_number,
+    access_covers, access_is_gear, access_local_rules, access_paused, access_peer_sides, access_rule_level, access_rule_port_covers,
+    access_rule_text, access_sides, howto_app, howto_fit, howto_group_list_prefix, howto_list_number,
     howto_reserved, howto_seen, howto_short_name,
 )
 from connections import connections_details, connections_guess, details_load
@@ -968,8 +969,10 @@ def api_client(mac: str):
     since = int((now - 86400) // 3600 * 3600)
     flush_internet_traffic()
     with internet_traffic_connection() as connection:
-        blocked = connection.execute("""SELECT COALESCE(SUM(COALESCE(starts, flows)), 0) FROM internet_traffic_hourly
-            WHERE hour >= ? AND device_mac = ? AND outcome = 'blocked'""", (since, mac)).fetchone()[0]
+        by_rule = connection.execute("""SELECT rule, COALESCE(SUM(COALESCE(starts, flows)), 0) FROM internet_traffic_hourly
+            WHERE hour >= ? AND device_mac = ? AND outcome = 'blocked' GROUP BY rule""", (since, mac)).fetchall()
+    blocked = sum(n for _, n in by_rule)
+    blocked_why = block_why_tally((block_why_total(rule, mac), n) for rule, n in by_rule)
     flush_local_traffic()
     with local_traffic_connection() as connection:
         rows = connection.execute("""
@@ -998,7 +1001,7 @@ def api_client(mac: str):
         "wifi": (state.get("wifi_stations") or {}).get(mac), "wired": (state.get("wired_clients") or {}).get(mac),
         "groups": group_info, "dap": dap, "rules": rules[:20],
         "usage_24h": {"down": usage.get("download_bytes") or 0, "up": usage.get("upload_bytes") or 0},
-        "blocked_24h": blocked,
+        "blocked_24h": blocked, "blocked_why": blocked_why,
         "local": [{"mac": m, "name": recent_flow_device_name(m if ":" in m else "", m), "flows": f, "blocked": bool(b)} for m, f, b in local],
         "outbound": outbound, "alarms": alarms,
     }
@@ -1890,13 +1893,16 @@ def site_test_results(test, now):
         if not (destination.replace(".", "").isdigit() or ":" in destination):
             named += 1
         try:
-            category = str(json.loads(payload).get("category") or "").lower()
+            record = json.loads(payload)
         except Exception:
-            category = ""
+            record = {}
+        category = str(record.get("category") or "").lower()
         if category:
             categories[destination] = category
         if kind == "blocked":
-            b = blocked.setdefault(destination, {"domain": destination, "n": 0, "how": set(), "first": at, "rules": {}})
+            b = blocked.setdefault(destination, {"domain": destination, "n": 0, "how": set(), "first": at, "rules": {}, "why": {}})
+            why = block_why(pid, record.get("blocked_type"), category, test["mac"])
+            b["why"].setdefault(why["label"], why)
             b["n"] += count
             b["how"].add("DNS" if protocol == "DNS" else "connection")
             b["first"] = min(b["first"], at)
@@ -1921,7 +1927,7 @@ def site_test_results(test, now):
         is_site = related or (not info["background"] and (steady == 0 or b["n"] >= 3 * steady))
         row = {"domain": b["domain"], "n": b["n"], "how": sorted(b["how"]), "at": round(b["first"] - start),
                "before": before[b["domain"]], "kind": info["kind"], "needed": info["needed"] or (related and not info["kind"]), "site": related,
-               "rules": [r for r in b["rules"].values() if r]}
+               "rules": [r for r in b["rules"].values() if r], "blocked_by": list(b["why"].values())}
         (for_site if is_site else background).append(row)
     for_site.sort(key=lambda r: (not r["site"], not r["needed"], r["at"]))
     background.sort(key=lambda r: -r["n"])
@@ -2584,6 +2590,473 @@ def traffic_where(f, start, end):
     return " WHERE " + " AND ".join(where), p
 
 
+# ============================================================
+# BLOCKED BY (owner, 30 Nov 2026, D-1209): one answer to "what blocked
+# this?" for every page, worked out here only, so no two pages disagree.
+# Read from what the router puts on a blocked record: the rule's number
+# (pid), else how it was blocked (bType: "dns" = the name was refused,
+# "ip" = the connection was dropped) and Firewalla's category of the name.
+#   rule       one of your rules
+#   firewalla  Firewalla's own: Region Blocking, Advanced Threat Filtering,
+#              Content Filtering, or a list Firewalla keeps (OISD, DoH)
+#   dap        Device Active Protect
+#   alarm      a rule Active Protect made from an alarm (nothing beats it)
+#   removed    a rule number that is no longer on the router
+#   adblock    a refused name with no rule while Ad Block covers the
+#              client: inferred, the router names no rule for Ad Block
+#   dns / ip   no rule given and nothing explains it
+#   scan       the internet reaching your WAN: the default inbound block
+# sure: the router named it; an inferred answer says "(likely)".
+# ============================================================
+BLOCK_FEATURES = {"region_blocking": "Region Blocking", "advanced_threat_filtering": "Advanced Threat Filtering",
+                  "family": "Content Filtering", "firewall": "Firewalla"}
+
+
+def block_adblock_covers(mac):
+    """Ad Block covers a client when its engine runs and it is on for the
+    box, one of the client's groups or the client. Its Apply To exclusions
+    aren't in the router's data (router.py, FEATURE SETTINGS); a client's
+    own "off" means "not set on it", so only an "on" counts."""
+    fs = feature_settings
+    box = fs.get("box") or {}
+    if not (box.get("running") or {}).get("adblock"):
+        return False
+    mac = str(mac or "").upper()
+    groups = [str(g.get("id")) for g in (state.get("groups") or {}).get("groups") or []
+              if mac in {str(m).upper() for m in g.get("members") or []}]
+    return bool(box.get("adblock") or ((fs.get("devices") or {}).get(mac) or {}).get("adblock")
+                or any(((fs.get("groups") or {}).get(g) or {}).get("adblock") for g in groups))
+
+
+def block_answer(kind, label, text, sure=True, pid=None, rule=None):
+    return {"kind": kind, "label": label, "text": text, "sure": sure, "pid": pid,
+            "on": (rule or {}).get("applies_on") or None, "matching": (rule or {}).get("matching") or None}
+
+
+def block_why(pid=None, btype=None, category=None, mac=None):
+    """What blocked a record: {kind, label (short, for a column), text (the
+    whole answer, for a hover), sure, pid, on, matching}."""
+    mac = str(mac or "").upper()
+    if mac.startswith("IF:"):
+        return block_answer("scan", "Default inbound block",
+                            "The internet reaching for your WAN: Firewalla blocks what no port forward lets in.")
+    pid = str(pid or "").strip()
+    if pid:
+        r = policy_rule_for_pid(pid)
+        if not r:
+            return block_answer("removed", f"#{pid} (since removed)", f"Rule #{pid}, which is no longer on the router, blocked it then.", pid=pid)
+        name, target, purpose = access_rule_text(r), str(r.get("target") or ""), r.get("purpose")
+        if purpose == "dap":
+            return block_answer("dap", "Device Active Protect",
+                                "Device Active Protect: the site isn't on what it learned this client needs.", pid=pid, rule=r)
+        if r.get("aid"):
+            return block_answer("alarm", f"#{pid} {name}", f"Rule #{pid} {name}, made by Active Protect from an alarm. "
+                                "An Allow rule does not beat it: only deleting the rule does.", pid=pid, rule=r)
+        feature = (BLOCK_FEATURES.get(purpose) or ("Region Blocking" if r.get("type") == "country" else "")
+                   or ("Advanced Threat Filtering" if target in OUTBOUND_THREAT_LISTS else "")
+                   or ("a list Firewalla keeps" if target in OUTBOUND_NOISE_LISTS else ""))
+        if feature or (r.get("type") == "category" and r.get("action") == "block"):
+            return block_answer("firewalla", f"#{pid} {name}", f"{feature or 'A Firewalla category'}: rule #{pid} {name}.", pid=pid, rule=r)
+        return block_answer("rule", f"#{pid} {name}", f"Your rule #{pid} {name}.", pid=pid, rule=r)
+    how = str(btype or "").lower()
+    if how == "dns" and block_adblock_covers(mac):
+        return block_answer("adblock", "Ad Block (likely)",
+                            "Ad Block (likely): the name was refused with no rule named"
+                            + (", and Firewalla files it under ads." if str(category or "").lower() == "ad" else ", and Ad Block covers this client."),
+                            sure=False)
+    if how == "dns":
+        return block_answer("dns", "Name refused, no rule given", "The name was refused and the router named no rule.", sure=False)
+    if how == "ip":
+        return block_answer("ip", "Address blocked, no rule given", "The connection was dropped and the router named no rule.", sure=False)
+    return block_answer("unknown", "Not known", "The router named no rule and no kind of block.", sure=False)
+
+
+def block_why_total(rule, mac):
+    """Blocked By for a traffic totals row (rule = "rule:<pid>", "type:<how>"
+    or ""): the totals keep no category."""
+    kind, _, value = str(rule or "").partition(":")
+    return block_why(value if kind == "rule" else None, value if kind == "type" else None, None, mac)
+
+
+def block_why_tally(pairs, limit=6):
+    """[(answer, tries)] -> one entry per answer with its tries, most first."""
+    out = {}
+    for why, n in pairs:
+        e = out.setdefault(why["label"], {**why, "n": 0})
+        e["n"] += int(n or 0)
+    return sorted(out.values(), key=lambda e: -e["n"])[:limit]
+
+
+def block_why_records(connection, where, params, limit=6):
+    """Blocked By of the flow history's blocked records that match, tallied."""
+    rows = connection.execute(f"""SELECT device_mac, policy_pid, json_extract(payload_json, '$.blocked_type'),
+            json_extract(payload_json, '$.category'), SUM(count) FROM flow_records WHERE kind = 'blocked' AND {where}
+            GROUP BY 1, 2, 3, 4""", params).fetchall()
+    return block_why_tally(((block_why(pid, how, category, mac), n) for mac, pid, how, category, n in rows), limit)
+
+
+# ------------------------------------------------
+# Why Blocked (owner, 30 Nov 2026, D-1209): one client and one destination.
+# What blocked it, who reached it (this client and the others, the name and
+# the names under its parent domain, 30 days of hourly totals), and only the
+# ways that remove that block (D-923), each with its own steps and what else
+# it changes. Firewalla's order (help center "Rules Logic"): a client or
+# group rule beats a network one, which beats an All Devices one; at the
+# same level Allow beats Block. An Allow beats Block rules and Ad Block, not
+# Content Filtering, Safe Search or a rule Active Protect made from an alarm.
+# ------------------------------------------------
+BLOCK_WHY_DAYS = 30
+
+
+def block_why_line(dest):
+    """The narrowest allow-list line that covers a name, and a wider one:
+    the exact name, then "*.<its registered domain>" unless that domain is a
+    shared cloud (D-1177: *.amazonaws.com is every AWS customer)."""
+    dest = str(dest or "").lower().strip(".")
+    reg = patterns_registered(dest)
+    wide = f"*.{reg}" if reg and reg not in PATTERNS_SHARED_CLOUDS and reg != dest else ""
+    return dest, wide
+
+
+def block_why_reach(mac, dest, now):
+    """Who reached the name, or a name under its parent domain, in 30 days:
+    [{mac, name, groups, seen: exact | parent, names, allowed (last), allowed_n,
+    allowed_by, blocked (last), blocked_n, blocked_by}], this client first."""
+    base = patterns_registered(dest) or dest
+    flush_internet_traffic()
+    with internet_traffic_connection() as connection:
+        rows = connection.execute("""SELECT device_mac, destination, outcome, rule, SUM(COALESCE(starts, flows)), MAX(last_ts)
+            FROM internet_traffic_hourly WHERE hour >= ? AND direction = 'out' AND (destination = ? OR destination = ? OR destination LIKE ?)
+            GROUP BY device_mac, destination, outcome, rule""", (now - BLOCK_WHY_DAYS * 86400, dest, base, "%." + base)).fetchall()
+    sides, groups = access_sides()
+    out = {}
+    for m, d, outcome, rule, n, last in rows:
+        key = (m, "exact" if d == dest else "parent")
+        e = out.setdefault(key, {"mac": m, "name": (sides.get(m) or {}).get("name") or recent_flow_device_name(m, m),
+                                 "groups": [groups[g]["name"] for g in (sides.get(m) or {}).get("groups") or [] if g in groups],
+                                 "seen": key[1], "names": set(), "allowed": 0, "allowed_n": 0, "allowed_by": {},
+                                 "blocked": 0, "blocked_n": 0, "blocked_by": {}})
+        e["names"].add(d)
+        way = "allowed" if outcome == "allowed" else "blocked"
+        e[way] = max(e[way], last or 0)
+        e[way + "_n"] += int(n or 0)
+        if way == "blocked":
+            why = block_why_total(rule, m)
+            e["blocked_by"][why["label"]] = why
+        elif str(rule).startswith("rule:"):
+            r = policy_rule_for_pid(rule[5:])
+            e["allowed_by"][rule[5:]] = f"#{rule[5:]} {access_rule_text(r)}" if r else f"#{rule[5:]} (since removed)"
+    result = []
+    for e in out.values():
+        e["names"] = sorted(e["names"])[:5]
+        e["allowed_by"] = list(e["allowed_by"].values())
+        e["blocked_by"] = list(e["blocked_by"].values())
+        result.append(e)
+    return sorted(result, key=lambda e: (e["mac"] != mac, e["seen"] != "exact", -max(e["allowed"], e["blocked"])))
+
+
+def block_why_own_list(mine):
+    """(group, list id) of the client's group whose own allow list an Allow
+    rule on that group already lets through, or None."""
+    rules = (state.get("policy_rules") or {}).get("rules") or []
+    for g in mine:
+        for lid in patterns_own_list_ids(g["name"]):
+            if any(r.get("action") == "allow" and r.get("disabled") is not True
+                   and (r.get("applies_on") or {}).get("kind") == "group" and str((r.get("applies_on") or {}).get("id")) == str(g["id"])
+                   and str((r.get("matching") or {}).get("id")) == lid for r in rules):
+                return g, lid
+    return None
+
+
+def block_why_fixes(why, side, groups, dest):
+    """The ways that remove this block for this client, best first:
+    [{title, steps, changes}]. side: access_sides' entry for the client."""
+    name, (exact, wide) = side["name"], block_why_line(dest)
+    mine = [groups[g] for g in side.get("groups") or [] if g in groups]
+    # A client in a group can't have rules of its own (Firewalla: a device
+    # joining a group loses its own rules): its group is where an Allow goes.
+    on_name = mine[0]["name"] if mine else name
+    on_what = f"group {on_name}" if mine else f"the client {name}"
+    kind, pid = why.get("kind"), why.get("pid")
+    rule = policy_rule_for_pid(pid) if pid else None
+    rule_text = f"#{pid} {access_rule_text(rule)}" if rule else ""
+    lines = exact + (f" (or {wide} for every server under {wide[2:]})" if wide else "")
+
+    def allow_fix(title=None, changes=None):
+        own = block_why_own_list(mine)
+        if own:
+            g, lid = own
+            lname = (msp["lists"].get(lid) or {}).get("name") or lid
+            return {"title": title or f"Allow it for {g['name']}",
+                    "steps": [f"Firewalla app › Target Lists › {lname} › Edit › add the line {lines} › Save. "
+                              f"Its Allow rule on {g['name']} already lets the list through."],
+                    "changes": changes or f"Every client in {g['name']} can reach it, not only {name}."}
+        return {"title": title or f"Allow it for {on_name}",
+                "steps": [f"Firewalla app › Rules › + › Allow · Matching: Domain {lines} · On: {on_what} · Save."],
+                "changes": changes or (f"Every client in {on_name} can reach it, not only {name}." if mine else f"Only {name}.")}
+
+    fixes = []
+    if kind == "alarm":
+        return [{"title": f"Delete rule {rule_text}", "steps": [f"Firewalla app › Rules › {rule_text} › Delete."],
+                 "changes": "Active Protect made it from an alarm, and nothing else beats it. If the alarm is right, keep the block."}]
+    if kind == "firewalla" and rule and rule.get("purpose") == "family":
+        return [{"title": "Turn that category off in Content Filtering",
+                 "steps": [f"Firewalla app › Content Filtering › turn off the category that {rule_text} blocks."],
+                 "changes": "An Allow rule does not beat Content Filtering. Turning the category off lets every client it covers reach those sites."}]
+    on = (rule or {}).get("applies_on") or {}
+    if kind in ("rule", "firewalla", "adblock", "dap"):
+        fixes.append(allow_fix())
+    if kind in ("rule", "firewalla") and rule:
+        if on.get("kind") == "all_devices":
+            others = sorted(g["name"] for g in groups.values() if g.get("members") and g["id"] not in (side.get("groups") or []))
+            fixes.append({"title": f"Leave {on_name} out of {rule_text}",
+                          "steps": ["Firewalla can't leave one group out of an All Devices rule. Make the same rule on each other group instead: "
+                                    f"{', '.join(others[:12])}{' and more' if len(others) > 12 else ''} "
+                                    "(Firewalla app › Rules › + › the same Block and Matching · On: the group › Save).",
+                                    f"Then Firewalla app › Rules › {rule_text} › Delete."],
+                          "changes": "Clients in no group, and new clients before they join a group, are no longer covered by it."})
+        elif on.get("kind") == "group" and str(on.get("id")) in (side.get("groups") or []):
+            g = groups.get(str(on.get("id"))) or {}
+            fixes.append({"title": f"Take {name} out of {g.get('name')}",
+                          "steps": [f"Firewalla app › Groups › {g.get('name')} › Edit › untick {name} › Save."],
+                          "changes": f"{name} also leaves every other rule of {g.get('name')}, its VqLAN and its Allowed Devices."})
+    if kind == "adblock":
+        fixes.append({"title": f"Leave {name} out of Ad Block",
+                      "steps": [f"Firewalla app › Ad Block › Apply To › Edit › leave {name} out › Save."],
+                      "changes": f"Ad Block stops filtering every ad and tracker for {name}, not only this site."})
+    if kind == "dap":
+        fixes.append({"title": f"Turn Device Active Protect off for {name}",
+                      "steps": [f"Firewalla app › Devices › {name} › Device Active Protect › off."],
+                      "changes": f"{name} can reach any site again unless another rule blocks it."})
+    if kind in ("rule", "firewalla") and rule:
+        fixes.append({"title": f"Turn {rule_text} off",
+                      "steps": [f"Firewalla app › Rules › {rule_text} › Pause (or Delete)."],
+                      "changes": f"It stops blocking for everything it is on: {on.get('label') or on.get('name') or 'its clients'}."})
+    return fixes
+
+
+@app.get("/api/why-blocked")
+def api_why_blocked(mac: str, dest: str):
+    mac, dest = str(mac or "").upper(), str(dest or "").strip().lower().rstrip(".")
+    sides, groups = access_sides()
+    side = sides.get(mac)
+    if not side or not dest:
+        return {"error": "Unknown client or destination"}
+    now = time.time()
+    with flow_history_reader() as connection:
+        last = connection.execute("""SELECT event_at, policy_pid, json_extract(payload_json, '$.blocked_type'), json_extract(payload_json, '$.category')
+            FROM flow_records WHERE kind = 'blocked' AND device_mac = ? AND (destination = ? OR remote_ip = ?)
+            ORDER BY event_at DESC LIMIT 1""", (mac, dest, dest)).fetchone()
+    reach = block_why_reach(mac, dest, now)
+    if last:
+        why, at = block_why(last[1], last[2], last[3], mac), last[0]
+    else:
+        mine = next((e for e in reach if e["mac"] == mac and e["seen"] == "exact" and e["blocked_by"]), None)
+        why, at = (mine["blocked_by"][0], mine["blocked"]) if mine else (None, None)
+    return {"mac": mac, "name": side["name"], "dest": dest, "base": patterns_registered(dest) or dest,
+            "groups": [groups[g]["name"] for g in side.get("groups") or [] if g in groups],
+            "why": why, "at": at, "days": BLOCK_WHY_DAYS, "reach": reach[:40],
+            "fixes": block_why_fixes(why, side, groups, dest) if why else []}
+
+
+# ------------------------------------------------
+# Check (owner, 30 Nov 2026, D-1209, step 5): will these clients reach these
+# sites? Read from your rules, lists and settings in Firewalla's order,
+# changing nothing; each answer is held against 30 days of history.
+#   Allowed / Blocked  a rule (or nothing) decides it for sure
+#   Unclear            something that can't be read ahead could change it:
+#                      a list Firewalla keeps (OISD), a category, a region
+#                      whose address isn't known yet, Device Active
+#                      Protect's learned list, Ad Block's lists
+# Order: a rule Active Protect made from an alarm first; then by tier (Device
+# Active Protect's rules come after yours) and level (client or group, then
+# network, then All Devices); at the same level Allow beats Block.
+# ------------------------------------------------
+SITE_CHECK_SITES = 10
+SITE_CHECK_CLIENTS = 80
+SITE_CHECK_RECENT = 7 * 86400
+
+
+def site_check_name(text):
+    """'https://www.foxnews.com/video' -> 'www.foxnews.com': the host as typed."""
+    t = str(text or "").strip().lower()
+    return re.sub(r"^[a-z]+://", "", t).split("/")[0].split("?")[0].split(":")[0].strip(".")
+
+
+def site_check_match(rule, site, country):
+    """Does a rule's Matching cover the site? "yes", "no" or "maybe"."""
+    m = rule.get("matching") or {}
+    kind, mid = m.get("kind"), str(m.get("id") or "").lower()
+    if kind in ("device_control", "internet"):
+        return "yes"
+    if kind == "domain":
+        mid = mid.lstrip("*.")
+        return "yes" if mid and (site == mid or site.endswith("." + mid)) else "no"
+    if kind == "target_list":
+        tl = msp["lists"].get(str(m.get("id") or "")) or {}
+        if not str(m.get("id") or "").startswith("TL-") or "targets" not in tl:
+            return "maybe"
+        lines = [str(t).split(",")[0].strip().lower() for t in tl.get("targets") or [] if str(t).strip() and not str(t).startswith("#")]
+        return "yes" if patterns_line_covers(site, lines) else "no"
+    if kind == "category":
+        return "maybe"
+    if kind == "country":
+        return ("yes" if mid.upper() == country else "no") if country else "maybe"
+    return "no"
+
+
+def site_check_cell(side, site, rules, reach, country, now, sides_all=None):
+    mac = side["mac"]
+    sides_all = sides_all or {mac: side}
+    paused = access_paused(side)
+    hist = reach.get((mac, "exact")) or {}
+    others = sum(1 for (m, seen), e in reach.items() if m != mac and seen == "exact" and e["allowed"])
+    cell = {"site": site, "notes": [], "others": others,
+            "hist": {"allowed": hist.get("allowed") or 0, "blocked": hist.get("blocked") or 0,
+                     "blocked_by": [b["label"] for b in hist.get("blocked_by") or []], "allowed_by": hist.get("allowed_by") or []}}
+    if paused:
+        cell.update(verdict="allowed", label="Not enforced", text=f"{paused}: Firewalla isn't enforcing rules for it.")
+        return cell
+    sure, maybe = [], []
+    for r in rules:
+        if r.get("disabled") is True or r.get("action") not in ("allow", "block") or r.get("purpose") == "ap_allow":
+            continue
+        if (r.get("direction") or "bidirection") == "inbound" or not access_covers(r.get("applies_on"), side):
+            continue
+        if r.get("remote_port") and not (access_rule_port_covers(r, ("tcp", 443)) or access_rule_port_covers(r, ("tcp", 80))):
+            continue
+        hit = site_check_match(r, site, country)
+        # A Block rule that can't be read ahead doesn't cover the site when a
+        # client it is also on reached the exact name lately, after the rule
+        # last changed (30 Nov 2026: Content Filtering's category and Region
+        # Blocking made nearly every cell Unclear).
+        if hit == "maybe" and r.get("action") == "block":
+            since = max(now - SITE_CHECK_RECENT, float(r.get("updated_at") or r.get("created_at") or 0))
+            if any(seen == "exact" and e["allowed"] > since and e["mac"] in sides_all and access_covers(r.get("applies_on"), sides_all[e["mac"]])
+                   for (m, seen), e in reach.items()):
+                hit = "no"
+        if hit == "no":
+            continue
+        rank = (-1, -1) if r.get("aid") and r.get("action") == "block" else (r.get("seq") if r.get("seq") is not None else 2, access_rule_level(r))
+        (sure if hit == "yes" else maybe).append((rank, r))
+    decided = None
+    if sure:
+        best = min(rank for rank, _ in sure)
+        at_best = [r for rank, r in sure if rank == best]
+        decided = (best, next((r for r in at_best if r.get("action") == "allow"), at_best[0]))
+    if decided:
+        best, r = decided
+        why = block_why(r.get("pid")) if r.get("action") == "block" else None
+        text = access_rule_text(r)
+        if r.get("action") == "allow":
+            cell.update(verdict="allowed", label=f"#{r.get('pid')} {text}", text=f"Allowed by your rule #{r.get('pid')} {text}.", pid=str(r.get("pid")))
+        else:
+            cell.update(verdict="blocked", label=why["label"], text=why["text"], pid=str(r.get("pid")), kind=why["kind"])
+        flip = [(rank, x) for rank, x in maybe if rank < best or (rank == best and r.get("action") == "block" and x.get("action") == "allow")]
+        flip = [(rank, x) for rank, x in flip if x.get("action") != r.get("action")]
+        if flip:
+            x = flip[0][1]
+            cell["notes"].append(f"Rule #{x.get('pid')} {access_rule_text(x)} comes first and may cover it (its list or category isn't known here).")
+            cell["verdict"] = "unclear"
+    else:
+        blocks = [(rank, x) for rank, x in maybe if x.get("action") == "block"]
+        cell.update(verdict="allowed", label="No rule blocks it", text="None of your rules or Firewalla's covers it.")
+        if blocks:
+            x = sorted(blocks, key=lambda b: b[0])[0][1]
+            w = block_why(x.get("pid"))
+            cell.update(verdict="unclear", label=f"May be {w['label']}", text=f"{w['text']} Its list, category or region can't be read ahead, so it may cover this site.",
+                        pid=str(x.get("pid")), kind=w["kind"])
+    # Ad Block refuses names on its own lists (not readable here). An Allow
+    # rule on the client or its group beats it; nothing else does.
+    allowed_by_rule = decided and decided[1].get("action") == "allow"
+    if cell["verdict"] != "blocked" and not allowed_by_rule and block_adblock_covers(mac):
+        if "ads" in dest_classify(site)["what"] or "analytics" in dest_classify(site)["what"]:
+            cell["notes"].append("Ad Block covers this client, and the name looks like an ad or tracker: Ad Block may refuse it.")
+            if cell["verdict"] == "allowed":
+                cell.update(verdict="unclear", label="May be Ad Block", text="Ad Block covers this client; its lists can't be read here.", kind="adblock")
+        else:
+            cell["notes"].append("Ad Block covers this client: if its lists hold this name, the name is refused.")
+    # The history decides what can't be read ahead, and flags an answer it contradicts.
+    last_blocked, last_allowed = cell["hist"]["blocked"], cell["hist"]["allowed"]
+    recent = max(last_blocked, last_allowed) >= now - SITE_CHECK_RECENT
+    if cell["verdict"] != "blocked" and not allowed_by_rule and not recent and block_adblock_covers(mac):
+        # Not tried by this client lately: other clients Ad Block refused it
+        # lately, and none reached it, so Ad Block's lists hold it.
+        refused = [e for (m, seen), e in reach.items() if m != mac and seen == "exact" and e["blocked"] >= now - SITE_CHECK_RECENT
+                   and any(b.get("kind") == "adblock" for b in e["blocked_by"])]
+        reached = [e for (m, seen), e in reach.items() if seen == "exact" and e["allowed"] >= now - SITE_CHECK_RECENT]
+        if refused and not reached:
+            cell.update(verdict="blocked", label="Ad Block (likely)", kind="adblock", seen=True,
+                        text=f"Ad Block (likely): it refused this name for {', '.join(e['name'] for e in refused[:3])} lately, and Ad Block covers this client too.")
+    if cell["verdict"] == "unclear" and recent:
+        if last_blocked > last_allowed:
+            label = (cell["hist"]["blocked_by"] or ["blocked"])[0]
+            cell.update(verdict="blocked", label=label, text=f"Its tries are blocked ({label}), last {datetime.fromtimestamp(last_blocked).strftime('%d %b %H:%M')}.",
+                        seen=True)
+        else:
+            cell.update(verdict="allowed", label="Reached lately", text=f"It reached it {datetime.fromtimestamp(last_allowed).strftime('%d %b %H:%M')}.", seen=True)
+    elif recent and cell["verdict"] == "allowed" and last_blocked > last_allowed:
+        cell["disagree"] = f"The history disagrees: its last try was blocked ({', '.join(cell['hist']['blocked_by']) or 'no rule named'}), {datetime.fromtimestamp(last_blocked).strftime('%d %b %H:%M')}."
+    elif recent and cell["verdict"] == "blocked" and last_allowed > last_blocked:
+        cell["disagree"] = f"The history disagrees: it got through {datetime.fromtimestamp(last_allowed).strftime('%d %b %H:%M')}."
+    return cell
+
+
+@app.get("/api/site-check")
+def api_site_check(macs: str = "", groups: str = "", sites: str = ""):
+    """The Check tab: the clients and groups to pick from, and the answer for
+    each picked client (a group: each member) and each site."""
+    sides, gmap = access_sides()
+    clients = sorted(({"mac": m, "name": s["name"], "online": s.get("online"),
+                       "groups": [gmap[g]["name"] for g in s.get("groups") or [] if g in gmap]}
+                      for m, s in sides.items() if not access_is_gear(s)), key=lambda c: c["name"].lower())
+    group_list = sorted(({"id": g["id"], "name": g["name"], "members": len(g.get("members") or [])} for g in gmap.values() if g.get("members")),
+                        key=lambda g: g["name"].lower())
+    picked_macs = [m for m in dict.fromkeys(x.strip().upper() for x in str(macs).split(",")) if m in sides]
+    picked_groups = [g for g in dict.fromkeys(x.strip() for x in str(groups).split(",")) if g in gmap]
+    names = [n for n in dict.fromkeys(site_check_name(x) for x in re.split(r"[\s,]+", str(sites))) if n][:SITE_CHECK_SITES]
+    out = {"clients": clients, "groups": group_list, "sites": names, "sections": [], "max_sites": SITE_CHECK_SITES, "max_clients": SITE_CHECK_CLIENTS,
+           "days": BLOCK_WHY_DAYS}
+    if not names or not (picked_macs or picked_groups):
+        return out
+    now = time.time()
+    rules = (state.get("policy_rules") or {}).get("rules") or []
+    reach, country = {}, {}
+    flush_internet_traffic()
+    with internet_traffic_connection() as connection:
+        for site in names:
+            got = connection.execute("""SELECT country FROM internet_traffic_hourly WHERE hour >= ? AND destination = ? AND country != ''
+                GROUP BY country ORDER BY SUM(flows) DESC LIMIT 1""", (now - BLOCK_WHY_DAYS * 86400, site)).fetchone()
+            country[site] = (got[0] if got else "").upper()
+    for site in names:
+        reach[site] = {(e["mac"], e["seen"]): e for e in block_why_reach("", site, now)}
+    sections, seen_macs = [], 0
+
+    def rows_for(macs_in):
+        nonlocal seen_macs
+        rows = []
+        for m in macs_in:
+            if m not in sides or seen_macs >= SITE_CHECK_CLIENTS:
+                continue
+            seen_macs += 1
+            rows.append({"mac": m, "name": sides[m]["name"], "online": sides[m].get("online"),
+                         "cells": [site_check_cell(sides[m], s, rules, reach[s], country[s], now, sides) for s in names]})
+        return sorted(rows, key=lambda r: r["name"].lower())
+
+    def summary(rows):
+        return [{"site": s, **{v: sum(1 for r in rows if r["cells"][i]["verdict"] == v) for v in ("allowed", "blocked", "unclear")},
+                 "blocked_names": [r["name"] for r in rows if r["cells"][i]["verdict"] == "blocked"][:5]} for i, s in enumerate(names)]
+
+    for gid in picked_groups:
+        rows = rows_for([str(m).upper() for m in gmap[gid].get("members") or []])
+        sections.append({"group": gmap[gid]["name"], "group_id": gid, "rows": rows, "summary": summary(rows)})
+    if picked_macs:
+        rows = rows_for(picked_macs)
+        sections.append({"group": None, "rows": rows, "summary": summary(rows)})
+    out.update(sections=sections, countries=country, cut=seen_macs >= SITE_CHECK_CLIENTS)
+    return out
+
+
 def traffic_record(row_id, at, payload):
     """One record for the page: what the Records table and Related show."""
     try:
@@ -2602,6 +3075,7 @@ def traffic_record(row_id, at, payload):
         "network": r.get("source_network") or "", "rule_pid": pid, "rule": rule, "count": int(r.get("count") or 1),
         "down": r.get("download_bytes"), "up": r.get("upload_bytes"), "category": r.get("category") or "",
         "duration": r.get("duration_seconds"),
+        "blocked_by": block_why(pid, r.get("blocked_type"), r.get("category"), mac) if r.get("kind") == "blocked" else None,
     }
 
 
@@ -2795,7 +3269,7 @@ def traffic_session_view(inside, picked, mac, start, end, widen, times, now):
                 c = dest_classify(r["destination"], r["ip"], r["category"], r["rule_pid"] if r["kind"] == "blocked" else None)
                 by[r["destination"]] = {
                     "destination": r["destination"], "records": 0, "blocked_records": 0, "tries": 0, "first": r["at"], "last": r["at"],
-                    "ports": set(), "kind": r["kind"], "rule": None, "rule_pid": None, "down": 0, "up": 0, "country": r["country"],
+                    "ports": set(), "kind": r["kind"], "rule": None, "rule_pid": None, "blocked_by": None, "down": 0, "up": 0, "country": r["country"],
                     "owner": c["owner"], "what": c["what"], "timing": r.get("timing") or "", "picked": False}
             g = by[r["destination"]]
             g["records"] += 1
@@ -2803,6 +3277,7 @@ def traffic_session_view(inside, picked, mac, start, end, widen, times, now):
                 # The dot: green all allowed, red all blocked, yellow both.
                 g["blocked_records"] += 1
                 g["rule"], g["rule_pid"] = g["rule"] or r["rule"], g["rule_pid"] or r["rule_pid"]
+                g["blocked_by"] = g["blocked_by"] or r.get("blocked_by")
             g["kind"] = "blocked" if g["blocked_records"] == g["records"] else "normal"
             g["tries"] += r["count"]
             g["first"], g["last"] = min(g["first"], r["at"]), max(g["last"], r["at"])
@@ -3768,6 +4243,7 @@ def api_domain(name: str):
                                    "AND (destination = ? OR remote_ip = ?) AND kind = 'blocked' AND policy_pid IS NOT NULL "
                                    "GROUP BY policy_pid ORDER BY n DESC LIMIT 4", (since, name, name)).fetchall()
         f = dest_flow_facts(connection, [name], " WHERE event_at >= ?", [since]).get(name) or {}
+        why = block_why_records(connection, "event_at >= ? AND (destination = ? OR remote_ip = ?)", (since, name, name))
     c = dest_classify(name, f.get("ip"), f.get("category"), f.get("pid"))
     loads = sorted(traffic_companions_of(base).items(), key=lambda x: -x[1])[:15]
     loaded_by = sorted(traffic_loaded_by(base).items(), key=lambda x: -x[1])[:15]
@@ -3778,7 +4254,7 @@ def api_domain(name: str):
         "country": total[8] or "", "totals": flow_metrics(total[:8]),
         "devices": [{"mac": m, "name": traffic_device_name(m, d, n), "count": int(c or 0), "blocked": int(b or 0)}
                     for m, d, n, c, b in devices],
-        "rules": [{"pid": p, "name": traffic_rule_name(p), "count": int(n or 0)} for p, n in rules],
+        "rules": [{"pid": p, "name": traffic_rule_name(p), "count": int(n or 0)} for p, n in rules], "why": why,
         "loads": [{"site": c, "share": s} for c, s in loads], "loaded_by": [{"site": c, "share": s} for c, s in loaded_by],
         "opened": round(traffic_companions["leads"].get(base, {}).get("n", 0)),
         "learning_since": traffic_companions.get("first") or None,
@@ -3862,14 +4338,17 @@ PATTERNS_DONE_KEEP_SECONDS = 30 * 86400
 patterns_lock = threading.RLock()   # (a mark is saved while the page's own build checks the changes in progress)
 
 
-def patterns_by(rule, rules):
+def patterns_by(rule, rules, mac=None):
     """(by, pid, text) for a totals row's rule value ("rule:<pid>",
-    "type:<how it was blocked>" or "")."""
+    "type:<how it was blocked>" or ""). A block with no rule number reads
+    as Blocked By says it (D-1209: "Ad Block (likely)", not "Firewalla, no
+    rule number (dns)"); the totals keep no category, so Ad Block is the
+    answer for a refused name whenever it covers the client."""
     kind, _, value = str(rule or "").partition(":")
     if kind == "dap":
         return "dap", None, "Device Active Protect: each client's learned list"
     if kind == "type":
-        return "firewalla", None, f"Firewalla, no rule number ({value})"
+        return "firewalla", None, block_why(None, value, None, mac)["label"]
     if kind != "rule" or not value:
         return "none", None, ""
     r = rules.get(value)
@@ -4702,7 +5181,7 @@ def patterns_page(gid, view, st):
             allowed_last[(mac, dest_key)] = max(allowed_last.get((mac, dest_key), 0), last_ts or 0)
         if outcome != wanted:
             continue
-        by, pid, text = patterns_by(rule, rules)
+        by, pid, text = patterns_by(rule, rules, mac)
         # One row per destination (owner, 23 Nov 2026, D-962), whatever let
         # it through or blocked it; each kind of rule is a part of the row.
         e = found.setdefault(dest_key, {"dest": dest_key, "ip": ip, "remembered": False, "ports": set(), "macs": {},

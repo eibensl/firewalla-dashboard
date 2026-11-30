@@ -1789,7 +1789,7 @@
     function popReopen() {
         popPending = false;
         const [kind, arg] = history.state?.pop || [];
-        const open = { client: openClientDialog, gear: openGearDialog, rule: openRuleDialog, group: openGroupDialog, domain: openDomainDialog }[kind];
+        const open = { client: openClientDialog, gear: openGearDialog, rule: openRuleDialog, group: openGroupDialog, domain: openDomainDialog, why: openWhyBlockedDialog }[kind];
         if (open) open(arg);
         else if ($("infoDialog").open) $("infoDialog").close();
     }
@@ -2002,7 +2002,7 @@
                 row("Device Active Protect", d.dap ? `<span class="good">on</span> <span class="small muted">only its learned destinations</span>` : "off"),
                 row("Rules for it", d.rules.length ? d.rules.map(r => `<a href="#" data-rule="${F.esc(r.pid)}">${F.esc(r.text)}</a> <span class="small muted">${F.esc(r.action || "")}</span>`).join("<br>") : `<span class="muted">none name it or its groups</span>`)])}
             ${box("Activity", [row("Internet data", `↓ ${F.bytes(d.usage_24h.down)} · ↑ ${F.bytes(d.usage_24h.up)} <span class="small muted">in the last 24 hours</span>`),
-                row("Blocked internet", `${F.count(d.blocked_24h)} attempts <span class="small muted">in the last 24 hours (ads, trackers, rules)</span>`),
+                row("Blocked internet", `<span${(d.blocked_why || []).length ? ` data-tip="${F.esc(whyTipHtml(d.blocked_why))}" data-tip-html` : ""}>${F.count(d.blocked_24h)} attempts</span> <span class="small muted">in the last 24 hours${(d.blocked_why || []).length ? ": " + F.esc(d.blocked_why.slice(0, 2).map(w => w.label).join(", ")) + (d.blocked_why.length > 2 ? " and more (hover)" : "") : ""}</span>`),
                 row("Local connections", d.local.length ? d.local.map(l => `${F.go(F.esc(l.name), F.target("devices", { mac: l.mac }))} <span class="small muted">${F.count(l.flows)} connection${l.flows === 1 ? "" : "s"}${l.blocked ? " · some blocked" : ""}</span>`).join("<br>") + `<br><span class="small muted">in the last 24 hours</span>` : `<span class="muted">none in the last 24 hours</span>`)])}
             ${box("Flags", [F.easy() ? "" : row("Outbound", d.outbound.length ? d.outbound.map(o => F.go(F.esc(o.title), F.target("outbound", { t: o.status === "needs_attention" ? "attention" : undefined }))).join("<br>") : `<span class="muted">nothing open</span>`),
                 row("Firewalla alarms", d.alarms.length ? d.alarms.slice(0, 5).map(a => `${F.esc(a.kind)} <span class="small muted">${F.dateTime(a.ts)} · ${F.esc(a.status)}</span>`).join("<br>") : `<span class="muted">none in 30 days</span>`)])}
@@ -2136,6 +2136,50 @@
             <div class="small muted">${F.go("Open on Rules", F.target("rules", { rule: r.pid }))} · to change it, use the Firewalla app or your MSP: the dashboard only reads.</div>`;
     }
 
+    // Blocked By as a hover (D-1209): each answer with its tries, most first.
+    const whyTipHtml = list => `<div class="tip-title">Blocked By</div><div class="tip-lines">${list.map(w =>
+        `<div>${F.esc(w.label)} <span class="muted">· ${F.count(w.n)} ${w.n === 1 ? "try" : "tries"}</span></div>`).join("")}</div>`;
+
+    // Why Blocked (owner, 30 Nov 2026, D-1209; data-why-blocked="<MAC>|<name>",
+    // any Blocked By label): what blocked it, who reached it in 30 days (this
+    // client and the others, the name and names under its parent domain),
+    // and the ways that remove the block, each with its steps and what else
+    // it changes.
+    async function openWhyBlockedDialog(arg) {
+        popRemember("why", arg);
+        const [mac, ...rest] = String(arg).split("|"), dest = rest.join("|");
+        $("infoTitle").textContent = "Why Blocked";
+        const d = await popRead(`/api/why-blocked?mac=${encodeURIComponent(mac)}&dest=${encodeURIComponent(dest)}`, "Could not load why it was blocked.");
+        if (!d) return;
+        const body = $("infoBody"), w = d.why;
+        const when = t => t ? F.dateTime(t) : "--";
+        const reach = (d.reach || []).map(e => `<tr${e.mac === d.mac ? ` class="on"` : ""}>
+                <td><a href="#" data-client="${F.esc(e.mac)}">${F.esc(e.name)}</a>${e.mac === d.mac ? ` <span class="small muted">(this client)</span>` : ""}</td>
+                <td>${e.groups.length ? e.groups.map(g => `<span data-hover-name="${F.esc(g)}">${F.esc(g)}</span>`).join(", ") : `<span class="muted">none</span>`}</td>
+                <td class="small">${e.seen === "exact" ? "this name" : `under ${F.esc(d.base)}`}${e.seen === "exact" ? "" : `<div class="muted">${F.esc(e.names.slice(0, 2).join(", "))}${e.names.length > 2 ? " …" : ""}</div>`}</td>
+                <td data-sort="${e.allowed || 0}">${e.allowed ? `<span class="ok">${when(e.allowed)}</span><div class="small muted">${F.count(e.allowed_n)} · ${F.esc(e.allowed_by.join(", ") || "no rule needed")}</div>` : `<span class="muted">never</span>`}</td>
+                <td data-sort="${e.blocked || 0}">${e.blocked ? `<span class="bad">${when(e.blocked)}</span><div class="small muted">${F.count(e.blocked_n)} · ${F.esc(e.blocked_by.map(b => b.label).join(", "))}</div>` : `<span class="muted">never</span>`}</td></tr>`).join("");
+        const reached = (d.reach || []).filter(e => e.allowed);
+        const read = !reached.length ? `No client reached ${F.esc(d.dest)} or a name under ${F.esc(d.base)} in ${d.days} days.`
+            : reached.some(e => e.mac === d.mac && e.seen === "exact") ? `${F.esc(d.name)} itself reached this name in the last ${d.days} days: look at what changed since (Last Allowed).`
+            : reached.some(e => e.seen === "exact") ? `Other clients reach this name: the block is ${F.esc(d.name)}'s (or its group's), not everyone's.`
+            : `Clients reach other names under ${F.esc(d.base)}, not this one.`;
+        const fixes = (d.fixes || []).map((x, i) => `<div class="bb-fix"><div><strong>${i + 1}. ${F.esc(x.title)}</strong></div>
+                <ol class="small">${x.steps.map(s => `<li>${F.esc(s)}</li>`).join("")}</ol>
+                <div class="small muted">What else this changes: ${F.esc(x.changes)}</div></div>`).join("");
+        body.innerHTML = `<table class="rule-entries"><tbody>
+                <tr><td class="muted">Destination</td><td>${F.esc(d.dest)} <a href="#" data-domain="${F.esc(d.dest)}">ⓘ</a></td></tr>
+                <tr><td class="muted">Client</td><td><a href="#" data-client="${F.esc(d.mac)}">${F.esc(d.name)}</a>${d.groups.length ? ` <span class="small muted">in ${d.groups.map(g => `<span data-hover-name="${F.esc(g)}">${F.esc(g)}</span>`).join(", ")}</span>` : ""}</td></tr>
+                <tr><td class="muted">Blocked By</td><td>${w ? `${w.pid ? `<a href="#" data-rule="${F.esc(w.pid)}">${F.esc(w.label)}</a>` : `<span${w.sure ? "" : ` class="bb-guess"`}>${F.esc(w.label)}</span>`}<div class="small muted">${F.esc(w.text)}${d.at ? ` Last blocked ${when(d.at)}.` : ""}</div>` : `<span class="muted">No block of this name for this client in ${d.days} days.</span>`}</td></tr>
+            </tbody></table>
+            <div class="cl-pop-title">Who Reached It <span class="small muted">· last ${d.days} days</span></div>
+            <div class="small">${read}</div>
+            ${reach ? `<table class="cl-table tf-table"><thead><tr><th>Client</th><th>Group</th><th>Name</th><th>Last Allowed</th><th>Last Blocked</th></tr></thead><tbody>${reach}</tbody></table>` : ""}
+            <div class="cl-pop-title">Ways to Remove It</div>
+            ${fixes || `<div class="small muted">${w ? "No sure way: the router named nothing that blocked it. Watch it on Test Internet Access to see what happens." : "Nothing to remove."}</div>`}
+            <div class="small muted">Only the ways that work for this kind of block are listed, best first. Firewalla's order: a client or group rule comes before a network rule, which comes before an All Devices rule; at the same level Allow beats Block.</div>`;
+    }
+
     // A site (data-domain="<name>", the ⓘ next to a destination): what it is,
     // who used it in 24 hours, the rules that blocked it, and the sites it
     // usually loads with (learned by the Traffic page from every device).
@@ -2160,7 +2204,7 @@
                 <tr><td class="muted">Last 24 Hours</td><td>${F.count(t.normal_count || 0)} allowed · <span class="${t.blocked_count ? "bad" : ""}">${F.count(t.blocked_count || 0)} blocked attempts</span> · ${F.bytes(t.download_bytes || 0)} down · ${F.bytes(t.upload_bytes || 0)} up</td></tr></tbody></table>
             <div class="cl-pop">
                 <div><div class="cl-pop-title">Clients That Used It</div>${list((d.devices || []).map(v => `<span>${String(v.mac || "").startsWith("IF:") ? F.esc(v.name) : `<a href="#" data-client="${F.esc(v.mac)}">${F.esc(v.name)}</a>`}</span><span class="muted">${F.count(v.count)}${v.blocked ? ` · ${F.count(v.blocked)} blocked` : ""}</span>`), "None in 24 hours.")}</div>
-                <div><div class="cl-pop-title">Blocked By</div>${list((d.rules || []).map(r => `<a href="#" data-rule="${F.esc(r.pid)}">${F.esc(r.name)}</a><span class="muted">${F.count(r.count)}</span>`), "No rule blocked it in 24 hours.")}</div>
+                <div><div class="cl-pop-title">Blocked By</div>${list((d.why || []).map(w => `<span data-tip="${F.esc(w.text)}">${w.pid ? `<a href="#" data-rule="${F.esc(w.pid)}">${F.esc(w.label)}</a>` : `<span${w.sure ? "" : ` class="bb-guess"`}>${F.esc(w.label)}</span>`}</span><span class="muted">${F.count(w.n)}</span>`), "Nothing blocked it in 24 hours.")}</div>
                 <div><div class="cl-pop-title">Usually Loads</div>${list((d.loads || []).map(site), d.opened ? "Nothing reliably loads with it yet." : "Not opened as a site of its own yet.")}</div>
                 <div><div class="cl-pop-title">Usually Loaded By</div>${list((d.loaded_by || []).map(site), "No site is known to pull it in.")}</div>
             </div>
@@ -2279,10 +2323,10 @@
         // in the same popup; any other link (a page) closes it.
         $("infoDialog").addEventListener("click", e => {
             const rule = e.target.closest("[data-rule]"), group = e.target.closest("[data-group]"), client = e.target.closest("[data-client]"),
-                domain = e.target.closest("[data-domain]");
-            if (rule || group || client || domain) {
+                domain = e.target.closest("[data-domain]"), why = e.target.closest("[data-why-blocked]");
+            if (rule || group || client || domain || why) {
                 e.preventDefault();
-                rule ? openRuleDialog(rule.dataset.rule) : group ? openGroupDialog(group.dataset.group)
+                why ? openWhyBlockedDialog(why.dataset.whyBlocked) : rule ? openRuleDialog(rule.dataset.rule) : group ? openGroupDialog(group.dataset.group)
                     : domain ? openDomainDialog(domain.dataset.domain) : openClientDialog(client.dataset.client);
             } else if (e.target.closest("a[href]")) {
                 // Leaving by a link: Back opens this popup again. A link to the
@@ -2366,6 +2410,13 @@
             if (domainLink) {
                 e.preventDefault();
                 openDomainDialog(domainLink.dataset.domain);
+                return;
+            }
+            // A Blocked By label opens Why Blocked (D-1209).
+            const whyLink = e.target.closest("[data-why-blocked]");
+            if (whyLink) {
+                e.preventDefault();
+                openWhyBlockedDialog(whyLink.dataset.whyBlocked);
                 return;
             }
             // A rule name with data-rule="<pid>" opens the rule popup; a group
