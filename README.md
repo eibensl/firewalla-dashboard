@@ -227,11 +227,13 @@ Your settings, keys and history stay.
 2. It stops and removes the dashboard's service and its Windows Firewall rule, then asks: **Also delete this copy's settings, keys and history?**
    * **No** (the default): they stay in `C:\ProgramData\Firewalla Dashboard`, and a new install uses them again.
    * **Yes**: that folder is deleted too. This can't be undone.
-3. Uninstalling never touches your router. Its last message gives the end of this copy's key line on the router (`firewalla-dashboard-shared-` and this copy's ID). The key line and the read-only filter stay on the router: remove the key as in [Remove Its Key From the Router](#3-remove-its-key-from-the-router), using that ID, and the filter there too only if no other copy of the dashboard watches this router. (If you kept the files, the ID is also in `C:\ProgramData\Firewalla Dashboard\config\copy_id`.) Then tidy up your accounts as in [step 4](#4-tidy-up-your-accounts-if-you-made-them).
+3. Uninstalling never touches your router. Its last message gives the end of this copy's key line on the router (`firewalla-dashboard-shared-` and this copy's ID): **note it before you click OK**. (If you didn't, the router steps show how to find it.) The key line and the read-only filter stay on the router: remove the key as in [Remove Its Key From the Router](#3-remove-its-key-from-the-router), using that ID, and the filter there too only if no other copy of the dashboard watches this router. (If you kept the files, the ID is also in `C:\ProgramData\Firewalla Dashboard\config\copy_id`.) Then tidy up your accounts as in [step 4](#4-tidy-up-your-accounts-if-you-made-them).
 
 If you ticked **Keep This PC Awake**, uninstalling doesn't put the sleep setting back: change it in **Settings › System › Power & battery › Screen, sleep & hibernate timeouts** if you like.
 
 > **Known limit:** if you uninstall with **Yes** (settings deleted) and install again, the new copy makes a new key with a new ID. The old copy's key line stays on the router, unused, until you remove it as in step 3 above.
+
+The whole removal, router and accounts included, is laid out in [Removing It](#removing-it).
 
 ### If Something Goes Wrong (Windows)
 
@@ -366,6 +368,16 @@ Your settings, keys and history stay. If a release's notes say `compose.yaml` ch
 
 ## Removing It
 
+To remove the dashboard completely there are three things to do, in this order:
+
+| | On a NAS | On a Windows PC |
+|---|---|---|
+| **1. Remove the dashboard itself** | [Note This Copy's ID](#1-note-this-copys-id), then [Remove It From the NAS](#2-remove-it-from-the-nas) | [Removing It From Windows](#removing-it-from-windows): note the ID on the uninstaller's last screen |
+| **2. Clean up your router** | [Remove Its Key From the Router](#3-remove-its-key-from-the-router) | The same steps |
+| **3. Clean up your accounts** | [Tidy Up Your Accounts](#4-tidy-up-your-accounts-if-you-made-them) | The same steps |
+
+Nothing else is left behind: the dashboard never changes your router's rules, devices or settings, so there is nothing there to put back. Skipping part 2 is safe but untidy: the key that stays on the router can only read, only through the read-only filter, and only from the address your NAS or PC had.
+
 Removing one copy touches only that copy. If another copy of the dashboard watches the same router (on this NAS or another), it keeps working: each copy has its own key on the router, and they share the read-only filter.
 
 ### 1. Note This Copy's ID
@@ -388,31 +400,41 @@ In **File Station**, open **docker › firewalla-dashboard › config › copy_i
    ```
 
 3. Paste the password when asked (nothing shows while you paste) and press Enter.
-4. Make a backup of the router's key list:
+4. List the name on every key line. This changes nothing:
+
+   ```
+   awk '{print NR": "$NF}' ~/.ssh/authorized_keys
+   ```
+
+   Each copy of the dashboard has one line named `firewalla-dashboard-shared-` followed by its six-character ID. **If you didn't note your copy's ID**, this is where you find it: with one dashboard there is one such line. With more than one line, each copy still in use shows its own ID in its `config` folder (the file `copy_id`); a line whose ID belongs to no copy you still use is a leftover and can go too. Leave every line with another name alone.
+
+5. Make a backup of the router's key list:
 
    ```
    cp ~/.ssh/authorized_keys ~/.ssh/authorized_keys.before-remove-dashboard
    ```
 
-5. Remove only this copy's key, typing your copy's ID in place of `ID`:
+6. Remove only this copy's key, typing your copy's ID in place of `ID`:
 
    ```
    sed -i '/ firewalla-dashboard-shared-ID$/d' ~/.ssh/authorized_keys
    ```
 
-6. Check it's gone. This prints `0`:
+7. Check it's gone. This prints `0`:
 
    ```
    grep -c firewalla-dashboard-shared-ID ~/.ssh/authorized_keys
    ```
 
-7. **Only if no other copy** of the dashboard watches this router, also remove the read-only filter (then restart the router from the app):
+8. **Only if no other copy** of the dashboard watches this router, also remove the read-only filter (then restart the router from the app):
 
    ```
    sudo rm -rf /home/pi/dashboard-filter /home/pi/.firewalla/config/post_main.d/dashboard-filter.sh
    ```
 
-8. Type `exit`.
+9. Type `exit`.
+
+If anything looks wrong afterwards, the backup from step 5 puts the key list back as it was: `cp ~/.ssh/authorized_keys.before-remove-dashboard ~/.ssh/authorized_keys`.
 
 ### 4. Tidy Up Your Accounts (If You Made Them)
 

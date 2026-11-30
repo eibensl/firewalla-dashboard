@@ -791,9 +791,9 @@ begin
     Note := 'The Firewalla Dashboard is removed from this PC.' + #13#10#13#10 +
       'Your router still has this copy''s key line';
     if CopyId <> '' then
-      Note := Note + ' (it ends in firewalla-dashboard-shared-' + CopyId + ')';
+      Note := Note + ' (it ends in firewalla-dashboard-shared-' + CopyId + ': note this name now, the removal steps ask for it)';
     Note := Note + '. It can only read the router through the read-only filter, and only from this PC''s address, ' +
-      'but you may remove it: the README''s section Removing It, step 3 (Remove Its Key From the Router), says how ' +
+      'but you may remove it: the README''s section Removing It lists everything to do, and its step 3 (Remove Its Key From the Router) says how ' +
       '(github.com/eibensl/firewalla-dashboard).' + #13#10#13#10 +
       'The read-only filter on the router stays too. Leave it there if another copy of the dashboard, for example ' +
       'on a NAS, still watches this router; the same README section says how to remove it when none does.';

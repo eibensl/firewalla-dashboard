@@ -6545,7 +6545,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         `<div class="st-line"><span>${name}</span><span>${F.pill(ok ? "SET UP" : "NOT SET UP", ok ? "good" : "muted")} <a class="go" href="/setup#${step}">${ok ? "Change" : "Add"}</a></span></div>`).join("")}</div>
                     <div class="small muted">Add or change these any time. Setup asks for this start's setup code first: ${u.windows
                         ? "Start menu › Firewalla Dashboard › Show the Setup Code."
-                        : "it is in the dashboard container's log (Container Manager › Container › Log) and in <code>config/setup_code.txt</code>."}</div></section>`)(s.setup)}
+                        : "it is in the dashboard container's log (Container Manager › Container › Log) and in <code>config/setup_code.txt</code>."}</div>
+                    <div class="small muted">Removing the dashboard: the README's section <a class="go" href="https://github.com/eibensl/firewalla-dashboard#removing-it" target="_blank" rel="noopener">Removing It</a> lists every step, your router and your accounts included.</div></section>`)(s.setup)}
                 ${(m => !m ? "" : `<section class="st-box"><div class="st-head"><h2>Firewalla MSP</h2>${F.pill(m.set ? "SET UP" : m.source === "removed" ? "REMOVED" : "NOT SET UP", m.set ? "good" : "muted")}</div>
                     <!-- The MSP address and read-only token: add, change, remove (owner, 30 Nov 2026, D-1223). -->
                     <div class="st-list dg-set">
