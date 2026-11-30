@@ -157,6 +157,34 @@ def container_memory():
             return {"used": used, "limit": None if text == "max" or int(text) > 1 << 50 else int(text)}
         except (OSError, ValueError):
             continue
+    if os.name == "nt":
+        # Windows has no cgroup: this program's own memory in use (its
+        # working set), with no limit.
+        used = windows_process_memory()
+        return {"used": used, "limit": None} if used else None
+    return None
+
+
+def windows_process_memory():
+    """Bytes of memory this process has in use on Windows, or None."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+            (name, ctypes.c_size_t) for name in ("PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+                                                 "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage",
+                                                 "PagefileUsage", "PeakPagefileUsage")]
+    try:
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        kernel32.K32GetProcessMemoryInfo.argtypes = [wintypes.HANDLE, ctypes.POINTER(Counters), wintypes.DWORD]
+        counters = Counters()
+        counters.cb = ctypes.sizeof(Counters)
+        if kernel32.K32GetProcessMemoryInfo(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            return counters.WorkingSetSize
+    except (OSError, AttributeError):
+        pass
     return None
 
 

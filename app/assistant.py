@@ -3138,6 +3138,21 @@ def alert_worker():
                 booted = None
             cause = ("The NAS itself started again at " + alert_clock(booted) + ", so it lost power or was restarted."
                      if booted and booted > st["alive_at"] else "The NAS kept running, so only the dashboard was stopped (for example in Container Manager).")
+            if os.name == "nt":
+                # Windows has no /proc/uptime: its own count of milliseconds
+                # since it started instead. That count goes on through sleep
+                # and through a Fast Startup "shut down", so only a restart
+                # is told for certain.
+                try:
+                    import ctypes
+                    ticks = ctypes.windll.kernel32.GetTickCount64
+                    ticks.restype = ctypes.c_ulonglong
+                    booted = now - ticks() / 1000
+                except (OSError, AttributeError):
+                    booted = None
+                cause = ("This PC itself started again at " + alert_clock(booted) + ", so it lost power or was restarted."
+                         if booted and booted > st["alive_at"] else
+                         "This PC didn't restart: it was asleep, shut down with Fast Startup, or only the dashboard's service was stopped.")
             alert_event(st, "dashboard_off", f"Dashboard was off {alert_span(SETTINGS_STARTED_AT - st['alive_at'])}",
                         f"The dashboard heard nothing from {alert_clock(st['alive_at'])} to {alert_clock(SETTINGS_STARTED_AT)}. {cause} "
                         "Anything that happened in that time wasn't recorded.", now)

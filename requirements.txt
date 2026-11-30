@@ -28,6 +28,8 @@ starlette==1.10.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 urllib3==2.8.0
-uvloop==0.23.0
+# Not on Windows: uvloop doesn't install there (uvicorn uses Python's own
+# event loop instead). Linux, so every Docker build, gets it as before.
+uvloop==0.23.0; sys_platform != "win32"
 watchfiles==1.3.0
 websockets==17.4

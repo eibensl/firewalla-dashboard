@@ -213,7 +213,8 @@ def status_latency_worker():
 # Linux's ping socket, which Docker allows without extra powers. Each
 # minute's sent / lost / slowest per server goes into the status history
 # (24 h); the last 15 minutes of single pings stay in memory for the Poor
-# Connection alert. Added 14 Nov 2026.
+# Connection alert. Added 14 Nov 2026. On Windows, which has no ping
+# socket, Windows' own ping instead (ping_once_windows).
 # ------------------------------------------------------------
 # Servers a rule on your network blocks (a user's report, 29 Nov 2026,
 # D-1202: a DoH block that lists 1.1.1.1 and 9.9.9.9 by address stopped
@@ -308,6 +309,8 @@ def ping_recheck(now, seq):
 
 def ping_once(target, seq):
     """Round-trip time in ms, or None when no reply came within 2 s."""
+    if os.name == "nt":
+        return ping_once_windows(target)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_ICMP)
     try:
         # Echo request; the kernel fills in the id and the checksum.
@@ -327,6 +330,42 @@ def ping_once(target, seq):
                 return round((time.perf_counter() - started) * 1000, 1)
     finally:
         sock.close()
+
+
+def ping_once_windows(target):
+    """ping_once on Windows, which has no ping socket: Windows' own ping
+    (IcmpSendEcho, the one ping.exe uses), which needs no extra rights.
+    The same answer: ms, or None when no reply came within 2 s."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Options(ctypes.Structure):
+        _fields_ = [("Ttl", ctypes.c_ubyte), ("Tos", ctypes.c_ubyte), ("Flags", ctypes.c_ubyte),
+                    ("OptionsSize", ctypes.c_ubyte), ("OptionsData", ctypes.c_void_p)]
+
+    class Reply(ctypes.Structure):
+        _fields_ = [("Address", ctypes.c_ulong), ("Status", ctypes.c_ulong), ("RoundTripTime", ctypes.c_ulong),
+                    ("DataSize", ctypes.c_ushort), ("Reserved", ctypes.c_ushort), ("Data", ctypes.c_void_p), ("Options", Options)]
+
+    address = int.from_bytes(socket.inet_aton(socket.gethostbyname(target)), "little")   # network order in memory
+    icmp = ctypes.WinDLL("iphlpapi")
+    icmp.IcmpCreateFile.restype = wintypes.HANDLE
+    icmp.IcmpCloseHandle.argtypes = [wintypes.HANDLE]
+    icmp.IcmpSendEcho.argtypes = [wintypes.HANDLE, ctypes.c_ulong, ctypes.c_void_p, wintypes.WORD, ctypes.c_void_p,
+                                  ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD]
+    handle = icmp.IcmpCreateFile()
+    if not handle or handle == wintypes.HANDLE(-1).value:
+        raise OSError("Windows' ping (IcmpCreateFile) couldn't start")
+    try:
+        payload = b"firewalla-dashboard-ping"
+        reply = ctypes.create_string_buffer(ctypes.sizeof(Reply) + len(payload) + 8)
+        started = time.perf_counter()
+        count = icmp.IcmpSendEcho(handle, address, payload, len(payload), None, reply, len(reply), int(PING_TIMEOUT * 1000))
+        if count and Reply.from_buffer(reply).Status == 0:
+            return round((time.perf_counter() - started) * 1000, 1)
+        return None
+    finally:
+        icmp.IcmpCloseHandle(handle)
 
 
 def ping_worker():

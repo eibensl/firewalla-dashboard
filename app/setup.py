@@ -30,6 +30,7 @@ import re
 import secrets
 import socket
 import subprocess
+import sys
 import tarfile
 import io
 import shutil
@@ -45,10 +46,41 @@ from core import BASE_URL, CONFIG_DIR, SYSTEM_URL, app, claude_worker, router_sy
 from router import feature_settings
 
 SETUP_DIR = CONFIG_DIR
-ROUTER_FILES_DIR = "/router"   # the project's router/ folder, mounted read-only
-ASKPASS = "/usr/local/bin/dashboard-askpass"   # built into the image (Dockerfile)
-SETUP_WORK_DIR = "/tmp"   # the container's scratch area in memory: the new key waits here until it works
+# Each of the three below has its own setting for the Windows edition
+# (windows/launcher.py sets them); the defaults are the container's.
+ROUTER_FILES_DIR = os.environ.get("FIREWALLA_ROUTER_FILES_DIR", "/router")   # the project's router/ folder, mounted read-only
+ASKPASS = os.environ.get("FIREWALLA_ASKPASS", "/usr/local/bin/dashboard-askpass")   # built into the image (Dockerfile)
+SETUP_WORK_DIR = os.environ.get("FIREWALLA_WORK_DIR", "/tmp")   # the container's scratch area in memory: the new key waits here until it works
 SETTINGS_FILE = os.path.join(SETUP_DIR, "settings.env")
+
+
+def setup_private(path):
+    """Makes a file readable by its owner only. On Windows chmod can't do
+    that, so the file's own permissions replace the folder's: this account,
+    SYSTEM and Administrators only (Windows' ssh refuses a key anyone else
+    can read, and accepts those three)."""
+    os.chmod(path, 0o600)
+    if os.name != "nt":
+        return
+    global setup_account_sid
+    if not setup_account_sid:
+        line = subprocess.run(["whoami", "/user", "/fo", "csv", "/nh"], capture_output=True, text=True, timeout=10).stdout
+        setup_account_sid = line.strip().split(",")[-1].strip('"')
+    subprocess.run(["icacls", path, "/inheritance:r", "/grant:r", f"*{setup_account_sid}:F", "*S-1-5-18:F", "*S-1-5-32-544:F"],
+                   capture_output=True, timeout=10, check=True)
+
+
+setup_account_sid = ""
+
+
+def setup_ssh_option_path(path):
+    """A file name inside an ssh -o option. ssh splits an option's value at
+    spaces (UserKnownHostsFile may list several files), and on Windows the
+    dashboard's folders have one ("Firewalla Dashboard"), so there it is
+    quoted, with / for \\. Unchanged elsewhere."""
+    if os.name != "nt":
+        return path
+    return '"' + path.replace("\\", "/") + '"'
 
 
 def setup_copy_id():
@@ -167,7 +199,7 @@ def setup_write_file(name, text):
     temporary = path + ".new"
     with open(temporary, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(text)
-    os.chmod(temporary, 0o600)
+    setup_private(temporary)
     os.replace(temporary, path)
 
 
@@ -335,8 +367,15 @@ ROUTER_EXIT = {
 
 
 def setup_ssh_base(home, known_hosts):
-    return ["ssh", "-T", "-o", "ConnectTimeout=10", "-o", f"UserKnownHostsFile={known_hosts}",
-            "-o", "GlobalKnownHostsFile=/dev/null", "-F", "/dev/null"], {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home}
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": home}
+    if os.name == "nt":
+        # Windows' ssh stops at once, saying nothing, without PROGRAMDATA
+        # (where it keeps its own settings); its network needs SYSTEMROOT;
+        # windows/askpass.cmd runs this same Python (DASHBOARD_PYTHON).
+        env = {"PATH": os.environ.get("PATH", ""), "HOME": home, "SYSTEMROOT": os.environ.get("SYSTEMROOT", r"C:\Windows"),
+               "PROGRAMDATA": os.environ.get("PROGRAMDATA", r"C:\ProgramData"), "DASHBOARD_PYTHON": sys.executable}
+    return ["ssh", "-T", "-o", "ConnectTimeout=10", "-o", f"UserKnownHostsFile={setup_ssh_option_path(known_hosts)}",
+            "-o", f"GlobalKnownHostsFile={os.devnull}", "-F", os.devnull], env
 
 
 @app.post("/api/setup/router")
@@ -436,7 +475,7 @@ def setup_router_verify(host, work):
     known = os.path.join(SETUP_DIR, "firewalla_known_hosts")
     copy = os.path.join(work, "check_key")
     shutil.copyfile(key, copy)
-    os.chmod(copy, 0o600)
+    setup_private(copy)
     base, env = setup_ssh_base(work, known)
     keyed = base + ["-i", copy, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes"]
 
