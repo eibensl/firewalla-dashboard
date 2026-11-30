@@ -6543,7 +6543,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <div class="sc-col"><div class="cl-pop-title">Clients</div><div class="sc-list">${clients}</div></div>
                 <div class="sc-col"><div class="cl-pop-title">Sites <span class="small muted">· up to ${s.max_sites}, one per line</span></div>
                     <textarea data-sc="sites" rows="7" aria-label="Sites to check" placeholder="e.g. alexa.amazon.com&#10;foxnews.com" autocapitalize="off" spellcheck="false">${F.esc(sites)}</textarea>
-                    <div class="sc-go"><button type="button" class="btn primary" data-view-action="check">Check</button></div>
+                    <div class="sc-go"><button type="button" class="btn primary" data-view-action="check">Check</button> <button type="button" class="btn" data-view-action="check-clear">Clear</button></div>
                     <div class="small muted">Reads your rules, lists and settings; nothing at Firewalla changes. For what really happens, use Watch on one client.</div></div>
             </section>`;
         const results = (s.sections || []).map(sec => {
@@ -6579,6 +6579,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const sites = (document.querySelector('[data-sc="sites"]')?.value || "").split(/[\s,]+/).map(x => x.trim()).filter(Boolean).join(",") || undefined;
                 if (!sites || !(ticked("client") || ticked("group"))) { say("Pick clients or groups and type at least one site."); return null; }
                 window.FirewallaDashboard.showPage(F.target("sitetest", { tab: "check", ck: ticked("client"), cg: ticked("group"), cs: sites }), "push");
+                return { ok: true };
+            }
+            // Clear (owner, 30 Nov 2026): untick every group and client, empty the sites and the results.
+            if (action === "check-clear") {
+                document.querySelectorAll("[data-sc]").forEach(x => { if (x.type === "checkbox") x.checked = false; else x.value = ""; });
+                window.FirewallaDashboard.showPage(F.target("sitetest", { tab: "check" }), "push");
                 return { ok: true };
             }
             if (action === "start") {
