@@ -1365,8 +1365,11 @@ def open_unused_one_way_steps(row, sides):
         steps.append(f"MSP › Rules › Create Rule: Name \"{howto_list_rule_name(on_name, list_name)}\", Action Allow, Matching Target List \"{list_name}\", On {on_name}{on_note}, Schedule Always › Create")
     if unreserved:
         steps.append(f"Give {', '.join(unreserved)} a reserved address first (Firewalla app › Devices › the device › Reserved IP), so the list's lines stay right")
-    other = row["allowed"].split("↔")[-1].strip()
-    steps.append(f"Firewalla app › {row['where']} › Allowed Devices › press and hold {other} › Delete (MSP: {row['where']} › Allowed Devices, untick {other} › Save)")
+    # Whose Allowed Devices list holds the entry, from the rule's own words
+    # ("Allowed Devices of G03 …: G05 …"): the router may store it either way round.
+    holder, _, entry = row["rule"].partition(":")
+    holder, entry = holder.replace("Allowed Devices of ", "").strip(), entry.strip() or row["allowed"].split("↔")[-1].strip()
+    steps.append(f"Firewalla app › {holder} › Allowed Devices › press and hold {entry} › Delete (MSP: {holder} › Allowed Devices, untick {entry} › Save)")
     steps.append(f"{start_name} then still reaches {way['to']} on {ports_words}; {way['to']} can no longer start connections to {start_name}, "
                  f"and every other port between them is closed (VqLAN and Isolation keep them apart again)")
     undo = ["Add the entry back to Allowed Devices", "Take the lines added above off the list (or delete the list and its rule if it was made for this)"]
