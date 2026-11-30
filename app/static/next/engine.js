@@ -1785,11 +1785,43 @@
     function historyNote(fields) {
         try { history.replaceState({ ...(history.state || {}), ...fields }, "", location.href); } catch (e) { /* history unavailable */ }
     }
-    const popRemember = (kind, arg) => historyNote({ pop: [kind, arg] });
+    // Popups step back one at a time (owner, 30 Nov 2026): a popup opened from
+    // inside a popup puts the one it replaces on popStack; Esc, Close or a click
+    // outside brings that one back, and only the first one closes to the page.
+    // popNow = the popup showing, as [kind, arg]; a popup that isn't one of the
+    // remembered kinds is kept as it was drawn ({title, html}).
+    let popStack = [], popNow = null, popKeep = false;
+    function popRemember(kind, arg) {
+        const same = e => Array.isArray(e) && e[0] === kind && String(e[1]) === String(arg);
+        if (!$("infoDialog").open) popStack = [];
+        else if (same(popNow)) { /* the same popup drawn again */ }
+        else if (same(popStack[popStack.length - 1])) popStack.pop();   // a link back to the one before
+        else popStack.push(popNow || { title: $("infoTitle").textContent, html: $("infoBody").innerHTML });
+        popNow = [kind, arg];
+        historyNote({ pop: [kind, arg] });
+    }
+    // One step back: true when an earlier popup was brought back, false when
+    // there is none (the popup then closes).
+    function popBack() {
+        if (!$("infoDialog").open || !popStack.length) return false;
+        const prev = popStack.pop();
+        hideTip();
+        if (Array.isArray(prev)) {
+            popNow = prev;
+            popOpeners()[prev[0]]?.(prev[1]);
+        } else {
+            popNow = null;
+            historyNote({ pop: null });
+            $("infoTitle").textContent = prev.title;
+            $("infoBody").innerHTML = prev.html;
+        }
+        return true;
+    }
+    const popOpeners = () => ({ client: openClientDialog, gear: openGearDialog, gearclients: openGearClientsDialog, rule: openRuleDialog, group: openGroupDialog, domain: openDomainDialog, why: openWhyBlockedDialog });
     function popReopen() {
         popPending = false;
         const [kind, arg] = history.state?.pop || [];
-        const open = { client: openClientDialog, gear: openGearDialog, gearclients: openGearClientsDialog, rule: openRuleDialog, group: openGroupDialog, domain: openDomainDialog, why: openWhyBlockedDialog }[kind];
+        const open = popOpeners()[kind];
         if (open) open(arg);
         else if ($("infoDialog").open) $("infoDialog").close();
     }
@@ -2394,10 +2426,22 @@
                 popLeaving = !sameHash(e.target.closest("a[href]").hash, location.hash);
                 $("infoDialog").close();
             } else if (e.target === $("infoDialog") && pressOutside && outsideDialog(e)) {
-                // A click outside the popup (on the dimmed page) closes it;
-                // not a text selection that started inside and ended outside.
-                $("infoDialog").close();
+                // A click outside the popup (on the dimmed page) closes it, back to
+                // the popup it was opened from when there is one; not a text
+                // selection that started inside and ended outside.
+                if (!popBack()) $("infoDialog").close();
+            } else if (e.target.closest(".dialog-actions button")) {
+                if (!popBack()) $("infoDialog").close();   // Close: the same one step back
             }
+        });
+        // Esc: one step back too. The browser lets a page hold a popup open
+        // only once per click, so when it closes the popup anyway (a second Esc
+        // in a row), the close below opens it again on the earlier popup.
+        $("infoDialog").addEventListener("cancel", e => {
+            if (!popBack()) return;
+            e.preventDefault();
+            popKeep = true;
+            setTimeout(() => { popKeep = false; }, 200);
         });
         const outsideDialog = e => {
             const r = $("infoDialog").getBoundingClientRect();
@@ -2432,6 +2476,13 @@
         $("infoDialog").addEventListener("mousemove", onTipMove);
         $("infoDialog").addEventListener("mouseleave", hideTip);
         $("infoDialog").addEventListener("close", () => {
+            if (popKeep) {   // Esc stepped back to an earlier popup: it stays open
+                popKeep = false;
+                $("infoDialog").showModal();
+                return;
+            }
+            popStack = [];
+            popNow = null;
             hideTip();
             document.body.appendChild($("tip"));
             if (!popLeaving) historyNote({ pop: null });
