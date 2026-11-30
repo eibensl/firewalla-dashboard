@@ -2721,7 +2721,10 @@ def block_why_line(dest):
 def block_why_reach(mac, dest, now):
     """Who reached the name, or a name under its parent domain, in 30 days:
     [{mac, name, groups, seen: exact | parent, names, allowed (last), allowed_n,
-    allowed_by, blocked (last), blocked_n, blocked_by}], this client first."""
+    allowed_by, allowed_ways, blocked (last), blocked_n, blocked_by}], this
+    client first. allowed_by: the rules that let it through, newest first;
+    allowed_ways: each of them, or "no rule needed", with when last (owner,
+    30 Nov 2026: a rule from weeks ago read as what lets it through today)."""
     base = patterns_registered(dest) or dest
     flush_internet_traffic()
     with internet_traffic_connection() as connection:
@@ -2734,8 +2737,8 @@ def block_why_reach(mac, dest, now):
         key = (m, "exact" if d == dest else "parent")
         e = out.setdefault(key, {"mac": m, "name": (sides.get(m) or {}).get("name") or recent_flow_device_name(m, m),
                                  "groups": [groups[g]["name"] for g in (sides.get(m) or {}).get("groups") or [] if g in groups],
-                                 "seen": key[1], "names": set(), "allowed": 0, "allowed_n": 0, "allowed_by": {},
-                                 "blocked": 0, "blocked_n": 0, "blocked_by": {}})
+                                 "seen": key[1], "names": set(), "allowed": 0, "allowed_n": 0, "allowed_by": {}, "ways": {},
+                                 "blocked": 0, "blocked_n": 0, "blocked_by": {}, "blocked_at": {}})
         e["names"].add(d)
         way = "allowed" if outcome == "allowed" else "blocked"
         e[way] = max(e[way], last or 0)
@@ -2743,14 +2746,22 @@ def block_why_reach(mac, dest, now):
         if way == "blocked":
             why = block_why_total(rule, m)
             e["blocked_by"][why["label"]] = why
-        elif str(rule).startswith("rule:"):
-            r = policy_rule_for_pid(rule[5:])
-            e["allowed_by"][rule[5:]] = f"#{rule[5:]} {access_rule_text(r)}" if r else f"#{rule[5:]} (since removed)"
+            e["blocked_at"][why["label"]] = max(e["blocked_at"].get(why["label"], 0), last or 0)
+        else:
+            text = ""
+            if str(rule).startswith("rule:"):
+                r = policy_rule_for_pid(rule[5:])
+                text = f"#{rule[5:]} {access_rule_text(r)}" if r else f"#{rule[5:]} (since removed)"
+                e["allowed_by"][text] = max(e["allowed_by"].get(text, 0), last or 0)
+            e["ways"][text or "no rule needed"] = max(e["ways"].get(text or "no rule needed", 0), last or 0)
     result = []
     for e in out.values():
         e["names"] = sorted(e["names"])[:5]
-        e["allowed_by"] = list(e["allowed_by"].values())
-        e["blocked_by"] = list(e["blocked_by"].values())
+        e["allowed_by"] = sorted(e["allowed_by"], key=lambda t: -e["allowed_by"][t])
+        e["allowed_ways"] = [{"by": t, "last": at} for t, at in sorted(e.pop("ways").items(), key=lambda x: -x[1])]
+        at = e.pop("blocked_at")
+        e["blocked_by"] = sorted(e["blocked_by"].values(), key=lambda w: -at.get(w["label"], 0))
+        e["blocked_ways"] = [{"by": w["label"], "last": at.get(w["label"], 0)} for w in e["blocked_by"]]
         result.append(e)
     return sorted(result, key=lambda e: (e["mac"] != mac, e["seen"] != "exact", -max(e["allowed"], e["blocked"])))
 

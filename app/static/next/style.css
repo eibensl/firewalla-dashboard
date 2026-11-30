@@ -1976,6 +1976,8 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 .bb-guess { font-style: italic; }
 a.bb { color: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
 .bb-fix { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+.bb-under { margin: 6px 0; }
+.bb-under summary { cursor: pointer; }
 .bb-fix ol { margin: 4px 0 4px 18px; padding: 0; }
 .sw-tabs { margin-bottom: 10px; align-self: flex-start; }
 .sc-picks { display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 14px; }

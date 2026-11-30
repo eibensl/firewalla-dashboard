@@ -2153,17 +2153,28 @@
         if (!d) return;
         const body = $("infoBody"), w = d.why;
         const when = t => t ? F.dateTime(t) : "--";
-        const reach = (d.reach || []).map(e => `<tr${e.mac === d.mac ? ` class="on"` : ""}>
+        // What let it through (or blocked it) last; the others, with when, on hover.
+        const ways = (list, n) => {
+            if (!list?.length) return "";
+            const more = list.slice(1).map(x => `${x.by}: last ${when(x.last)}`).join(" · ");
+            return `<div class="small muted"${more ? ` data-tip="${F.esc("Earlier in the 30 days: " + more)}"` : ""}>${F.count(n)} · last by ${F.esc(list[0].by)}${more ? ` <span class="pl-pill muted">+${list.length - 1}</span>` : ""}</div>`;
+        };
+        const reachRow = e => `<tr${e.mac === d.mac ? ` class="on"` : ""}>
                 <td><a href="#" data-client="${F.esc(e.mac)}">${F.esc(e.name)}</a>${e.mac === d.mac ? ` <span class="small muted">(this client)</span>` : ""}</td>
                 <td>${e.groups.length ? e.groups.map(g => `<span data-hover-name="${F.esc(g)}">${F.esc(g)}</span>`).join(", ") : `<span class="muted">none</span>`}</td>
-                <td class="small">${e.seen === "exact" ? "this name" : `under ${F.esc(d.base)}`}${e.seen === "exact" ? "" : `<div class="muted">${F.esc(e.names.slice(0, 2).join(", "))}${e.names.length > 2 ? " …" : ""}</div>`}</td>
-                <td data-sort="${e.allowed || 0}">${e.allowed ? `<span class="ok">${when(e.allowed)}</span><div class="small muted">${F.count(e.allowed_n)} · ${F.esc(e.allowed_by.join(", ") || "no rule needed")}</div>` : `<span class="muted">never</span>`}</td>
-                <td data-sort="${e.blocked || 0}">${e.blocked ? `<span class="bad">${when(e.blocked)}</span><div class="small muted">${F.count(e.blocked_n)} · ${F.esc(e.blocked_by.map(b => b.label).join(", "))}</div>` : `<span class="muted">never</span>`}</td></tr>`).join("");
+                ${e.seen === "exact" ? "" : `<td class="small">${F.esc(e.names.slice(0, 2).join(", "))}${e.names.length > 2 ? " …" : ""}</td>`}
+                <td data-sort="${e.allowed || 0}">${e.allowed ? `<span class="ok">${when(e.allowed)}</span>${ways(e.allowed_ways, e.allowed_n)}` : `<span class="muted">never</span>`}</td>
+                <td data-sort="${e.blocked || 0}">${e.blocked ? `<span class="bad">${when(e.blocked)}</span>${ways(e.blocked_ways, e.blocked_n)}` : `<span class="muted">never</span>`}</td></tr>`;
+        const exact = (d.reach || []).filter(e => e.seen === "exact"), under = (d.reach || []).filter(e => e.seen !== "exact");
+        const reach = (exact.length ? `<div class="small"><strong>This name</strong></div><table class="cl-table tf-table"><thead><tr><th>Client</th><th>Group</th><th>Last Allowed</th><th>Last Blocked</th></tr></thead><tbody>${exact.map(reachRow).join("")}</tbody></table>`
+                : `<div class="small muted">No client tried ${F.esc(d.dest)} itself in ${d.days} days.</div>`)
+            + (under.length ? `<details class="bb-under"><summary class="small"><strong>Other names under ${F.esc(d.base)}</strong> <span class="muted">· ${F.count(under.length)} client${under.length === 1 ? "" : "s"}, each reaching names of its own · Show ▾</span></summary>
+                <table class="cl-table tf-table"><thead><tr><th>Client</th><th>Group</th><th>Names</th><th>Last Allowed</th><th>Last Blocked</th></tr></thead><tbody>${under.map(reachRow).join("")}</tbody></table></details>` : "");
         const reached = (d.reach || []).filter(e => e.allowed);
         const read = !reached.length ? `No client reached ${F.esc(d.dest)} or a name under ${F.esc(d.base)} in ${d.days} days.`
-            : reached.some(e => e.mac === d.mac && e.seen === "exact") ? `${F.esc(d.name)} itself reached this name in the last ${d.days} days: look at what changed since (Last Allowed).`
+            : reached.some(e => e.mac === d.mac && e.seen === "exact") ? `${F.esc(d.name)} itself reached this name in the last ${d.days} days, last by ${F.esc(reached.find(e => e.mac === d.mac && e.seen === "exact").allowed_ways?.[0]?.by || "no rule")}: look at what changed since.`
             : reached.some(e => e.seen === "exact") ? `Other clients reach this name: the block is ${F.esc(d.name)}'s (or its group's), not everyone's.`
-            : `Clients reach other names under ${F.esc(d.base)}, not this one.`;
+            : `No client reached this exact name; ${F.count(reached.length)} reach other names under ${F.esc(d.base)} (below, folded).`;
         const fixes = (d.fixes || []).map((x, i) => `<div class="bb-fix"><div><strong>${i + 1}. ${F.esc(x.title)}</strong></div>
                 <ol class="small">${x.steps.map(s => `<li>${F.esc(s)}</li>`).join("")}</ol>
                 <div class="small muted">What else this changes: ${F.esc(x.changes)}</div></div>`).join("");
@@ -2174,7 +2185,7 @@
             </tbody></table>
             <div class="cl-pop-title">Who Reached It <span class="small muted">· last ${d.days} days</span></div>
             <div class="small">${read}</div>
-            ${reach ? `<table class="cl-table tf-table"><thead><tr><th>Client</th><th>Group</th><th>Name</th><th>Last Allowed</th><th>Last Blocked</th></tr></thead><tbody>${reach}</tbody></table>` : ""}
+            ${reach}
             <div class="cl-pop-title">Ways to Remove It</div>
             ${fixes || `<div class="small muted">${w ? "No sure way: the router named nothing that blocked it. Watch it on Test Internet Access to see what happens." : "Nothing to remove."}</div>`}
             <div class="small muted">Only the ways that work for this kind of block are listed, best first. Firewalla's order: a client or group rule comes before a network rule, which comes before an All Devices rule; at the same level Allow beats Block.</div>`;
