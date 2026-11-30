@@ -22,7 +22,7 @@ from core import (
     site_mail_name,
     claude_answer_fill, claude_reply_format, claude_usage_publish, CLAUDE_STYLE, CLAUDE_STYLE_MARK,
     policy_read_json, public_error, state,
-    CLAUDE_API_KEY_FILE, CLAUDE_SETTINGS_FILE, claude_keys_here, claude_off_write, claude_problem, claude_set_up, claude_source,
+    CLAUDE_API_KEY_FILE, CLAUDE_SETTINGS_FILE, claude_keys_here, claude_off_refusal, claude_off_write, claude_problem, claude_set_up, claude_source,
 )
 from flows import (
     flow_history_reader,
@@ -206,6 +206,7 @@ def claude_link_worker():
     while True:
         now = time.time()
         try:
+            state["claude_off"] = not claude_set_up()   # the pages grey every Ask button
             why = claude_problem(now) if claude_set_up() else None
             if why is None:
                 bad_since = None
@@ -275,12 +276,14 @@ def api_claude_change(request: Request, payload: dict = Body(default={})):
                 return {"ok": False, "error": f"The key file couldn't be removed ({exc.strerror or exc}). Nothing changed."}
         claude_worker.pop("key_state", None)
         claude_link_set(False)
+        state["claude_off"] = True
         return {"ok": True, "note": "Claude is removed: nothing is asked any more. Add a key here again any time." if keys
                 else "Claude is off: nothing is asked until you turn it on again. Questions asked meanwhile wait."}
     if payload.get("on"):
         if keys:
             return {"ok": False, "error": "Paste an Anthropic API key and press Check and Save."}
         claude_off_write(False)
+        state["claude_off"] = False
         return {"ok": True, "note": "Claude is on again: questions that waited are answered in the next minutes."}
     if not keys:
         return {"ok": False, "error": "Claude signs in by itself here: its sign-in is changed in its file on the NAS."}
@@ -1824,6 +1827,8 @@ def api_questions_ask(payload: dict = Body(default={})):
     (about an item; no text = the item's usual question). now=true is Ask
     Now (answered at once, counted toward the daily limit); otherwise it
     waits for the hourly check."""
+    if claude_off_refusal():
+        return claude_off_refusal()
     fields = Fields(payload)
     text = fields.text("text", 2000)
     kind, ref = fields.text("kind", 300, strip=False), fields.text("ref", 300, strip=False)
@@ -1908,6 +1913,8 @@ def questions_now(mid):
 
 @app.post("/api/questions/now")
 def api_questions_now(payload: dict = Body(default={})):
+    if claude_off_refusal():
+        return claude_off_refusal()
     mid = Fields(payload).row("message")
     if mid is None:
         return {"ok": False, "error": "Unknown question"}

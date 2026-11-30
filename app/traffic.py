@@ -5973,6 +5973,8 @@ def api_internet_patterns_claude(payload: dict = Body(default={})):
     Every destination it reached, what its block stopped when its list is
     in, and what DAP allowed, in questions of 50 (D-1181); one Ask Now
     question on the day's count however many parts."""
+    if core.claude_off_refusal():
+        return core.claude_off_refusal()
     gid = Fields(payload).text("group", 40)
     group = patterns_group(gid) if gid else None
     if not group or group.get("pseudo"):

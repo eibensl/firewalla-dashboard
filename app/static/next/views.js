@@ -626,7 +626,7 @@
     function aiConvoBox(v, kind, itemRef, reasonLabel) {
         const msg = m => m.role === "you"
             ? `<div class="q-msg q-you"><div class="q-who">You · ${F.dateTime(m.at)}</div><div>${F.esc(m.text || "")}</div>
-                ${AI_WAITING.includes(m.status) ? `<div class="small muted">${m.status === "queued" || m.status === "working" ? `<span class="ai-spin"></span> Claude is answering…` : "Waiting for the hourly answer"}</div>` : ""}
+                ${AI_WAITING.includes(m.status) ? `<div class="small muted">${v.cl?.ask_off ? claudeOff(v.cl) : m.status === "queued" || m.status === "working" ? `<span class="ai-spin"></span> Claude is answering…` : "Waiting for the hourly answer"}</div>` : ""}
                 ${m.status === "error" ? `<div class="small bad">Claude couldn't answer${m.error ? ": " + F.esc(m.error) : ""}. Ask again to retry.</div>` : ""}</div>`
             : m.role === "own" ? `<div class="q-msg q-claude">${aiBox(v.cl, v.ref, reasonLabel, v.triesNow)}</div>`
             : `<div class="q-msg q-claude"><div class="q-who">Claude · ${F.dateTime(m.at)}</div>${qAnswer(m.answer)}</div>`;

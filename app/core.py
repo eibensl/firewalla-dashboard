@@ -875,6 +875,19 @@ def claude_set_up():
     return claude_source() in ("key", "on")
 
 
+def claude_off_refusal():
+    """Ask Claude removed, switched off or never set up: what an Ask
+    answers instead of taking the question (owner, 30 Nov 2026: nothing is
+    asked or counted, and the Ask buttons are greyed out). None when on."""
+    source = claude_source()
+    if source in ("key", "on"):
+        return None
+    return {"ok": False, "claude_off": True,
+            "error": {"off": "Claude is off: turn it on in Settings, Ask Claude, to ask.",
+                      "removed": "Claude is removed: add it again in Settings, Ask Claude, to ask."}.get(
+                          source, "Claude isn't set up: add it in Settings, Ask Claude, to ask.")}
+
+
 def claude_off_write(off):
     """Records Ask Claude as removed / switched off (True), or clears that."""
     temporary = CLAUDE_SETTINGS_FILE + ".tmp"

@@ -1209,6 +1209,17 @@
     // (the pages call it). note(): a short line in the message bar.
     let saidAt = 0;
     function say(text) { saidAt = Date.now(); window.alert(text); }
+    // Claude off (owner, 30 Nov 2026): Ask Claude removed, switched off or not
+    // set up (status data's claude_off). Every button that asks Claude is
+    // greyed out (style.css, body.claude-off) and a click only says why.
+    const CLAUDE_BUTTONS = '[data-ai-follow], [data-view-action="ask-claude"], [data-view-action="ct-need-ask"], [data-view-action="q-ask"], '
+        + '[data-view-action="q-follow"], [data-view-action="q-now-msg"], [data-view-action="pt-claude"], .ct-t-go, .ct-t-now, .q-go, .q-now';
+    document.addEventListener("click", e => {
+        if (!document.body.classList.contains("claude-off") || !e.target.closest?.(CLAUDE_BUTTONS)) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        say("Claude is off, so nothing can be asked. Turn it on, or add it, in Settings, Ask Claude.");
+    }, true);
     function runAction(el, value) {
         const view = currentView();
         if (!view || !view.onAction) return;
@@ -2341,6 +2352,7 @@
             exclude.forEach(k => { if (!(k in data) && state.data && k in state.data) data[k] = state.data[k]; });
             const firstData = !state.data;
             state.data = data;
+            document.body.classList.toggle("claude-off", !!data.claude_off);
             state.clockOffset = data.server_now ? Number(data.server_now) - Date.now() / 1000 : 0;
             state.lastFetchOk = true;
             navBadges();

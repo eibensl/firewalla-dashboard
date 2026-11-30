@@ -2842,3 +2842,6 @@ a.gr-chip.gr-chip-client { border-color: #9aa0a6; background: rgba(154, 160, 166
 .hw-part { background: var(--inset); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; color: inherit; cursor: pointer; text-align: left; font-size: 13px; }
 .hw-part.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
 .hw-part.done { border-left: 3px solid var(--good); }
+/* Claude off (30 Nov 2026): every button that asks Claude, greyed out (engine.js CLAUDE_BUTTONS; a click says why). */
+body.claude-off :is([data-ai-follow], [data-view-action="ask-claude"], [data-view-action="ct-need-ask"], [data-view-action="q-ask"], [data-view-action="q-follow"],
+    [data-view-action="q-now-msg"], [data-view-action="pt-claude"], .ct-t-go, .ct-t-now, .q-go, .q-now) { opacity: .4; filter: grayscale(1); cursor: not-allowed; box-shadow: none; }
