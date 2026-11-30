@@ -278,7 +278,7 @@ def api_claude_change(request: Request, payload: dict = Body(default={})):
         claude_link_set(False)
         state["claude_off"] = True
         return {"ok": True, "note": "Claude is removed: nothing is asked any more. Add a key here again any time." if keys
-                else "Claude is off: nothing is asked until you turn it on again. Questions asked meanwhile wait."}
+                else "Claude is off: nothing can be asked until you turn it on again."}
     if payload.get("on"):
         if keys:
             return {"ok": False, "error": "Paste an Anthropic API key and press Check and Save."}

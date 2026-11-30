@@ -523,9 +523,9 @@
     // answers nothing, and every waiting message says so instead of "waiting" (the page data's ask_off
     // and source, core.py claude_running). Removed, off or not set up is the owner's choice: grey, never
     // yellow (owner, 30 Nov 2026); claudeOffTone gives the class.
-    const claudeOff = cl => cl?.source === "removed" ? "Claude is removed (Settings, Ask Claude): questions asked now wait until it is added again."
-        : cl?.source === "off" ? "Claude is off (Settings, Ask Claude): questions asked now wait until you turn it on again."
-        : cl?.source === "none" ? "Ask Claude isn't set up (optional): add an Anthropic API key on Settings, Ask Claude. Questions asked now wait until then."
+    const claudeOff = cl => cl?.source === "removed" ? "Claude is removed, so nothing can be asked. Add it again on Settings, Ask Claude."
+        : cl?.source === "off" ? "Claude is off, so nothing can be asked. Turn it on again on Settings, Ask Claude."
+        : cl?.source === "none" ? "Ask Claude isn't set up (optional): add an Anthropic API key on Settings, Ask Claude. Until then nothing can be asked."
         : "Ask Claude is off: its key or sign-in was refused (Settings, Ask Claude). Questions asked now are answered once it works again.";
     const claudeOffTone = cl => ["removed", "off", "none"].includes(cl?.source) ? "muted" : "warn";
     const aiBusy = cl => Object.values(cl?.items || {}).some(e => e.status === "queued" || e.status === "working");
@@ -6340,7 +6340,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 ${k.set_up ? `<div class="st-line"><span>Remove</span>${btn("plain", "claude-remove", "", "Remove Claude")}</div>` : ""}`
             : `<div class="st-line"><span>Claude</span>${btn(k.set_up ? "allow" : "plain", k.set_up ? "claude-remove" : "claude-on", "", k.set_up ? "On" : "Off",
                 k.set_up ? "Claude is on: click to turn it off (it asks first)" : "Claude is off: click to turn it on")}</div>`;
-        const help = !k.keys ? "Claude signs in by itself with its sign-in file on the NAS: the sign-in is changed there, as before. Off: nothing is asked, questions wait, and nothing turns yellow or red."
+        const help = !k.keys ? "Claude signs in by itself with its sign-in file on the NAS: the sign-in is changed there, as before. Off: nothing can be asked (the Ask buttons are greyed out), and nothing turns yellow or red."
             : k.set_up ? "Your own key from the Claude Console, kept only in this copy's config folder. Removing it stops the Ask buttons, Questions, the hourly answers and the digest's summary; the rest of the dashboard carries on."
             : `Optional. Make a key in the Claude Console (API Keys) and paste it here; <a class="go" href="/setup#6">Setup, Ask Claude</a> explains what it costs.`;
         return `<section class="st-box"><div class="st-head"><h2>Ask Claude</h2>${pill}</div>
@@ -6378,7 +6378,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const keys = !!ctxSettings?.ask_claude?.keys;
                 if (action === "claude-remove" && !window.confirm(keys
                     ? "Remove Claude from the dashboard?\n\nThe API key is deleted from this copy, and the Ask buttons, Questions, the hourly answers and the digest's summary stop. Nothing changes in your Anthropic account; you can add a key here again."
-                    : "Turn Claude off?\n\nNothing is asked until you turn it on again: questions wait, and the digest is written without Claude's summary. The sign-in file isn't touched.")) return null;
+                    : "Turn Claude off?\n\nNothing can be asked until you turn it on again: the Ask buttons are greyed out, and the digest is written without Claude's summary. The sign-in file isn't touched.")) return null;
                 const r = await post("/api/setup/claude-change", action === "claude-remove" ? { remove: true } : action === "claude-on" ? { on: true }
                     : { key: (document.getElementById("claudeKey")?.value || "").trim() });
                 if (r && r.ok) { const el = document.getElementById("claudeKey"); if (el) el.value = ""; }
