@@ -269,6 +269,14 @@ def api_setup_status():
                       for name, label, required in SETUP_FILES]}
 
 
+def setup_summary():
+    """Settings' Setup box: which parts of the guided setup are in place
+    (yes or no only), and where this copy's setup code is found."""
+    return {"windows": ON_WINDOWS, "router": not setup_needed() and setup_tunnel_up(),
+            "msp": setup_file_ok("msp_api_token"), "mail": setup_file_ok("mail_settings"),
+            "claude": setup_file_ok("claude_api_key")}
+
+
 @app.get("/api/setup/state")
 def api_setup_state(request: Request):
     """Where setup stands. The settings' values only for a signed-in browser;

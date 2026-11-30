@@ -283,7 +283,8 @@
 const $ = id => document.getElementById(id);
 const esc = text => { const d = document.createElement("div"); d.textContent = String(text ?? ""); return d.innerHTML; };
 const STEPS = ["Your Network", "Router Access", "Checks Before Use", "Firewalla MSP", "Email Alerts", "Ask Claude", "Done"];
-let state = null, current = 1;
+// /setup#4 opens at step 4 (Settings' Setup box links each part this way).
+let state = null, current = /^#[1-7]$/.test(location.hash) ? Number(location.hash.slice(1)) : 1;
 
 // Time zones as rules (the image has no time-zone files); the browser's own zone picks the first match.
 const ZONES = [

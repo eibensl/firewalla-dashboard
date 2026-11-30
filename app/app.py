@@ -87,7 +87,7 @@ from assistant import (
     digest_mail_settings, digest_public, digest_worker, initialize_questions, questions_worker,
 )
 from setup import (   # the guided setup (its addresses register when it loads)
-    setup_needed, setup_done_at,
+    setup_needed, setup_done_at, setup_summary,
 )
 
 
@@ -141,6 +141,7 @@ def api_settings_page():
         "files": settings_files(),
         "server": {"started_at": SETTINGS_STARTED_AT, "code_dated": max(os.path.getmtime(os.path.join(os.path.dirname(__file__), f)) for f in os.listdir(os.path.dirname(__file__)) if f.endswith(".py"))},
         "missing": missing_settings_view(),
+        "setup": setup_summary(),
     }
 
 

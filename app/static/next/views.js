@@ -517,7 +517,7 @@
         normal: "Normal", needs_attention: "Needs Attention", carry_on: "Carry On", look_again: "Look Again" };
     // Without a working Anthropic API key (setup step 6) Claude answers nothing: every waiting
     // message says so instead of "waiting" (the page data's ask_off, core.py claude_running).
-    const CLAUDE_OFF = "Ask Claude is off: there is no working Anthropic API key yet. Add one at /setup (step 6); questions asked now are answered once it is on.";
+    const CLAUDE_OFF = "Ask Claude is off: there is no working Anthropic API key yet. Add one in Settings, Setup, Ask Claude; questions asked now are answered once it is on.";
     const aiBusy = cl => Object.values(cl?.items || {}).some(e => e.status === "queued" || e.status === "working");
     // triesNow (Policy): the card's tries now. An answer is never asked again
     // by itself (owner, 18 Nov 2026): once the tries it rested on doubled, it
@@ -6432,7 +6432,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                                 <div class="st-line"><span>Written At</span><select data-view-action="digest-set" data-value="hour" aria-label="Hour the digest is written">${[...Array(24).keys()].map(h =>
                                     `<option value="${h}"${h === g.hour ? " selected" : ""}>${String(h).padStart(2, "0")}:00</option>`).join("")}</select></div>
                                 <div class="st-line"><span>Emailed To</span><span class="dg-to"><textarea id="dgTo" rows="1" data-keep-text="dgTo" placeholder="name@example.com" aria-label="Email address for the digest and alerts" spellcheck="false" onkeydown="if (event.key === 'Enter') event.preventDefault()">${F.esc(g.to || "")}</textarea>${btn("plain", "digest-set", "to", "Save")}</span></div>
-                                ${g.mail_ready ? "" : `<div class="small warn">Email isn't set up: add a Gmail app password to ssh\\mail_settings.txt (manual section 8.7).</div>`}
+                                ${g.mail_ready ? "" : `<div class="small warn">Email isn't set up: add it in <a class="go" href="/setup#5">Setup, Email Alerts</a>.</div>`}
                                 <!-- Latest: the date alone, the labels' size (owner, 24 Nov 2026, D-1026). -->
                                 <div class="st-line"><span>Latest</span><span>${g.latest_day ? F.esc(new Date(g.latest_day + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" })) : "none yet"}</span></div>
                             </div>
@@ -6470,6 +6470,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         </section>
                     </div>
                 </div>
+                ${(u => !u ? "" : `<section class="st-box"><div class="st-head"><h2>Setup</h2></div>
+                    <!-- The guided setup's parts, each opened at its own step (owner, 30 Nov 2026). -->
+                    <div class="st-list">${[["Router Access", u.router, 2], ["Firewalla MSP", u.msp, 4], ["Email Alerts", u.mail, 5], ["Ask Claude", u.claude, 6]].map(([name, ok, step]) =>
+                        `<div class="st-line"><span>${name}</span><span>${F.pill(ok ? "SET UP" : "NOT SET UP", ok ? "good" : "muted")} <a class="go" href="/setup#${step}">${ok ? "Change" : "Add"}</a></span></div>`).join("")}</div>
+                    <div class="small muted">Add or change these any time. Setup asks for this start's setup code first: ${u.windows
+                        ? "Start menu › Firewalla Dashboard › Show the Setup Code."
+                        : "it is in the dashboard container's log (Container Manager › Container › Log) and in <code>config/setup_code.txt</code>."}</div></section>`)(s.setup)}
                 <section class="st-box"><div class="st-head"><h2>Credits and Licences</h2></div>
                     <div class="small">The software, lists and services this dashboard uses, and their licences: ${F.go("Credits and Licences", "credits")}.</div></section>
             </div>`;
