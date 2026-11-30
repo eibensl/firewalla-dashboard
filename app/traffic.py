@@ -1118,6 +1118,8 @@ def msp_forget():
     state["msp_alarms"] = {}
     state.pop("msp_box", None)
     alarms_page_cache.update(page=None, at=0)
+    msp["fails"] = 0
+    msp_link_set(False)
     try:
         os.remove(MSP_CACHE_FILE)
     except OSError:
@@ -1284,14 +1286,84 @@ def msp_lists_now():
         return public_error("Firewalla MSP", exc)
 
 
+# MSP Disconnected (owner, 30 Nov 2026, D-1224): MSP is set up and two
+# reads in a row failed. Status turns red with one item, until MSP answers
+# again, its settings are removed, or you acknowledge it (then it stays off
+# Status until MSP has answered and failed again). Kept in
+# /data/msp_link.json so a restart doesn't raise an acknowledged one again.
+MSP_LINK_FILE = os.environ.get("FIREWALLA_MSP_LINK_FILE", os.path.join(DATA_DIR, "msp_link.json"))
+
+
+def msp_link_why(error):
+    text = str(error or "")
+    if " 401 " in text or " 403 " in text:
+        return "MSP refused the token (revoked or expired)"
+    if "no MSP box has" in text:
+        return "the token's MSP doesn't have this router"
+    if any(w in text for w in ("ConnectionError", "Timeout", "ConnectTimeout", "ReadTimeout", "SSLError")):
+        return "MSP didn't answer"
+    return "the read failed"
+
+
+def msp_link_set(down, error=None):
+    """Publishes state["msp_link"] for Status; saved when it changes."""
+    was = state.get("msp_link") or {}
+    if down:
+        now_is = {"down": True, "since": was.get("since") if was.get("down") else time.time(),
+                  "why": msp_link_why(error), "acked": bool(was.get("acked")) if was.get("down") else False}
+    else:
+        now_is = {"down": False}
+    if now_is == was:
+        return
+    state["msp_link"] = now_is
+    try:
+        temporary = MSP_LINK_FILE + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump(now_is, handle)
+        os.replace(temporary, MSP_LINK_FILE)
+    except OSError as exc:
+        print("MSP link state not saved:", exc)
+
+
+def msp_link_load():
+    try:
+        with open(MSP_LINK_FILE, encoding="utf-8") as handle:
+            saved = json.load(handle)
+        if isinstance(saved, dict) and saved.get("down"):
+            state["msp_link"] = {"down": True, "since": saved.get("since") or time.time(), "why": str(saved.get("why") or "the read failed"),
+                                 "acked": bool(saved.get("acked"))}
+    except (OSError, ValueError):
+        pass
+
+
+@app.post("/api/msp/link-ack")
+def api_msp_link_ack():
+    """Needs You's Acknowledge on MSP Disconnected: it leaves Status until
+    MSP has answered and failed again."""
+    link = dict(state.get("msp_link") or {})
+    if link.get("down"):
+        link["acked"] = True
+        state["msp_link"] = link
+        try:
+            with open(MSP_LINK_FILE, "w", encoding="utf-8") as handle:
+                json.dump(link, handle)
+        except OSError:
+            pass
+    return {"ok": True}
+
+
 def msp_worker():
     msp_cache_load()
+    msp_link_load()
     time.sleep(30)   # let the router's device list arrive first
     while True:
         try:
             url, token, _ = msp_settings()
+            msp["off"] = not url   # Dashboard Health: optional, not a part that needs a look
             if not url:   # not set up, or removed on Settings: nothing to read
                 msp["error"] = None
+                msp["fails"] = 0
+                msp_link_set(False)
                 msp_wake.wait(MSP_SECONDS)
                 msp_wake.clear()
                 continue
@@ -1317,6 +1389,8 @@ def msp_worker():
                     break
             msp.update({"alarms": sorted(alarms, key=lambda a: -(a["ts"] or 0)), "alarms_at": time.time(),
                         "at": time.time(), "error": None})
+            msp["fails"] = 0
+            msp_link_set(False)
             # Keep the page's counts (needs a look...) until it rebuilds them just below, so Needs You
             # never falls back to every active alarm in between (26 Nov 2026).
             state["msp_alarms"] = {**(state.get("msp_alarms") or {}), **msp_alarm_summary(alarms, msp["alarms_at"])}
@@ -1330,6 +1404,10 @@ def msp_worker():
         except Exception as exc:
             msp["error"] = f"{type(exc).__name__}: {exc}"
             print("MSP error:", msp["error"])
+            if "waiting for the router" not in msp["error"]:   # a start, not a fault
+                msp["fails"] = (msp.get("fails") or 0) + 1
+                if msp["fails"] >= 2:
+                    msp_link_set(True, msp["error"])
         # Sooner when the settings change, or while the router's client list is awaited after one.
         msp_wake.wait(30 if "waiting for the router" in (msp["error"] or "") else MSP_SECONDS)
         msp_wake.clear()

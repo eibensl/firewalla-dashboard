@@ -204,6 +204,7 @@
                     return post("/api/equipment-health/seen", { kind, id: Number(id) });
                 }
                 if (action === "nd-look-ack") return post("/api/equipment-health/look-ack", { id: value });
+                if (action === "nd-msp-ack") return post("/api/msp/link-ack", {});
                 if (action === "pw-set") return plannedWorkSet(value);
                 if (action === "digest-test-mail") {
                     const r = await post("/api/digest/test-mail", {});

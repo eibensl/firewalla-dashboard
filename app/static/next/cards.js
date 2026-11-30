@@ -407,6 +407,12 @@
                 });
             }
             sw.filter(w => w.loss_now).forEach(w => out.push(["warn", `${w.name}: packet loss right now`, "internet"]));
+            // MSP Disconnected (owner, 30 Nov 2026, D-1224): MSP is set up and stopped answering. Red until it
+            // answers again, its settings are removed on Settings, or it is acknowledged in Needs You.
+            const ml = data.msp_link;
+            if (ml?.down && !ml.acked)
+                out.push(["bad", `Firewalla MSP is disconnected since ${F.dateTime(ml.since)}: ${ml.why}. Alarms and target lists aren't being updated. Fix it, or remove MSP, on Settings`,
+                          "settings", "Firewalla MSP Is Disconnected", ml.since, "msp-link"]);
             (data.internet_page?.slow_tests || []).forEach(name => out.push(["warn", `${name} speed test under 80% of its usual`, "internet"]));
             Object.entries(data.equipment_verdicts || {}).forEach(([id, v]) => {
                 const why = String(v.sentence || "").replace(/^Needs a Look: /, "").replace(/^.*?(?:confirm it|our checks fail): /, "").split(/[;.] /)[0].replace(/\.$/, "");
@@ -530,8 +536,9 @@
                 // A Needs a Look can be acknowledged right here (23 Nov 2026).
                 const v = c[5] ? (data.equipment_verdicts || {})[c[5]] : null;
                 rows.push({ tone: c[0] === "bad" ? "bad" : "open", text: hb.short(c), tip: c[1] + (v?.clears ? ` · It ${v.clears}.` : ""), link: c[2], page: kind === "network" ? "equipment" : kind,
-                            area: "Network", at: c[4] || null, silence: c[0] === "bad" && kind === "internet" ? null : kind,
-                            ack: v?.state === "look" ? { action: "nd-look-ack", value: c[5], tip: "You have seen it: it turns grey on every page and leaves Needs You, and turns yellow again only if another check fails" } : null });
+                            area: c[5] === "msp-link" ? "The Dashboard" : "Network", at: c[4] || null, silence: (c[0] === "bad" && kind === "internet") || c[5] === "msp-link" ? null : kind,
+                            ack: c[5] === "msp-link" ? { action: "nd-msp-ack", value: "", tip: "You have seen it: it leaves Status until MSP has answered and stopped again. Settings keeps showing the failed read" }
+                                : v?.state === "look" ? { action: "nd-look-ack", value: c[5], tip: "You have seen it: it turns grey on every page and leaves Needs You, and turns yellow again only if another check fails" } : null });
             });
             const toneOf = (page, at) => (at || 0) > (seen[page] || 0) ? "new" : "open";
             Object.entries(D.waiting(data)).forEach(([page, x]) => {

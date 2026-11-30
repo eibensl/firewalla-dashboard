@@ -2021,8 +2021,9 @@ def dashboard_health(now):
                    "{streams_live} of {switches_discovered} switches live".format(**{"streams_live": "?", "switches_discovered": "?", **(state.get("switch_fast_metrics_health") or {})})},
         {"name": "Flow history database", "ok": fh.get("healthy") is not False,
          "detail": fh.get("last_error") or (f"nightly check {(fh.get('check') or {}).get('result') or 'not run yet'}")},
-        {"name": "Firewalla MSP", "ok": not msp.get("error") and bool(msp.get("at")),
-         "detail": msp.get("error") or f"last read {_ago(now, msp.get('at'))}"},
+        # Optional (30 Nov 2026): not set up, or removed on Settings, isn't a part that needs a look.
+        {"name": "Firewalla MSP", "ok": bool(msp.get("off")) or (not msp.get("error") and bool(msp.get("at"))),
+         "detail": "not set up (optional)" if msp.get("off") else msp.get("error") or f"last read {_ago(now, msp.get('at'))}"},
         {"name": "Speed tests", "ok": not speedtest_scheduler_state.get("last_error"),
          "detail": speedtest_scheduler_state.get("last_error") or "running on schedule"},
         {"name": "Claude on the NAS", "ok": now - seen < 90, "detail": f"last seen {_ago(now, seen)}"},
