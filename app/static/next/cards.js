@@ -37,7 +37,7 @@
     let routerName = "Firewalla", routerGoldPro = false, fwPhotosOk = true;
     function routerSeen(data) {
         const s = (data || {}).site;
-        if (s) fwPhotosOk = s.photos !== false;
+        if (s && "photos" in s) fwPhotosOk = s.photos !== false;   // only when the data says: other data leaves it as it was
         if (s && s.router_model) { routerName = s.router_model; routerGoldPro = s.gold_pro !== false; }
         return routerName;
     }
@@ -1840,12 +1840,27 @@
         ], !p.link_up ? "" : p.connection_type === "client" ? "Click to see its clients" : gearId(data, p.friendly_name || names[0]) ? "Click to open it" : "");
     }
 
+    // A switch's body: the photo where this copy has it, else a drawn panel
+    // with a jack at each port's place (a copy without the product photos,
+    // as the shareable one; 30 Nov 2026). The lights are drawn over either.
+    const switchBody = (W, H, ports, name) => fwPhotosOk
+        ? `<image href="/static/next/img/switch-x-front.png" width="${W}" height="${H}" preserveAspectRatio="none" clip-path="inset(0 round 10px)"/>`
+        : `<rect width="${W}" height="${H}" rx="10" fill="url(#fw-shell)" stroke="#9aa0a8"/>
+           <rect x="30" y="56" width="36" height="34" rx="3" fill="url(#fw-jack)"/>`
+          + ports.slice(0, SWITCH_PHOTO_PORTS.length).map((p, i) => {
+              const px = SWITCH_PHOTO_PORTS[i], sfp = i >= 8;
+              return `<rect x="${px}" y="${sfp ? 70 : 62}" width="${sfp ? 38 : 32}" height="${sfp ? 20 : 26}" rx="2" fill="url(#fw-jack)"/>
+                  <text x="${px + (sfp ? 19 : 16)}" y="106" text-anchor="middle" font-size="11" fill="#555">${F.esc(p.port)}</text>`;
+          }).join("")
+          + `<text x="218" y="40" font-size="15" fill="#444">${F.esc(name || "Switch")}</text>`;
+
     // A switch's front panel: the photo (img/switch-x-front.png), with each
     // port's live lights drawn in (copper: in the opening; SFP+: link and
     // activity above the cage), a PoE mark on ports delivering power, and an
     // invisible hover area over each port, the console port and the status
     // lights (hover details, click to open).
     function switchArt(data, swId) {
+        routerSeen(data);   // whether this copy has the photos
         const sw = (data.switches || {})[swId];
         const links = topologyLinks(data);
         const ports = Object.values(sw.ports || {}).sort((a, b) => String(a.port).localeCompare(String(b.port), undefined, { numeric: true }));
@@ -1887,7 +1902,7 @@
             ["Use", "Local serial console (not a network port)"]
         ]);
         return `<svg class="device-art" viewBox="0 0 ${W} ${H}" style="--natural-w:${W}px" role="img" aria-label="${F.esc(sw.name)} front panel">
-            <image href="/static/next/img/switch-x-front.png" width="${W}" height="${H}" preserveAspectRatio="none" clip-path="inset(0 round 10px)"/>
+            ${switchBody(W, H, ports, sw.name)}
             <g class="hot"${consoleTip}>${area(26, 50, 44, 46)}</g>
             <g class="hot"${statusTip}>
                 ${led(95, 55, 8, 8, { good: "#22c55e", warn: "#f59e0b" }[D.gearTone(sw)] || "#ef4444", !healthy)}
@@ -2305,7 +2320,7 @@
                     + led(px + 4, top + 3, pw - 8, 5, speedColor(p.link_speed, p.link_up), p.link_up && busy(p.rx_mbps, p.tx_mbps));
             }).join("");
             const healthy = D.gearHealth(sw) !== "bad";
-            return scaled(`<image href="/static/next/img/switch-x-front.png" width="${w}" height="${h}" preserveAspectRatio="none" clip-path="inset(0 round 10px)"/>
+            return scaled(`${switchBody(w, h, ports, sw.name)}
                 ${led(95, 55, 8, 8, { good: "#22c55e", warn: "#f59e0b" }[D.gearTone(sw)] || "#ef4444", !healthy)}
                 ${jacks}`, 5);
         }
