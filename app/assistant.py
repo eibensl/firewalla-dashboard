@@ -51,7 +51,7 @@ from traffic import (
     api_outbound, dest_asn, dest_classify, device_activity_detail, outbound_base,
     outbound_data, site_test_load, site_test_lock, site_test_results, traffic_bytes,
     traffic_companions_of, traffic_device_name, traffic_loaded_by, traffic_rule_name,
-    patterns_lock, patterns_save, patterns_state, msp_change_allowed,
+    patterns_lock, patterns_save, patterns_state,
 )
 
 
@@ -254,15 +254,13 @@ def claude_forget_off():
         claude_off_write(False)
 
 
-@app.post("/api/setup/claude-change")   # under /api/setup: the setup sign-in is kept for that path only
+@app.post("/api/setup/claude-change")
 def api_claude_change(request: Request, payload: dict = Body(default={})):
     """Settings' Ask Claude box: {"key": ...} checks a new API key with
     Anthropic and saves it; {"remove": true} removes the key (a copy with
     its own key) or switches Claude off (one whose worker signs in by
     itself); {"on": true} switches it on again there. The key is never sent
     back to a page."""
-    if not msp_change_allowed(request):
-        return {"ok": False, "need_code": True, "error": "Sign in to Setup with the setup code first, then try again."}
     keys = claude_keys_here()
     if payload.get("remove"):
         claude_off_write(True)

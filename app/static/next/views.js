@@ -6367,8 +6367,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const r = await post("/api/setup/msp-change", remove ? { remove: true }
                     : { url: (document.getElementById("mspUrl")?.value || "").trim(), token: (document.getElementById("mspToken")?.value || "").trim() });
                 if (r && r.ok) document.querySelectorAll("#mspUrl, #mspToken").forEach(el => { el.value = ""; });
-                // A copy with the guided setup wants its setup code first: Setup's own MSP step, which has the same fields and Remove.
-                if (r && r.need_code) { if (window.confirm("Changing MSP needs this start's setup code.\n\nOpen Setup at the Firewalla MSP step?")) location.href = "/setup#4"; return null; }
                 say(r.ok ? r.note : r.error || "Not changed.");
                 return r;
             }
@@ -6382,8 +6380,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const r = await post("/api/setup/claude-change", action === "claude-remove" ? { remove: true } : action === "claude-on" ? { on: true }
                     : { key: (document.getElementById("claudeKey")?.value || "").trim() });
                 if (r && r.ok) { const el = document.getElementById("claudeKey"); if (el) el.value = ""; }
-                // A copy with the guided setup wants its setup code first: Setup's own Ask Claude step, which has the same key field and Remove.
-                if (r && r.need_code) { if (window.confirm("Changing Ask Claude needs this start's setup code.\n\nOpen Setup at the Ask Claude step?")) location.href = "/setup#6"; return null; }
                 say(r.ok ? r.note : r.error || "Not changed.");
                 return r;
             }

@@ -356,7 +356,7 @@ async function act(what, button) {
         if (what === "sign") {
             const r = await api("/api/setup/sign-in", { code: $("code").value });
             $("signResult").innerHTML = r.ok ? "" : line(false, r.error);
-            if (r.ok) { await refresh(); go(state.router.address ? (state.router.connected ? 3 : 2) : 1); }
+            if (r.ok) { await refresh(); go(/^#[1-7]$/.test(location.hash) && state.router.connected ? Number(location.hash.slice(1)) : state.router.address ? (state.router.connected ? 3 : 2) : 1); }
         } else if (what === "s1") {
             const r = await api("/api/setup/settings", { site_name: $("name").value, tz: $("tz").value, router_address: $("router").value,
                                                          router_model: $("model").value, allowed_hosts: $("hosts").value });

@@ -1126,29 +1126,19 @@ def msp_forget():
         pass
 
 
-def msp_change_allowed(request):
-    """A copy with the guided setup takes MSP changes only from a browser
-    signed in with its setup code; a copy without it, from its Settings page."""
-    try:
-        from setup import setup_signed_in
-    except ImportError:
-        return True
-    return setup_signed_in(request)
-
-
 def msp_settings_public():
     url, token, source = msp_settings()
     return {"set": bool(url), "address": url, "source": source, "read_at": msp.get("at") or 0, "error": msp_link_why(msp["error"]) if url and msp.get("error") else None,
             "lists": len(msp.get("lists") or {}), "alarms": len(msp.get("alarms") or [])}
 
 
-@app.post("/api/setup/msp-change")   # under /api/setup: the setup sign-in is kept for that path only
+@app.post("/api/setup/msp-change")
 def api_msp_settings(request: Request, payload: dict = Body(default={})):
     """Settings' Firewalla MSP box: save an address and read-only token
     (checked with the MSP first), or remove them. The token is never sent
-    back to a page."""
-    if not msp_change_allowed(request):
-        return {"ok": False, "need_code": True, "error": "Sign in to Setup with the setup code first, then try again."}
+    back to a page. No setup code is asked (owner, 30 Nov 2026, D-1226): the
+    token is checked with the MSP and only ever reads, and Settings already
+    takes its other changes without one."""
     if payload.get("remove"):
         msp_settings_write({"removed": True, "at": time.time()})
         try:   # the token a copy keeps in its own config folder goes too
