@@ -368,20 +368,51 @@ def api_quarantine_settings():
 # the list feeds, and List Check's findings.
 # ============================================================
 
-@app.get("/api/target-lists-page")
-def api_target_lists_page():
-    sides, groups = access_sides()
-    rules = [r for r in (state.get("policy_rules") or {}).get("rules") or [] if r.get("disabled") is not True]
+def list_line_reader():
+    """What a target list's line is read against: every client Firewalla
+    lists, online or offline, by each address it has or has reserved; the
+    NAS's shared addresses; and your own networks. -> read(text) -> (host,
+    protocol, ports, port_only, client or None, kind). kind: "client",
+    "shared", "website", "outside" (not on your networks), or "none": an
+    address on your own networks that no client Firewalla lists has, a
+    Missing Local Client (owner, 1 Dec 2026, D-1230: a client offline for a
+    while still counts; one deleted from Firewalla is missing)."""
+    sides, _ = access_sides()
     owner = {}
     for s in sides.values():
         for ip in howto_addresses(s)[0] + list(s.get("ips") or []):
             owner.setdefault(ip, s)
-    shared = {sh: macs for sh, macs in ACCESS_HA_PAIRS}
+    shared = {sh for sh, _ in ACCESS_HA_PAIRS}
+    lans = list_check_lans()
+
+    def read(text):
+        address, _, rest = text.partition(",")
+        host, _, port_only = address.partition(":")   # "x:80" form
+        host = host.strip()
+        proto, _, ports = rest.partition(":")
+        if port_only and not rest:
+            ports = port_only
+        s = owner.get(host)
+        # A website (domain) line, or an address that isn't on your networks, has no client by design.
+        try:
+            ip = ipaddress.ip_address(host)
+            mine = any(ip in n for n in lans)
+        except ValueError:
+            ip, mine = None, False
+        kind = "client" if s else "shared" if host in shared else "website" if ip is None else "none" if mine else "outside"
+        return host, proto, ports, port_only, s, kind
+    return read
+
+
+@app.get("/api/target-lists-page")
+def api_target_lists_page():
+    sides, groups = access_sides()
+    rules = [r for r in (state.get("policy_rules") or {}).get("rules") or [] if r.get("disabled") is not True]
+    read = list_line_reader()
     findings = {}
     for item in (state.get("list_check") or {}).get("items") or []:
         findings.setdefault(item["list"], []).append({"kind": item["kind"], "text": item["text"], "declined": bool(item.get("declined"))})
     lists, lines = [], []
-    lans = list_check_lans()
     for tid, tl in sorted(msp["lists"].items(), key=lambda t: str(t[1].get("name") or "").lower()):
         name = tl.get("name") or tid
         users = [r for r in rules if access_target_list_side(r) and str((r.get(access_target_list_side(r)) or {}).get("id")) == str(tid)]
@@ -396,19 +427,7 @@ def api_target_lists_page():
             if text.startswith("#"):
                 continue
             count += 1
-            address, _, rest = text.partition(",")
-            host, _, port_only = address.partition(":")   # "x:80" form
-            proto, _, ports = rest.partition(":")
-            if port_only and not rest:
-                ports = port_only
-            s = owner.get(host.strip())
-            # A website (domain) line, or an address that isn't on your networks, has no client by design.
-            try:
-                ip = ipaddress.ip_address(host.strip())
-                mine = any(ip in n for n in lans)
-            except ValueError:
-                ip, mine = None, False
-            kind = "client" if s else "shared" if host.strip() in shared else "website" if ip is None else "none" if mine else "outside"
+            host, proto, ports, port_only, s, kind = read(text)
             if s:
                 clients.add(s["mac"])
             elif kind == "none":

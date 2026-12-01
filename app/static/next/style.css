@@ -841,6 +841,7 @@ a.go:not([href]):hover .kpi-value { color: inherit; }
 .tip-lines { margin-top: 6px; display: grid; gap: 1px; overflow-wrap: anywhere; }
 .tip-lines.mono { font-family: var(--mono, ui-monospace, Consolas, monospace); font-size: 12px; }
 .tip-more { margin-top: 4px; color: var(--muted); font-size: 12px; }
+.tip-missing { color: var(--bad); }   /* a target list's lines naming a Missing Local Client (D-1230) */
 [data-hover-name] { text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; }
 a[data-hover-name], a [data-hover-name] { cursor: pointer; }
 .tip-sub { color: var(--muted); font-size: var(--fs-small); margin-bottom: 6px; }

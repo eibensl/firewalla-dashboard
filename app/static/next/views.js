@@ -3111,7 +3111,7 @@
             const used = page.lists.filter(l => l.used_by.length).length;
             const odd = page.lists.reduce((t, l) => t + l.unmatched, 0);
             const finds = page.lists.reduce((t, l) => t + l.findings.filter(x => !x.declined).length, 0);
-            (window.FirewallaExports ||= {}).tlLists = { header: ["List", "Lines", "Clients", "Lines With No Client", "Used By", "Status", "List Check", "Notes"],
+            (window.FirewallaExports ||= {}).tlLists = { header: ["List", "Lines", "Local Clients Listed", "Missing Local Clients", "Used By", "Status", "List Check", "Notes"],
                 rows: lists.map(l => [l.name, l.lines, l.clients, l.unmatched, l.used_by.map(u => `#${u.pid} ${u.action} On ${u.on}`).join("; "), l.used_by.length ? "Used" : "Not Used",
                     l.findings.map(x => x.text).join("; "), l.notes]) };
             (window.FirewallaExports ||= {}).tlLines = { header: ["List", "Line", "Address", "Protocol", "Ports", "Client", "Group", "Now", "Reserved"],
@@ -3169,14 +3169,14 @@
                     ${F.ring("Lists", page.lists.length, page.lists.length / page.limit, page.lists.length >= page.limit * .9 ? "warn" : "", "", `of the ${F.count(page.limit)} Firewalla allows`)}
                     ${F.ring("Used", used, used / Math.max(1, page.lists.length), "good", "", "by a rule")}
                     ${F.ring("Lines", page.lines.length, page.lines.length ? 1 : 0, "", "", "across every list")}
-                    ${F.ring("No Client", odd, odd / Math.max(1, page.lines.length), odd ? "warn" : "good", "", "lines with an address no client has")}
+                    ${F.ring("Missing Local Clients", odd, odd / Math.max(1, page.lines.length), odd ? "warn" : "good", "", "lines whose client is gone from Firewalla")}
                     ${F.ring("List Check", finds, finds ? 1 : 0, finds ? "warn" : "good", "", "findings to look at")}
                 </div>
                 ${lcBox}
                 <section class="st-box"><div class="cl-tools"><h2 style="margin:0">Target Lists</h2>
                     <label class="cl-search"><span aria-hidden="true">⌕</span><input data-view-search="search" aria-label="Search lists and lines" placeholder="Search list, line, client, group, port" value="${F.esc(f.search || "")}"></label></div>
                     <div class="small muted lt-note">Your lists, read from your MSP${page.read_at ? ` (${F.dateTime(page.read_at)})` : ""}. Read only: lists are changed on the MSP website (Show Me How gives the steps). Click a list's name to see only its lines.</div>
-                    <div class="al-hist-wrap"><table class="cl-table" data-export="tlLists"><thead><tr><th>List</th><th>Lines</th><th>Clients</th><th>Lines With No Client</th><th>Used By</th><th>Status</th><th>List Check</th><th>Updated</th></tr></thead>
+                    <div class="al-hist-wrap"><table class="cl-table" data-export="tlLists"><thead><tr><th>List</th><th>Lines</th><th data-tip="Clients in Firewalla (online or offline) whose address is on a line of the list">Local Clients Listed</th><th data-tip="Lines with an address on your networks that no client in Firewalla has: a client deleted from Firewalla. One that is only offline still counts as there. Hover a list's name to see these lines in red.">Missing Local Clients</th><th>Used By</th><th>Status</th><th>List Check</th><th>Updated</th></tr></thead>
                     <tbody>${listRows}</tbody></table>${lists.length ? "" : `<div class="muted lt-empty">No lists match.</div>`}</div></section>
                 <section class="st-box"><div class="st-head"><h2>Lines${pick ? `: ${F.esc(pick.name)}` : ""}</h2>${pick ? F.go("Show every list's lines", F.target("targetlists", { ...f, list: undefined })) : ""}</div>
                     <div class="al-hist-wrap"><table class="cl-table tl-lines" data-export="tlLines"><thead><tr><th>List</th><th>Line</th><th>Address</th><th>Protocol</th><th>Ports</th><th>Client</th><th>Group</th><th>Now</th><th>Reserved</th></tr></thead>

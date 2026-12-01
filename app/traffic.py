@@ -1860,10 +1860,13 @@ def api_hover_names():
                           for m in g.get("members") or [] if m in sides), key=lambda x: x["name"].lower())
         out_groups[g["name"]] = {"id": g["id"], "members": members}
     out_lists = {}
+    from listcheck import list_line_reader   # here: listcheck loads after this file
+    read = list_line_reader()
     for lid, tl in list(msp["lists"].items()):
         if tl and tl.get("name") and str(lid).startswith("TL-"):
             lines = [str(t).strip() for t in tl.get("targets") or [] if str(t).strip() and not str(t).strip().startswith("#")]
-            out_lists[tl["name"]] = {"id": lid, "lines": lines}
+            # missing: the lines (by position) naming a Missing Local Client, drawn red (owner, 1 Dec 2026, D-1230)
+            out_lists[tl["name"]] = {"id": lid, "lines": lines, "missing": [i for i, line in enumerate(lines) if read(line)[5] == "none"]}
     return {"groups": out_groups, "lists": out_lists}
 
 

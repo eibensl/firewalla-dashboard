@@ -224,8 +224,11 @@
                 + (m.length ? `<div class="tip-lines">${m.slice(0, HOVER_MAX).map(x => `<div>${F.esc(x.name)}${x.ip ? ` <span class="muted">${F.esc(x.ip)}</span>` : ""}</div>`).join("")}</div>${more(HOVER_MAX, m.length)}` : "");
         }
         if (l) {
-            return `<div class="tip-title">${F.esc(name)}</div><div class="muted">Target list · ${l.lines.length} line${l.lines.length === 1 ? "" : "s"}</div>`
-                + (l.lines.length ? `<div class="tip-lines mono">${l.lines.slice(0, HOVER_MAX).map(x => `<div>${F.esc(x)}</div>`).join("")}</div>${more(HOVER_MAX, l.lines.length)}` : "");
+            // Lines naming a Missing Local Client (deleted from Firewalla; offline still counts as there) are red (owner, 1 Dec 2026, D-1230).
+            const missing = new Set(l.missing || []);
+            return `<div class="tip-title">${F.esc(name)}</div><div class="muted">Target list · ${l.lines.length} line${l.lines.length === 1 ? "" : "s"}${missing.size
+                    ? ` · <span class="tip-missing">${missing.size} Missing Local Client${missing.size === 1 ? "" : "s"}</span>` : ""}</div>`
+                + (l.lines.length ? `<div class="tip-lines mono">${l.lines.slice(0, HOVER_MAX).map((x, i) => `<div${missing.has(i) ? ` class="tip-missing"` : ""}>${F.esc(x)}</div>`).join("")}</div>${more(HOVER_MAX, l.lines.length)}` : "");
         }
         return "";
     };
