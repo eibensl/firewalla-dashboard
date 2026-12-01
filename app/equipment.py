@@ -4450,13 +4450,28 @@ def api_equipment_health_look_ack(payload: dict = Body(default={})):
         if not unit:
             return {"ok": False, "error": "Unknown unit"}
         acks = eh_acks(c)
+        v = unit.get("verdict") or {}
         if payload.get("undo") is True:
             acks.pop(uid, None)
+            eh_meta(c, "look_acks", acks)
+            # Yellow again at once (owner, 1 Dec 2026, D-1229): before, the unit
+            # kept its grey verdict until its next reading, up to a minute or
+            # more, so Undo seemed to need several presses.
+            if v.get("state") == "acked":
+                v.update(state="look", word="Needs a Look",
+                         sentence=re.sub(r"^Needs a Look, acknowledged [^:]*: ", "Needs a Look: ", v.get("sentence") or ""))
+                v.pop("acked", None)
+                for b in v.get("buckets") or []:
+                    if b.get("state") == "acked" and b.get("word") == "Acknowledged":
+                        b["state"], b["word"] = "warn", EH_BUCKET_WORD["warn"]
         else:
-            if ((unit.get("verdict") or {}).get("raw") or (unit.get("verdict") or {}).get("state")) != "look":
+            if (v.get("raw") or v.get("state")) != "look":
                 return {"ok": False, "error": "It doesn't need a look now"}
             acks[uid] = {"at": time.time(), "keys": unit.get("look_keys") or []}
-        eh_meta(c, "look_acks", acks)
+            eh_meta(c, "look_acks", acks)
+            # Grey at once (D-1229), the same way the next reading would make it.
+            if v.get("state") == "look":
+                eh_ack_apply(c, uid, unit, time.time())
     return {"ok": True}
 
 
