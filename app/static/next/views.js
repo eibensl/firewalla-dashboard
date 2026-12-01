@@ -6348,6 +6348,28 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             <div class="small muted">${help}</div></section>`;
     }
 
+    // Settings' Keep This PC Awake box (owner, 1 Dec 2026, D-1228), Windows copies only: an On / Off
+    // switch, what it is doing right now, and Windows' own sleep setting (which the switch never changes).
+    function settingsAwakeBox(a) {
+        if (!a) return "";
+        const mins = (m, when) => m === null || m === undefined ? `unknown ${when}` : m === 0 ? `never sleeps ${when}` : `sleeps after ${m} minute${m === 1 ? "" : "s"} ${when}`;
+        const now = a.error ? `<span class="warn">${F.esc(a.error)}</span>`
+            : a.holding ? `holding: this PC doesn't go to sleep${a.since ? ` <span class="muted">· since ${F.dateTime(a.since)}</span>` : ""}`
+            : a.on && a.plugged === false ? "on battery: Windows' own setting applies until it is plugged in again"
+            : "not holding: Windows' own setting applies";
+        const never = a.windows_ac === 0 && !a.on
+            ? `<div class="small muted">Windows itself is set never to sleep while plugged in, so this PC stays awake with the switch off too. The 1.5 installer set that when its box was ticked, or you may have set it yourself. To change it: Windows Settings › System › Power &amp; battery › Screen, sleep &amp; hibernate timeouts.</div>` : "";
+        return `<section class="st-box"><div class="st-head"><h2>Keep This PC Awake</h2>${F.pill(a.on ? "ON" : "OFF", a.on ? "good" : "muted")}</div>
+            <div class="st-list dg-set">
+                <div class="st-line"><span>Keep Awake</span>${btn(a.on ? "allow" : "plain", "keep-awake", a.on ? "off" : "on", a.on ? "On" : "Off",
+                    a.on ? "On: click to let this PC sleep as Windows' own settings say" : "Off: click to keep this PC awake while it is plugged in")}</div>
+                <div class="st-line"><span>Right Now</span><span>${now}</span></div>
+                <div class="st-line"><span>Windows' Own Setting</span><span>${mins(a.windows_ac, "when plugged in")}${a.battery ? `; ${mins(a.windows_dc, "on battery")}` : ""}</span></div>
+            </div>
+            ${never}
+            <div class="small muted">The dashboard watches your network only while this PC is awake. On: it asks Windows not to sleep while the PC is plugged in; the screen still turns off, and on battery the PC sleeps as before. Off: Windows' own setting applies. Windows' settings are never changed, so there is nothing to put back.</div></section>`;
+    }
+
     views.settings = {
         source: () => "/api/settings-page",
         every: 30,
@@ -6360,6 +6382,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return r;
             }
             if (action === "lists-refresh") return post("/api/lists/refresh", {});
+            // Keep This PC Awake (1 Dec 2026, D-1228): "on" or "off".
+            if (action === "keep-awake") {
+                const r = await post("/api/setup/keep-awake", { on: value === "on" });
+                say(r.ok ? r.note : r.error || "Not changed.");
+                return r;
+            }
             // Firewalla MSP (30 Nov 2026, D-1223): the address and read-only token, added, changed or removed.
             if (action === "msp-save" || action === "msp-remove") {
                 const remove = action === "msp-remove";
@@ -6560,6 +6588,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <div class="small muted">${m.set ? "Used only to read your target lists and alarms. Removing it empties those pages; nothing changes in your MSP."
                         : "Optional. In MSP: Settings › API Tokens › Create, read-only. Without it the Alarms page and the target lists in rule popups stay empty."}</div></section>`)(s.msp)}
                 ${settingsClaudeBox(s.ask_claude)}
+                ${settingsAwakeBox(s.keep_awake)}
                 <section class="st-box"><div class="st-head"><h2>Credits and Licences</h2></div>
                     <div class="small">The software, lists and services this dashboard uses, and their licences: ${F.go("Credits and Licences", "credits")}.</div></section>
             </div>`;

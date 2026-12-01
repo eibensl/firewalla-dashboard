@@ -87,7 +87,7 @@ from assistant import (
     digest_mail_settings, digest_public, digest_worker, initialize_questions, questions_worker,
 )
 from setup import (   # the guided setup (its addresses register when it loads)
-    setup_needed, setup_done_at, setup_summary,
+    ON_WINDOWS, keep_awake_public, keep_awake_worker, setup_needed, setup_done_at, setup_summary,
 )
 
 
@@ -144,6 +144,7 @@ def api_settings_page():
         "msp": msp_settings_public(),
         "ask_claude": claude_settings_public(),
         "setup": setup_summary(),
+        "keep_awake": keep_awake_public(),
     }
 
 
@@ -294,6 +295,8 @@ def startup():
         patterns_needs_worker,
     ):
         start_worker(work)
+    if ON_WINDOWS:   # Keep This PC Awake (D-1228): its request belongs to its own thread
+        start_worker(keep_awake_worker)
 
 
 # BOTH-WAN NATIVE SPEEDTEST SCHEDULER

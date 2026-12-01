@@ -178,7 +178,7 @@ The installer's pages:
    * **Only this PC**: the dashboard opens only in a browser on this PC. Nothing in Windows Firewall changes.
    * **This PC and other devices on my home network**: phones, tablets and other computers on your network can open it too. The installer adds **one** Windows Firewall rule, named **Firewalla Dashboard**, for the dashboard's port, only for devices on your own network (never the internet) and only while Windows treats the network as **Private** (it says so if it isn't). Never forward a port to it on your router: it has no login.
 5. **Port**: **8180** is offered. If the installer says it is in use, type another number from 1024 to 65535 (for example 8181 or 8280) and remember it: it is part of the address.
-6. **Keep This PC Awake**: tick **Never let this PC sleep while it is plugged in** to set Windows' sleep and hibernate settings for when the PC is plugged in to **Never**. Off unless you tick it. The screen still turns off, and on battery the PC still sleeps as before. To change it back later: **Settings › System › Power & battery › Screen, sleep & hibernate timeouts**.
+6. **Keep This PC Awake**: tick **Keep this PC awake while it is plugged in** and the dashboard asks Windows not to let the PC sleep while it is plugged in. Off unless you tick it. The screen still turns off, on battery the PC still sleeps as before, and Windows' own sleep settings aren't changed. Change it any time on the dashboard's **Settings** page, in the **Keep This PC Awake** box.
 7. **Ready to Install** shows your choices; click **Install**. It copies the program, starts the dashboard and waits until it answers (up to a minute).
 8. **Finish**: it shows the dashboard's address and the **setup code**. Leave **Open the dashboard now** ticked and click **Finish**.
 
@@ -229,7 +229,7 @@ Your settings, keys and history stay.
    * **Yes**: that folder is deleted too. This can't be undone.
 3. Uninstalling never touches your router. Its last message gives the end of this copy's key line on the router (`firewalla-dashboard-shared-` and this copy's ID): **note it before you click OK**. (If you didn't, the router steps show how to find it.) The key line and the read-only filter stay on the router: remove the key as in [Remove Its Key From the Router](#3-remove-its-key-from-the-router), using that ID, and the filter there too only if no other copy of the dashboard watches this router. (If you kept the files, the ID is also in `C:\ProgramData\Firewalla Dashboard\config\copy_id`.) Then tidy up your accounts as in [step 4](#4-tidy-up-your-accounts-if-you-made-them).
 
-If you ticked **Keep This PC Awake**, uninstalling doesn't put the sleep setting back: change it in **Settings › System › Power & battery › Screen, sleep & hibernate timeouts** if you like.
+Keep This PC Awake ends with the dashboard: there is nothing to put back. (Only the 1.5 installer changed Windows' own sleep setting, to **Never** when plugged in, when its box was ticked; uninstalling doesn't put that back: change it in Windows' **Settings › System › Power & battery › Screen, sleep & hibernate timeouts** if you like.)
 
 > **Known limit:** if you uninstall with **Yes** (settings deleted) and install again, the new copy makes a new key with a new ID. The old copy's key line stays on the router, unused, until you remove it as in step 3 above.
 
@@ -239,7 +239,7 @@ The whole removal, router and accounts included, is laid out in [Removing It](#r
 
 * **The installer says the dashboard didn't answer**: open the log (**Start menu › Firewalla Dashboard › Open the Log Folder**, then `dashboard.log`) and look at the last lines. **Start Firewalla Dashboard** tries again.
 * **Other devices can't open it**: check that you chose **This PC and other devices** (run the installer again to change it), that Windows treats your network as **Private** (**Settings › Network & internet › Wi-Fi** or **Ethernet** › your network › **Network profile type**), and that you use the PC's name or address, not `localhost`.
-* **It stops when the PC sleeps**: run the installer again and tick **Keep This PC Awake**, or change the sleep setting yourself.
+* **It stops when the PC sleeps**: turn on **Keep This PC Awake** on the dashboard's **Settings** page, or change Windows' sleep setting yourself.
 * **The router connection waits**: the log says so when Windows' OpenSSH Client is missing; add it (see [What You Need](#what-you-need-1)), then stop and start the dashboard.
 
 ---

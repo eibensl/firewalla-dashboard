@@ -8,7 +8,8 @@
 ;   Welcome, the licence (personal use, as is), What You Need (says so if Windows'
 ;   OpenSSH Client is missing), where to install, who may open it (this PC
 ;   only, or the home network too: one Windows Firewall rule), the port,
-;   keep this PC awake (off unless ticked), then installs, starts the
+;   keep this PC awake (off unless ticked; the starting position of the
+;   dashboard's own Settings switch, D-1228), then installs, starts the
 ;   service and waits for the dashboard to answer.
 ;
 ; Two folders:
@@ -142,6 +143,7 @@ var
   DeleteHome: Boolean;
   CopyId: String;
   WasKeptAwake: Boolean;
+  SetSleepNever: Boolean;   { a 1.5 installer set Windows' sleep-when-plugged-in to Never }
 
 { ---------- helpers ---------- }
 
@@ -238,6 +240,20 @@ begin
     if Pos(#10, Result) > 0 then
       Result := Trim(Copy(Result, 1, Pos(#10, Result) - 1));
   end;
+end;
+
+{ The Keep This PC Awake box's starting tick: the dashboard's own switch
+  (data\keep_awake.json, perhaps changed on Settings since); else, for a copy
+  a 1.5 installer set up with the box ticked, ticked; else not ticked. }
+function KeepAwakeNow: Boolean;
+var
+  Text: AnsiString;
+begin
+  SetSleepNever := GetPreviousData('KeepAwake', '0') = '1';
+  if LoadStringFromFile(HomeDir + '\data\keep_awake.json', Text) then
+    Result := Pos('"on": true', String(Text)) > 0
+  else
+    Result := SetSleepNever;
 end;
 
 function HomeNetwork: Boolean;
@@ -456,14 +472,13 @@ begin
 
   AwakePage := CreateInputOptionPage(PortPage.ID, 'Keep This PC Awake',
     'The dashboard works only while this PC is awake.',
-    'If this PC goes to sleep, the dashboard stops watching your network until it wakes. Tick the box to set ' +
-    'Windows'' sleep and hibernate settings for when the PC is plugged in to Never. Nothing else changes: the ' +
-    'screen still turns off, and on battery the PC still sleeps as before.' + #13#10#13#10 +
-    'To change it back later: Settings > System > Power & battery > Screen, sleep & hibernate timeouts ' +
-    '(Windows 10: Settings > System > Power & sleep).',
+    'If this PC goes to sleep, the dashboard stops watching your network until it wakes. Tick the box and the ' +
+    'dashboard asks Windows not to let this PC sleep while it is plugged in. The screen still turns off, and on ' +
+    'battery the PC still sleeps as before. Windows'' own sleep settings aren''t changed.' + #13#10#13#10 +
+    'You can change this any time on the dashboard''s Settings page (Keep This PC Awake).',
     False, False);
-  AwakePage.Add('Never let this PC sleep while it is plugged in');
-  AwakePage.Values[0] := False;
+  AwakePage.Add('Keep this PC awake while it is plugged in');
+  AwakePage.Values[0] := KeepAwakeNow;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -543,9 +558,9 @@ begin
   Result := Result + NewLine + NewLine + 'Address:' + NewLine + Space + 'http://localhost:' + ChosenPort + '/next';
   Result := Result + NewLine + NewLine + 'Keep this PC awake while plugged in:' + NewLine + Space;
   if AwakePage.Values[0] then
-    Result := Result + 'yes (sleep and hibernate when plugged in: Never)'
+    Result := Result + 'yes (change it any time on the dashboard''s Settings page)'
   else
-    Result := Result + 'no (power settings unchanged)';
+    Result := Result + 'no (change it any time on the dashboard''s Settings page)';
   Result := Result + NewLine + NewLine + 'This copy''s settings, keys and history:' + NewLine + Space + HomeDir;
   if WasInstalled then
     Result := Result + ' (kept as they are)';
@@ -553,8 +568,10 @@ end;
 
 procedure RegisterPreviousData(PreviousDataKey: Integer);
 begin
-  { Read back by the uninstaller, for its closing note. }
-  if AwakePage.Values[0] then
+  { Read back by the uninstaller, for its closing note. 'KeepAwake' = 1 means
+    an installer before D-1228 (1.5) set Windows' own sleep-when-plugged-in to
+    Never; installers since don't touch it, so an update only carries it on. }
+  if SetSleepNever then
     SetPreviousData(PreviousDataKey, 'KeepAwake', '1')
   else
     SetPreviousData(PreviousDataKey, 'KeepAwake', '0');
@@ -671,13 +688,19 @@ begin
       AddProblem('The Windows Firewall rule couldn''t be added, so other devices can''t open the dashboard yet.');
 end;
 
-procedure SetPower;
+{ data\keep_awake.json: the starting position of the dashboard's Keep This
+  PC Awake switch (D-1228; app\setup.py keeps the PC awake from it). Written
+  each time, so the box ticked here is what the dashboard does; Settings
+  changes it after. Windows' own power settings are not touched. }
+procedure WriteKeepAwake;
+var
+  On: String;
 begin
-  if not AwakePage.Values[0] then
+  if not HomeIsSafe then
     Exit;
-  if (RunHidden(System32('powercfg.exe'), '/change standby-timeout-ac 0') <> 0) or
-     (RunHidden(System32('powercfg.exe'), '/change hibernate-timeout-ac 0') <> 0) then
-    AddProblem('The sleep setting couldn''t be changed: set it in Settings > System > Power & battery.');
+  if AwakePage.Values[0] then On := 'true' else On := 'false';
+  if not SaveStringToFile(HomeDir + '\data\keep_awake.json', '{"on": ' + On + ', "by": "installer"}', False) then
+    AddProblem('The Keep This PC Awake choice couldn''t be saved: set it on the dashboard''s Settings page.');
 end;
 
 procedure StartService;
@@ -720,7 +743,7 @@ begin
     WriteWindowsEnv;
     SetStatus('Setting Windows Firewall...');
     SetFirewall;
-    SetPower;
+    WriteKeepAwake;
     StartService;
     if Problems <> '' then
       SuppressibleMsgBox('Something didn''t work:' + #13#10#13#10 + Problems + #13#10#13#10 +

@@ -25,6 +25,7 @@
 # ============================================================
 
 import ipaddress
+import json
 import os
 import re
 import secrets
@@ -281,6 +282,118 @@ def setup_summary():
     (yes or no only), and where this copy's setup code is found."""
     return {"windows": ON_WINDOWS, "router": not setup_needed() and setup_tunnel_up(),
             "msp": setup_msp_set(), "mail": setup_file_ok("mail_settings")}
+
+
+# ============================================================
+# KEEP THIS PC AWAKE (Windows edition; owner, 1 Dec 2026, D-1228)
+# ============================================================
+# On, the dashboard asks Windows not to sleep while the PC is plugged in
+# (SetThreadExecutionState, ES_SYSTEM_REQUIRED, held by one thread); off, it
+# lets go at once. Windows' own sleep settings are never changed, so there
+# is nothing to put back. The switch is on Settings; the installer's Keep
+# This PC Awake page only writes its starting position into the same file.
+# Before this, the 1.5 installer set Windows' sleep-when-plugged-in to Never
+# and nothing could undo it from the dashboard.
+KEEP_AWAKE_FILE = os.path.join(core.DATA_DIR, "keep_awake.json")
+keep_awake_wake = threading.Event()   # the switch changed: act now, not at the next look
+keep_awake_state = {"holding": False, "plugged": None, "battery": None, "error": None, "since": 0}
+keep_awake_windows = {"at": 0, "ac": None, "dc": None}
+
+
+def keep_awake_on():
+    try:
+        with open(KEEP_AWAKE_FILE, encoding="utf-8") as handle:
+            return json.load(handle).get("on") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def keep_awake_save(on):
+    temporary = KEEP_AWAKE_FILE + ".tmp"
+    with open(temporary, "w", encoding="utf-8") as handle:
+        json.dump({"on": bool(on), "at": time.time(), "by": "settings"}, handle)
+    os.replace(temporary, KEEP_AWAKE_FILE)
+
+
+def keep_awake_power():
+    """(plugged in, has a battery): plugged in is None when Windows can't say."""
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [("ACLineStatus", ctypes.c_ubyte), ("BatteryFlag", ctypes.c_ubyte), ("BatteryLifePercent", ctypes.c_ubyte),
+                    ("SystemStatusFlag", ctypes.c_ubyte), ("BatteryLifeTime", ctypes.c_ulong), ("BatteryFullLifeTime", ctypes.c_ulong)]
+    status = Status()
+    if not ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(status)):
+        return None, None
+    plugged = {0: False, 1: True}.get(status.ACLineStatus)
+    return plugged, status.BatteryFlag not in (128, 255)
+
+
+def keep_awake_windows_setting():
+    """Windows' own 'sleep after' minutes for plugged in (ac) and on battery
+    (dc), 0 = never; None when powercfg can't be read. Read at most every
+    5 minutes. powercfg's words are in the PC's language, so only its
+    numbers are read: the last two are the plugged-in and battery values."""
+    now = time.time()
+    if now - keep_awake_windows["at"] < 300:
+        return keep_awake_windows
+    keep_awake_windows["at"] = now
+    try:
+        out = subprocess.run([os.path.join(os.environ.get("SYSTEMROOT", r"C:\Windows"), "System32", "powercfg.exe"),
+                              "/q", "SCHEME_CURRENT", "SUB_SLEEP", "STANDBYIDLE"],
+                             capture_output=True, text=True, timeout=15, creationflags=0x08000000).stdout
+        values = re.findall(r"0x([0-9a-fA-F]{8})\s*$", out, re.M)
+        ac, dc = (int(v, 16) // 60 for v in values[-2:]) if len(values) >= 2 else (None, None)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        ac = dc = None
+    keep_awake_windows.update(ac=ac, dc=dc)
+    return keep_awake_windows
+
+
+def keep_awake_worker():
+    """Holds Windows' 'system required' request while the switch is on and
+    the PC is plugged in (a PC that can't say counts as plugged in), and
+    drops it otherwise. The request belongs to this thread, so it is set and
+    cleared only here; it ends by itself if the dashboard stops."""
+    import ctypes
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    set_state = ctypes.windll.kernel32.SetThreadExecutionState
+    set_state.restype = ctypes.c_uint
+    set_state.argtypes = [ctypes.c_uint]
+    while True:
+        plugged, battery = keep_awake_power()
+        want = keep_awake_on() and plugged is not False
+        if set_state(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if want else 0)) == 0:
+            keep_awake_state.update(holding=False, error="Windows refused the request")
+        else:
+            if want != keep_awake_state["holding"]:
+                keep_awake_state["since"] = time.time()
+            keep_awake_state.update(holding=want, error=None)
+        keep_awake_state.update(plugged=plugged, battery=battery)
+        keep_awake_wake.wait(30)
+        keep_awake_wake.clear()
+
+
+def keep_awake_public():
+    """Settings' Keep This PC Awake box (Windows copies only)."""
+    if not ON_WINDOWS:
+        return None
+    win = keep_awake_windows_setting()
+    return {"on": keep_awake_on(), **{k: keep_awake_state[k] for k in ("holding", "plugged", "battery", "error", "since")},
+            "windows_ac": win["ac"], "windows_dc": win["dc"]}
+
+
+@app.post("/api/setup/keep-awake")
+def api_keep_awake(payload: dict = Body(default={})):
+    """Settings' Keep This PC Awake switch. No setup code, like Settings'
+    other switches (D-1226): it changes only whether this PC may sleep."""
+    if not ON_WINDOWS:
+        return {"ok": False, "error": "Only the Windows edition keeps its PC awake."}
+    on = payload.get("on") is True
+    keep_awake_save(on)
+    keep_awake_wake.set()
+    return {"ok": True, "note": "This PC now stays awake while it is plugged in." if on
+            else "This PC now sleeps as Windows' own settings say."}
 
 
 @app.get("/api/setup/state")
