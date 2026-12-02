@@ -400,9 +400,12 @@
     const shownOrder = {};   // sort key -> each row's identity, in the order last shown
     // A row's identity: its data-row-id, else the first of its first three
     // cells with text (a table that starts with a coloured dot has none in
-    // its first cell: owner, 18 Nov 2026, rows jumped under the mouse).
+    // its first cell: owner, 18 Nov 2026, rows jumped under the mouse). An
+    // open/close arrow or a dot is no text (owner, 2 Dec 2026, D-1232: a row
+    // opened with ▸ became "▾", a new row, and dropped to the table's end
+    // until the pointer left the table).
     const rowId = (parts, g) => g[0].dataset.rowId
-        || [...parts.cells(g[0])].slice(0, 3).map(c => c.textContent.replace(/\s+/g, " ").trim()).find(Boolean) || "";
+        || [...parts.cells(g[0])].slice(0, 3).map(c => c.textContent.replace(/[▸▾▶▼►●○•]/g, "").replace(/\s+/g, " ").trim()).find(Boolean) || "";
     function held(table) {
         if (!pointerAt) return false;
         const r = table.getBoundingClientRect();
@@ -1520,7 +1523,8 @@
         // Noted only when something arrived since the last look (it was written to the browser's storage every second).
         if (state.page in arrived && (arrived[state.page] || 0) > (pagesSeen()[state.page] || 0)) pageLooked(state.page);
         const seen = pagesSeen();
-        const tone = id => (arrived[id] || 0) > (seen[id] || 0) ? "new" : "open";
+        // A page may fix its own colour (Alarms, D-1232: red for Critical, yellow for Serious).
+        const tone = id => all[id]?.tone || ((arrived[id] || 0) > (seen[id] || 0) ? "new" : "open");
         const toneText = id => id in arrived ? (tone(id) === "new" ? " · something new since you last looked" : " · nothing new since you last looked") : "";
         document.querySelectorAll("#navPop [data-page], #navFoot [data-page], #nav [data-page]").forEach(button => {
             navStar(button, (waiting[button.dataset.page] || [0])[0], words(button.dataset.page) + toneText(button.dataset.page), tone(button.dataset.page));

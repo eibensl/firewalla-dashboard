@@ -1108,7 +1108,6 @@ table :is(th, td), .table .tr > * { justify-content: center; }
 .ol-item { padding: 6px 0; border-top: 1px solid var(--line); } .ol-item:first-child { border-top: 0; }
 .ol-url { overflow-wrap: anywhere; }
 /* Alarms: Mark Normal's reason box in the dashboard's own popup (D-1044). */
-.al-learn textarea { width: 100%; min-width: 360px; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 8px; font: inherit; resize: vertical; }
 /* Daily Digest settings (D-1024). */
 .st-box.dg-box { width: fit-content; max-width: 100%; }   /* only as wide as its lines (owner, 24 Nov 2026, D-1027) */
 .dg-set .st-line { align-items: center; }
@@ -1812,34 +1811,54 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 .cl-pop td { overflow-wrap: anywhere; }
 /* Policy: the chosen pair of groups, and clearing it */
 
-/* Alarms page */
-.al-table td.al-what { white-space: normal; min-width: 200px; max-width: 380px; }
-/* The alarm tables in the small text, so they fit beside the side column (owner, 18 Nov 2026). */
-.al-hist-wrap .al-table { font-size: var(--fs-small); }
+/* Alarm cards (Outbound's items use the same boxes) */
 .al-need { display: flex; gap: 14px; align-items: flex-start; padding: 10px 12px; margin-top: 8px; border: 1px solid var(--line); border-left: 3px solid var(--muted); border-radius: 8px; }
 .al-need.sev-critical { border-left-color: var(--bad); } .al-need.sev-high { border-left-color: var(--warn); }
 .al-need-sev { min-width: 110px; display: flex; flex-direction: column; gap: 4px; }
 .al-need-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .al-need-buttons { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
-.al-sugg { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line); }
-/* Alarms: the dashboard's analysis (hover bubble and popup) */
-.al-ana { display: flex; flex-direction: column; gap: 4px; max-width: 440px; }
-.al-pop .al-ana { max-width: none; margin-bottom: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; }
-.al-ana-h { font-weight: 600; }
-.al-ana-act { margin-top: 2px; }
-.al-claude { margin-bottom: 8px; }
-.al-row-buttons { white-space: nowrap; }
-.al-need-what[data-tip], .al-table td.al-what[data-tip] { cursor: help; }
-.al-sugg-what[data-tip] { cursor: help; }
-/* Alarms history: part of the page (no box of its own), so one scroll
-   moves everything; the column titles stay at the top while it scrolls. */
-/* The history table spans the page; long relay host names wrap so it never needs sideways scrolling. */
-.al-hist-wrap .al-table td:nth-child(7) { overflow-wrap: anywhere; }   /* long relay host names wrap (column 2 is the Alarm No.) */
+.al-need-what[data-tip] { cursor: help; }
+/* Tables in a scroll part of the page: one scroll moves everything; long names wrap. */
 .al-hist-wrap .cl-table td { white-space: normal; }
-.al-hist-wrap .cl-table td:first-child, .al-hist-wrap .cl-table .al-row-buttons { white-space: nowrap; }
-.al-hist-wrap .al-table th:nth-child(4), .al-hist-wrap .al-table td:nth-child(4) { min-width: 100px; }
-.al-hist-wrap .al-table th:nth-child(5), .al-hist-wrap .al-table td:nth-child(5) { min-width: 70px; }
-.al-hist-wrap .al-table th:nth-child(6), .al-hist-wrap .al-table td:nth-child(6) { min-width: 140px; }
+.al-hist-wrap .cl-table td:first-child { white-space: nowrap; }
+/* Alarms page (D-1232): one table, each row's level as a colour bar, the
+   reviewed dot, ▸ opens short lines; rings cut into the levels' shares. */
+.ap-line { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
+.ap-line [data-tip] { cursor: help; }
+.al2-rings .al2-ring { color: var(--text); }
+.al2-arc { fill: none; stroke-width: 5; transition: stroke-dasharray var(--speed) var(--ease), stroke-dashoffset var(--speed) var(--ease); }
+.al2-ring[data-tip] { cursor: help; }
+.al2-wrap .cl-table td { white-space: normal; }
+.al2-table { font-size: var(--fs-small); }
+.al2-table td.al2-bar { white-space: nowrap; border-left: 4px solid var(--al-mute); }
+.al2-row.lv-critical td.al2-bar { border-left-color: var(--bad); } .al2-row.lv-high td.al2-bar { border-left-color: var(--warn); }
+.al2-row.lv-normal td.al2-bar { border-left-color: var(--info); } .al2-row.lv-selftest td.al2-bar { border-left-color: var(--good); }
+.al2-row.lv-muted td:not(.al2-bar) { color: var(--al-mute); }
+/* Muted is a true grey in every theme (Sci-Fi's --muted is pale blue, too near Low's blue). */
+:root { --al-mute: #8d949e; }
+.al2-mc, .al2-chip-muted { color: var(--al-mute); }
+.al2-row.flag td { font-weight: 600; }
+.al2-dot { margin-left: 6px; font-size: 13px; cursor: help; } .al2-dot.on { color: var(--muted); }
+.al2-what { min-width: 160px; max-width: 340px; }
+.al2-remote { overflow-wrap: anywhere; max-width: 260px; }
+.al2-open > td { background: var(--raised); }
+.al2-more { display: flex; flex-direction: column; gap: 3px; padding: 4px 2px; text-align: left; white-space: normal; }
+.al2-more .al-need-buttons { justify-content: flex-start; margin-top: 6px; }
+.al2-trends { margin-left: 8px; font-weight: 600; }
+.al2-mutes { display: flex; flex-direction: column; gap: 4px; margin: 6px 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.al2-mute { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.al2-dlg { display: flex; flex-direction: column; gap: 6px; min-width: min(460px, 80vw); text-align: left; }
+.al2-q { font-weight: 600; margin-top: 6px; }
+.al2-pick { display: flex; gap: 8px; align-items: center; }
+.al2-dlg textarea { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); border-radius: 6px; padding: 6px 8px; font: inherit; resize: vertical; }
+.al2-steps { margin: 4px 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; }
+.al2-weeks { display: flex; gap: 14px; align-items: flex-end; }
+.al2-week { display: flex; flex-direction: column; align-items: center; gap: 3px; cursor: help; }
+.al2-week-bar { width: 34px; height: 62px; display: flex; flex-direction: column; justify-content: flex-end; }
+.al2-week-bar i, .al2-days i { display: block; width: 100%; }
+.al2-days { display: flex; gap: 2px; align-items: flex-end; height: 72px; }
+.al2-days > span { flex: 1; display: flex; flex-direction: column-reverse; justify-content: flex-start; min-width: 3px; cursor: help; }
+.al2-chip-critical { color: var(--bad); } .al2-chip-high { color: var(--warn); } .al2-chip-normal { color: var(--info); } .al2-chip-selftest { color: var(--good); }
 
 /* Rules & Groups page */
 .rg-table td { white-space: normal; }

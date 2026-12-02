@@ -475,7 +475,11 @@
             const o = d.outbound || {}, p = d.policy || {}, al = d.msp_alarms || {}, ca = d.claude_at || {};
             const w = (n, what, why, at) => ({ n: n || 0, what, why, at });
             return {
-                alarms: w(al.needs_look ?? 0, "alarm", "to look at", Math.max(al.needs_at || 0, ca.alarm || 0)),
+                // Alarms (D-1232): Critical and Serious ones not acknowledged; the * is red
+                // while a Critical one waits and yellow for Serious only, whether or not you
+                // have looked. Only Critical ones reach Status's Needs You (status).
+                alarms: { ...w(al.needs_look ?? 0, "alarm", al.critical ? `to acknowledge (${al.critical} Critical)` : "to acknowledge (Serious)", Math.max(al.needs_at || 0, ca.alarm || 0)),
+                    tone: al.critical ? "new" : "open", status: al.critical || 0, link: F.target("alarms", { lv: "flag", at: "al-list" }) },
                 outbound: w((o.needs_attention || 0) + (o.triage || 0) + (o.review || 0), "item", "need attention, triage or review", Math.max(o.newest_at || 0, ca.outbound || 0)),
                 // Stop Monitoring (D-919): Policy and Violations count nothing (no *) while stopped.
                 policy: w(p.stopped ? 0 : (p.triage || 0) + (p.to_review ?? p.review ?? 0), "connection", "to triage or review", Math.max(p.newest_at || 0, p.claude_at || 0, ca.policy || 0)),
@@ -554,6 +558,11 @@
             const toneOf = (page, at) => (at || 0) > (seen[page] || 0) ? "new" : "open";
             Object.entries(D.waiting(data)).forEach(([page, x]) => {
                 if (!x.n || !shows(page) || F.easyTopic(page)) return;
+                // Alarms: only Critical ones come to Status (D-1232).
+                if (page === "alarms") {
+                    if (x.status) rows.push({ tone: "bad", text: `${x.status} Critical alarm${x.status === 1 ? "" : "s"} to acknowledge`, link: x.link, page, area: area(page), at: x.at || null });
+                    return;
+                }
                 if (page === "equipment") {
                     (data.equipment_health?.needs || []).forEach(n => rows.push({ tone: toneOf(page, n.at), text: n.text, link: F.target("equipment", { [n.kind]: n.id }),
                         page, area: area(page), at: n.at, ack: { action: "nd-eh-seen", value: `${n.kind}:${n.id}`, tip: "You have seen this issue: it stops counting (and clears the menu's *)" } }));
@@ -614,7 +623,7 @@
                 "violations"]);
             // Alarms page: critical alarms (security, unknown VPN peer, no WAN up).
             const alarms = data.msp_alarms || {};
-            if (alarms.critical) alerts.push(["bad", `${alarms.critical} critical Firewalla alarm${alarms.critical === 1 ? "" : "s"}`, F.target("alarms", { at: "al-needs" })]);
+            if (alarms.critical) alerts.push(["bad", `${alarms.critical} critical Firewalla alarm${alarms.critical === 1 ? "" : "s"}`, F.target("alarms", { lv: "flag", at: "al-list" })]);
             // Outbound page: items assessed as Needs Attention.
             const outbound = data.outbound || {};
             if (outbound.needs_attention) alerts.push(["bad", `${outbound.needs_attention} outbound item${outbound.needs_attention === 1 ? "" : "s"} need${outbound.needs_attention === 1 ? "s" : ""} your attention`,

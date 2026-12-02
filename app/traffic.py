@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import threading
 import time
 import traceback
@@ -1194,22 +1195,46 @@ def time_24h(text):
     return re.sub(r"\b(\d{1,2}):(\d{2})\s*([AaPp][Mm])\b", to24, str(text or ""))
 
 
+def msp_alarm_ai(a):
+    """Firewalla's own AI note on an alarm (the MSP's analytics): its risk
+    flag, the first sentence of its description and its first advice."""
+    response = ((a.get("analytics") or {}).get("ai") or {}).get("response")
+    if not isinstance(response, dict) or not response:
+        return None
+    text = re.split(r"\n\s*\n|##", str(response.get("description") or ""))[0].replace("`", "").strip()
+    advice = next((str(r.get("recommendation") or "") for r in response.get("recommendations") or [] if isinstance(r, dict)), "")
+    return {"risk": bool(response.get("risk_flag")), "text": re.split(r"(?<=[.!?])\s", text, maxsplit=1)[0][:300], "advice": advice[:300]}
+
+
 def msp_alarm(a):
-    """An MSP alarm in the few fields the Alarms page shows (times in
-    messages in 24-hour form)."""
+    """An MSP alarm in the fields the Alarms page shows (times in messages
+    in 24-hour form). Alarms page redesign (owner, 2 Dec 2026, D-1232):
+    also which engine raised it (Suricata, the Default Engine's intel, or
+    Firewalla's other alarms), whether Firewalla blocked it (autoBlock: the
+    Default Engine test's intel alarm carried it, the Suricata test's had
+    none), Suricata's signature, the MSP's triage (cloudaction) and its AI note."""
     kind = str(a.get("_type") or "")
     name = (" ".join(MSP_WORDS.get(w, w.capitalize()) for w in kind.removeprefix("ALARM_").split("_"))
             if kind.startswith("ALARM_") else MSP_ALARM_TYPES.get(a.get("type"), f"Type {a.get('type')}"))
     device, remote, transfer = a.get("device") or {}, a.get("remote") or {}, a.get("transfer") or {}
+    suricata = a.get("suricata") if isinstance(a.get("suricata"), dict) and a.get("suricata") else None
+    port = remote.get("portInfo") if isinstance(remote.get("portInfo"), dict) else {}
     return {
         "aid": a.get("aid"), "ts": a.get("ts"), "kind": name, "status": "active" if a.get("status") == 1 else "archived",
         "message": time_24h(a.get("message")), "direction": a.get("direction"),
         "device": {"mac": str(device.get("id") or "").upper(), "name": device.get("name"), "ip": device.get("ip"),
-                   "group": (device.get("group") or {}).get("name"), "network": (device.get("network") or {}).get("name")}
+                   "group": (device.get("group") or {}).get("name"), "group_id": str((device.get("group") or {}).get("id") or "") or None,
+                   "network": (device.get("network") or {}).get("name")}
                   if device.get("id") else None,
-        "remote": {"name": remote.get("domain") or remote.get("ip"), "ip": remote.get("ip"),
-                   "country": remote.get("country") or remote.get("region")} if remote else None,
+        "remote": {"name": remote.get("domain") or remote.get("ip"), "ip": remote.get("ip"), "domain": remote.get("domain"),
+                   "country": remote.get("country") or remote.get("region"), "category": remote.get("category"),
+                   "port": port.get("port"), "protocol": port.get("protocol")} if remote else None,
         "bytes": sum(v for k, v in transfer.items() if k in ("upload", "download") and isinstance(v, (int, float))) or None,
+        "engine": "Suricata" if suricata or "SURICATA" in kind else "Default Engine" if kind == "ALARM_INTEL" or remote.get("category") == "intel" else "Firewalla",
+        "blocked": bool(a.get("autoBlock")),
+        "suricata": {k: suricata.get(k) for k in ("cause", "category", "classtype", "severity", "confidence")} if suricata else None,
+        "triage": a.get("cloudaction"),
+        "ai": msp_alarm_ai(a),
     }
 
 
@@ -1230,7 +1255,7 @@ def msp_alarm_summary(alarms, at):
 # to every active alarm, 25, until the first MSP read rebuilt the counts, and
 # Alarms showed a * though every one had been dealt with). The Critical
 # Alarm email's list is not kept: it is made again from the alarms themselves.
-ALARM_COUNT_KEYS = ("needs_look", "needs_at", "critical", "high", "dismissed", "learned", "hidden", "archived", "top_needs")
+ALARM_COUNT_KEYS = ("needs_look", "needs_at", "critical", "high", "acked", "muted", "selftest", "archived", "top_needs", "protect")
 
 
 def msp_cache_load():
@@ -1386,7 +1411,7 @@ def msp_worker():
             state["msp_alarms"] = {**(state.get("msp_alarms") or {}), **msp_alarm_summary(alarms, msp["alarms_at"])}
             try:
                 with alarm_lock:
-                    # Severity, dismissed and learned counts for Status and Overview; kept for the page too.
+                    # Levels, flags, mutes and Active Protect for Status and Overview; kept for the page too.
                     alarms_page_cache.update(page=alarms_page_build(), at=time.time())
             except Exception as exc:
                 print("Alarms page error:", exc)
@@ -1417,12 +1442,18 @@ def msp_worker():
 #             device on a wired or admin network (not a private MAC).
 #   normal    the rest (a PC or phone using its cloud, a camera its relay,
 #             a WAN failover). A repeat (3+ alike in 7 days) drops a level.
-# Needs a Look = active, not dismissed and not learned. Dismiss = that
-# alarm only; Mark Normal = learn its pattern (kind, device, destination's
-# base domain, size): later alarms alike are filed as Learned unless 10x
-# bigger, somewhere else or another device. Critical can't be learned.
-# Suggestions = repeats (2+ alike in 7 days) not learned or declined.
-# Nothing is written to Firewalla. Kept in /data/alarm_state.json.
+# Redesign (owner, 2 Dec 2026, D-1232): shown as Critical (red), Serious
+# (= high, yellow) and Low (= normal, blue); Suricata by its own severity,
+# the Default Engine's intel sites Critical. One table for every alarm.
+# Critical and Serious ones flag the menu (red / yellow *) until you
+# Acknowledge them; only Critical ones reach Status and email. Mute
+# (Firewalla's way: match the remote or the alarm's kind, on a device,
+# group, network or all devices) sends later alarms alike straight to the
+# table in grey, flagging nothing; Mark Normal's patterns became mutes.
+# The daily self-tests (Suricata's and the Default Engine's own tests)
+# show green, count nowhere and prove each engine works. Never mute in
+# the Firewalla app: the dashboard would never see those alarms. Nothing
+# is written to Firewalla. Kept in /data/alarm_state.json.
 # ============================================================
 
 ALARM_STATE_FILE = os.environ.get("FIREWALLA_ALARM_STATE_FILE", os.path.join(DATA_DIR, "alarm_state.json"))
@@ -1447,9 +1478,203 @@ alarm_lock = threading.Lock()
 
 def alarm_state_load():
     st = policy_read_json(ALARM_STATE_FILE) or {}
-    for key in ("dismissed", "learned", "declined", "pinned"):
+    for key in ("dismissed", "learned", "declined", "pinned", "mutes", "selftests"):
         st.setdefault(key, {})
+    if not st.get("mutes_from_learned"):
+        alarm_mutes_from_learned(st)
+        alarm_state_save(st)
     return st
+
+
+def alarm_mute_id(match, value, scope, scope_id):
+    return hashlib.sha1(f"{match}|{str(value).lower()}|{scope}|{scope_id or ''}".encode()).hexdigest()[:12]
+
+
+def alarm_mutes_from_learned(st):
+    """Mark Normal's patterns (kind, client, destination) became mutes once
+    (D-1232): the destination on that client; one with no destination (or
+    "any IP address") mutes the kind on that client."""
+    for rule in st["learned"].values():
+        dev = rule.get("device") or {}
+        mac = str(dev.get("mac") or "").upper()
+        dest = rule.get("destination")
+        by_kind = not dest or dest == "any IP address"
+        match, value = ("kind", rule.get("kind")) if by_kind else ("remote", dest)
+        scope = "device" if mac else "all"
+        if not value:
+            continue
+        mid = alarm_mute_id(match, value, scope, mac)
+        st["mutes"][mid] = {"id": mid, "match": match, "value": value, "scope": scope, "scope_id": mac or None,
+                            "scope_name": dev.get("name") if mac else "All Devices", "note": rule.get("reason") or "",
+                            "at": rule.get("at") or time.time(), "from": "Mark Normal"}
+    st["learned"], st["declined"] = {}, {}
+    st["mutes_from_learned"] = time.time()
+
+
+def alarm_mute_hits(m, a):
+    """Does mute m cover alarm a: its client is in the mute's scope, and its
+    remote (domain, a domain under it, or IP) or its kind matches."""
+    d = a.get("device") or {}
+    if m["scope"] == "device" and str(d.get("mac") or "").upper() != m.get("scope_id"):
+        return False
+    if m["scope"] == "group" and (d.get("group") or "") != m.get("scope_name"):
+        return False
+    if m["scope"] == "network" and (d.get("network") or "") != m.get("scope_name"):
+        return False
+    if m["match"] == "kind":
+        return a.get("kind") == m["value"]
+    r = a.get("remote") or {}
+    value = str(m["value"]).lower()
+    return any(n == value or n.endswith("." + value) for n in (str(x).lower() for x in (r.get("domain"), r.get("name"), r.get("ip")) if x))
+
+
+# The daily self-tests (D-1232): Firewalla's own tests (help article
+# 360053002674), sent from the NAS at 03:10. Suricata: a UDP packet to
+# 4.3.2.1:54321 (a Suricata Notice, detect only). Default Engine: a fetch of
+# examplebotnetdomain.com (an intel alarm; the first one, 2 Dec, made block
+# rule #1073 on All Devices). An engine is Something Is Wrong when its last
+# test raised no alarm within ALARM_SELFTEST_WAIT.
+ALARM_SELFTEST_WAIT = 1800
+ALARM_SELFTEST_AT = (3, 10)
+ALARM_SELFTEST_ENGINES = {"suricata": "Suricata", "default": "Default Engine"}
+
+
+def alarm_selftest_kind(a):
+    r = a.get("remote") or {}
+    if r.get("ip") == "4.3.2.1" and (a.get("engine") == "Suricata" or "suricata" in str(a.get("kind") or "").lower()):
+        return "suricata"
+    if "examplebotnetdomain.com" in f"{r.get('domain') or ''} {r.get('name') or ''} {a.get('message') or ''}":
+        return "default"
+    return None
+
+
+def alarm_selftest_run():
+    """Both tests once; what was sent is kept with the alarm state."""
+    out = {}
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+            udp.sendto(bytes([0] * 10 + [0x32, 0x32]), ("4.3.2.1", 54321))
+        out["suricata"] = {"at": time.time(), "note": "test packet sent"}
+    except OSError as exc:
+        out["suricata"] = {"at": time.time(), "error": f"not sent: {exc}"}
+    at = time.time()
+    try:
+        requests.get("http://examplebotnetdomain.com", timeout=10)
+        out["default"] = {"at": at, "note": "the test site answered"}
+    except requests.RequestException:
+        out["default"] = {"at": at, "note": "the test site didn't answer (blocked, as expected)"}
+    with alarm_lock:
+        st = alarm_state_load()
+        st["selftests"].update(out)
+        alarm_state_save(st)
+        alarms_page_cache["at"] = 0
+    # Firewalla raises the alarms within minutes: read the MSP sooner than every 5 minutes.
+    for delay in (240, 600, 1200):
+        threading.Timer(delay, msp_wake.set).start()
+    return out
+
+
+def alarm_selftest_worker():
+    """Once a day at 03:10, and at a start that missed today's."""
+    time.sleep(180)
+    while True:
+        try:
+            now = datetime.now()
+            due = now.replace(hour=ALARM_SELFTEST_AT[0], minute=ALARM_SELFTEST_AT[1], second=0, microsecond=0).timestamp()
+            last = max([t.get("at") or 0 for t in alarm_state_load()["selftests"].values()] or [0])
+            if msp_settings()[0] and time.time() >= due and last < due:
+                alarm_selftest_run()
+        except Exception as exc:
+            print("Alarm self-test error:", exc)
+        time.sleep(60)
+
+
+@app.post("/api/alarms/selftest")
+def api_alarms_selftest():
+    """Run Self-Tests Now: not more than once in 10 minutes."""
+    last = max([t.get("at") or 0 for t in alarm_state_load()["selftests"].values()] or [0])
+    if time.time() - last < 600:
+        return {"ok": False, "error": f"The self-tests ran {int((time.time() - last) // 60)} min ago: wait for their alarms (up to 30 min)."}
+    threading.Thread(target=alarm_selftest_run, daemon=True).start()
+    return {"ok": True, "note": "Self-tests sent. Their alarms arrive within about 15 minutes, shown green."}
+
+
+def alarm_protect(rows, st, now):
+    """Each Active Protect engine's state (D-1232): ok (Operational: its
+    last self-test, or a real alarm of it in 7 days, proved it), testing,
+    bad (its last self-test raised no alarm in 30 minutes) or unproven.
+    The MSP-Based Engine has no test: proven by its triage marks and AI
+    notes on the last 7 days' alarms. The router's switches are read in
+    router.py (state["active_protect"])."""
+    out = {}
+    tests = st.get("selftests") or {}
+    for key, label in ALARM_SELFTEST_ENGINES.items():
+        run = tests.get(key) or {}
+        ran = run.get("at") or 0
+        proof = max([r.get("ts") or 0 for r in rows if r.get("selftest") == key] or [0])
+        real = max([r.get("ts") or 0 for r in rows if r.get("engine") == label and not r.get("selftest")] or [0])
+        if ran and proof >= ran - 120:
+            verdict, why = "ok", f"self-test alarm at {time.strftime('%m/%d %H:%M', time.localtime(proof))}"
+        elif ran and now - ran < ALARM_SELFTEST_WAIT:
+            verdict, why = "testing", f"self-test sent at {time.strftime('%H:%M', time.localtime(ran))}, waiting for its alarm"
+        elif ran:
+            verdict, why = "bad", f"the self-test at {time.strftime('%m/%d %H:%M', time.localtime(ran))} raised no alarm" + (f" ({run['error']})" if run.get("error") else "")
+        elif proof or (real and now - real < 7 * 86400):
+            verdict, why = "ok", f"its alarm at {time.strftime('%m/%d %H:%M', time.localtime(max(proof, real)))}"
+        else:
+            verdict, why = "unproven", "no self-test yet"
+        out[key] = {"label": label, "verdict": verdict, "why": why, "tested_at": ran or None, "proof_at": max(proof, real) or None}
+    week = [r for r in rows if now - (r.get("ts") or 0) < 7 * 86400]
+    marked = sum(1 for r in week if r.get("triage") in ("review", "active", "ignore"))
+    noted = sum(1 for r in week if r.get("ai"))
+    out["msp"] = {"label": "MSP-Based Engine", "verdict": "ok" if marked or noted else "unproven",
+                  "why": f"{marked} alarm{'' if marked == 1 else 's'} triaged and {noted} with its AI note in 7 days" if marked or noted
+                  else "no triage or AI note on any alarm in 7 days", "proof_at": max([r.get("ts") or 0 for r in week if r.get("triage") or r.get("ai")] or [0]) or None}
+    out["tested_at"] = max([t.get("at") or 0 for t in tests.values()] or [0]) or None
+    return out
+
+
+def alarm_rule_for(a):
+    """The block rule Firewalla made for a blocked alarm (autoBlock): a
+    block on its domain or IP, made within 15 minutes of the alarm (the
+    test's alarm 2924 and rule #1073 were 3 s apart). -> {pid, name, on} or None."""
+    r = a.get("remote") or {}
+    names = {str(x).lower() for x in (r.get("domain"), r.get("ip")) if x}
+    ts = a.get("ts") or 0
+    for rule in (state.get("policy_rules") or {}).get("rules") or []:
+        if rule.get("action") == "block" and str(rule.get("target") or "").lower() in names and abs((rule.get("created_at") or 0) - ts) < 900:
+            return {"pid": str(rule.get("pid")), "name": rule.get("display_name") or rule.get("name"), "on": (rule.get("applies_on") or {}).get("label") if isinstance(rule.get("applies_on"), dict) else rule.get("applies_on"), "active": rule.get("active")}
+    return None
+
+
+def alarm_trends(rows, now):
+    """Alarm Trends (D-1232): plain sums over the 30 days, no AI. Muted
+    alarms and self-tests left out."""
+    real = [r for r in rows if r["state"] not in ("muted", "selftest")]
+    weeks = [{"critical": sum(1 for r in real if r["severity"] == "critical" and w * 7 * 86400 <= now - (r.get("ts") or 0) < (w + 1) * 7 * 86400),
+              "high": sum(1 for r in real if r["severity"] == "high" and w * 7 * 86400 <= now - (r.get("ts") or 0) < (w + 1) * 7 * 86400)}
+             for w in range(4)]
+    recent = [r for r in real if now - (r.get("ts") or 0) < 7 * 86400]
+    older = [r for r in real if now - (r.get("ts") or 0) >= 7 * 86400]
+    def first_seen(label, key):
+        seen = {key(r) for r in older} - {None, ""}
+        return [{"what": label, "value": v} for v in dict.fromkeys(key(r) for r in recent) if v and v not in seen]
+    new = (first_seen("kind", lambda r: r.get("kind")) + first_seen("client", lambda r: (r.get("device") or {}).get("name"))
+           + first_seen("country", lambda r: (r.get("remote") or {}).get("country")) + first_seen("signature", lambda r: (r.get("suricata") or {}).get("cause")))
+    serious = [r for r in real if r["severity"] in ("critical", "high")]
+    by_remote = {}
+    for r in serious:
+        name = (r.get("remote") or {}).get("name")
+        if name and r.get("device"):
+            by_remote.setdefault(name, set()).add(r["device"].get("name"))
+    by_client = Counter((r.get("device") or {}).get("name") for r in serious if r.get("device"))
+    this_week = Counter(r.get("kind") for r in recent)
+    last_week = Counter(r.get("kind") for r in real if 7 * 86400 <= now - (r.get("ts") or 0) < 14 * 86400)
+    change = max(set(this_week) | set(last_week), key=lambda k: abs(this_week[k] - last_week[k]), default=None)
+    return {"weeks": weeks, "new": new[:12],
+            "remotes": [{"remote": k, "clients": sorted(v)} for k, v in by_remote.items() if len(v) > 1][:6],
+            "clients": [{"client": k, "count": n} for k, n in by_client.most_common() if n >= 3][:6],
+            "change": {"kind": change, "now": this_week[change], "before": last_week[change]} if change and this_week[change] != last_week[change] else None}
 
 
 def alarm_state_save(st):
@@ -1472,21 +1697,21 @@ def alarm_pattern(a):
     return "|".join([a.get("kind") or "", device, base])
 
 
-def alarm_learned_match(a, learned):
-    rule = learned.get(alarm_pattern(a))
-    if not rule:
-        return None
-    if a.get("bytes") and rule.get("max_bytes") and a["bytes"] > ALARM_GROWTH_FACTOR * rule["max_bytes"]:
-        return None
-    return rule
-
-
 def alarm_severity(a, history, iot_macs, peers, wans_down, vendors=None):
     """(severity, why) for one alarm."""
     kind = str(a.get("kind") or "")
     low = kind.lower()
     device = a.get("device") or {}
     mac = str(device.get("mac") or "")
+    # Suricata by its own severity (D-1232: its "Suricata Notice" was Normal,
+    # no kind word matched); the Default Engine's intel sites are Critical.
+    sur = a.get("suricata") or {}
+    if sur or a.get("engine") == "Suricata":
+        level = str(sur.get("severity") or "")
+        why = f"Suricata signature, severity {level or 'not given'}" + (f", confidence {sur['confidence']}" if sur.get("confidence") else "")
+        return ("high" if level.lower() in ("minor", "informational", "info", "low") else "critical"), why
+    if a.get("engine") == "Default Engine":
+        return "critical", "a known bad (intel) site" + (", blocked by Firewalla" if a.get("blocked") else ", not blocked")
     if any(w in low for w in ALARM_CRITICAL_KINDS):
         return "critical", "a security alarm is never normal"
     if kind == "VPN Client Connection":
@@ -1510,7 +1735,9 @@ def alarm_severity(a, history, iot_macs, peers, wans_down, vendors=None):
         known = remote and outbound_base(remote) in history.get(mac.upper(), set())
         maker = alarm_maker_cloud((vendors or {}).get(mac.upper()), remote)
         personal = any(w in (str(device.get("name") or "") + " ").lower() for w in ALARM_PERSONAL_WORDS)
-        if maker:
+        if a.get("triage") == "ignore":
+            sev, why = "normal", "Firewalla's MSP marked it normal"
+        elif maker:
             sev, why = "normal", "its maker's own cloud"
         elif mac.upper() in iot_macs and not known and not personal:
             sev, why = "high", "an IoT client or camera sending a lot somewhere it doesn't normally"
@@ -1557,6 +1784,12 @@ def alarm_analysis(row, rows, st, vendors, iot, history, outbound_open):
             likely = f"Unusual: {name} (an IoT client or camera) sent {alarm_bytes_text(size) if size else 'a lot'} to {remote or 'an address'} that isn't its maker or a usual destination."
     elif kind == "Abnormal Bandwidth Usage":
         likely = f"Heavy use by {name}" + (": streaming, downloads or updates are the usual cause." if not is_iot else ", unusual for an IoT client.")
+    elif row.get("suricata"):
+        sur = row["suricata"]
+        likely = (f"Suricata matched the signature \"{sur.get('cause') or 'unnamed'}\"" + (f" ({sur['category']})" if sur.get("category") else "")
+                  + f" on traffic from {name} to {remote or 'the internet'}. Suricata only detects: the traffic was not blocked.")
+    elif row.get("engine") == "Default Engine":
+        likely = f"{name} looked up {remote or 'a site'}, on Firewalla's list of known bad sites." + (" Firewalla blocked it and made a block rule." if row.get("blocked") else " It was not blocked.")
     elif kind == "VPN Client Connection":
         likely = (row.get("message") or "A VPN connection.") + (" This is one of your VPN peers." if row["severity"] != "critical" else " This peer isn't set up on the router.")
     elif kind == "Dual WAN":
@@ -1583,24 +1816,20 @@ def alarm_analysis(row, rows, st, vendors, iot, history, outbound_open):
     if outbound_open.get(mac):
         context.append(f"{outbound_open[mac]} open Outbound item(s) for this client")
     done = []
-    dismissed = sum(1 for r in earlier if r.get("dismissed"))
-    if dismissed:
-        done.append(f"you dismissed {dismissed} alike before")
-    if row["pattern"] in st["learned"]:
-        done.append("you marked this pattern Normal: " + (st["learned"][row["pattern"]].get("reason") or ""))
-    if row["pattern"] in st["declined"]:
-        done.append("you said this pattern isn't normal")
-    # Suggested action
-    if row["severity"] == "critical":
-        action = ("Look now", "a critical alarm is never normal; check the client and archive it in the app when handled")
-    elif row["pattern"] in st["declined"]:
-        action = ("Look", "you said alarms like this aren't normal")
+    acked = sum(1 for r in earlier if r.get("acked"))
+    if acked:
+        done.append(f"you acknowledged {acked} alike before")
+    # Suggested action (D-1232: red and yellow need you, the rest is background)
+    if row.get("selftest"):
+        action = ("Nothing to do", "the dashboard's own daily self-test")
+    elif row["severity"] == "critical":
+        action = ("Look now", "check the client; Block it if it wasn't blocked, then Acknowledge")
     elif row["severity"] == "high":
-        action = ("Look", "unusual for an IoT client or camera" + ("; it has happened before, so if you know where it goes (for example the maker's servers), Mark Normal" if earlier else ""))
+        action = ("Look", "unusual for this client" + ("; it has happened before: if you know where it goes, Mute it" if earlier else ""))
     elif maker or len(alike) >= 3:
-        action = ("Mark Normal", ("it repeats with a similar size" if sizes else f"it repeats ({len(alike)} in 30 days)") if len(alike) >= 3 else "its maker's own cloud")
+        action = ("Mute if it bothers you", ("it repeats with a similar size" if sizes else f"it repeats ({len(alike)} in 30 days)") if len(alike) >= 3 else "its maker's own cloud")
     else:
-        action = ("Dismiss", "a one-off with nothing unusual about it")
+        action = ("Nothing to do", "background: nothing unusual about it")
     return {"likely": likely, "history": hist, "context": context, "done": done, "action": action[0], "action_why": action[1]}
 
 
@@ -1660,65 +1889,63 @@ def alarms_page_build(now=None):
             sev = "normal" if sev == "high" else sev
             why += f" · {alike[pattern]} alike this week"
         aid = str(a.get("aid"))
-        learned = None if sev == "critical" else alarm_learned_match(a, st["learned"])
-        # A destination you hid on Traffic: its alarms come in as Hidden (no
-        # review); a Critical one still asks for you (the user, 15 Nov 2026).
+        selftest = alarm_selftest_kind(a)
+        mute = None if selftest else next((m for m in st["mutes"].values() if alarm_mute_hits(m, a)), None)
+        # A destination you hid on Traffic: its alarms come in muted (the user,
+        # 15 Nov 2026: no review); a Critical one still asks for you.
         remote = a.get("remote") or {}
-        hid = sev != "critical" and bool(hidden) and traffic_is_hidden(hidden, (a.get("device") or {}).get("mac"), remote.get("name"), remote.get("ip"))
-        status = "archived" if a.get("status") != "active" else "dismissed" if aid in st["dismissed"] \
-            else "hidden" if hid else "learned" if learned else "active"
+        hid = not selftest and not mute and sev != "critical" and bool(hidden) and traffic_is_hidden(hidden, (a.get("device") or {}).get("mac"), remote.get("name"), remote.get("ip"))
+        status = "selftest" if selftest else "muted" if mute or hid else "archived" if a.get("status") != "active" else "active"
+        acked = st["dismissed"].get(aid)
         rows.append({**a, "device": alarms_device(a.get("device")), "aid": aid, "severity": sev, "why": why, "pattern": pattern, "state": status,
-                     "dismissed": st["dismissed"].get(aid), "learned_as": learned.get("reason") if learned else None,
-                     "pinned": st["pinned"].get(aid)})
-    for rule in st["learned"].values():
-        rule["silenced"] = sum(1 for r in rows if r["pattern"] == rule["pattern"] and r["state"] == "learned")
+                     "selftest": selftest, "acked": acked,
+                     "muted_by": mute["id"] if mute else ("hidden" if hid else None),
+                     # Red and yellow need you until acknowledged; the rest is background (D-1232).
+                     "flag": status == "active" and not acked and sev in ("critical", "high"),
+                     "rule": alarm_rule_for(a) if a.get("blocked") else None})
     outbound_open = Counter((i.get("device") or {}).get("mac") for i in outbound_state_load()["items"].values()
                             if i.get("status") in ("open", "needs_attention"))
     for r in rows:
         r["analysis"] = alarm_analysis(r, rows, st, vendors, iot, history, outbound_open)
-    needs = sorted([r for r in rows if r["state"] == "active"], key=lambda r: (-ALARM_SEVERITY[r["severity"]], -(r.get("ts") or 0)))
-    # Suggestions: patterns seen 2+ times this week, not learned or declined, never critical.
-    suggestions = []
-    for pattern, count in alike.most_common():
-        if count < 2 or pattern in st["learned"] or pattern in st["declined"]:
-            continue
-        sample = [r for r in rows if r["pattern"] == pattern and now - (r.get("ts") or 0) < 7 * 86400]
-        if not sample or any(r["severity"] == "critical" for r in sample):
-            continue
-        sizes = [r["bytes"] for r in sample if r.get("bytes")]
-        first = sample[0]
-        suggestions.append({"pattern": pattern, "kind": first.get("kind"), "device": first.get("device"),
-                            "destination": pattern.split("|")[2] or None,
-                            "count": count, "min_bytes": min(sizes) if sizes else None, "max_bytes": max(sizes) if sizes else None,
-                            "last": max(r.get("ts") or 0 for r in sample), "aid": first["aid"]})
-    per_day = Counter(time.strftime("%Y-%m-%d", time.localtime(r.get("ts") or 0)) for r in rows)
+    flagged = sorted([r for r in rows if r["flag"]], key=lambda r: (-ALARM_SEVERITY[r["severity"]], -(r.get("ts") or 0)))
+    counted = [r for r in rows if r["state"] != "selftest"]
+    level = lambda r: "muted" if r["state"] == "muted" else r["severity"]
+    activity = {name: dict(Counter(level(r) for r in counted if now - (r.get("ts") or 0) < secs))
+                for name, secs in (("24h", 86400), ("7d", 7 * 86400), ("14d", 14 * 86400), ("30d", 30 * 86400))}
+    per_day = {}
+    for r in counted:
+        day = per_day.setdefault(time.strftime("%Y-%m-%d", time.localtime(r.get("ts") or 0)), Counter())
+        day[level(r)] += 1
+    critical = [r for r in flagged if r["severity"] == "critical"]
     counts = {
-        "needs_look": len(needs), "needs_at": max([r.get("ts") or 0 for r in needs] or [0]),   # for the menu's * colour
-        "critical": sum(1 for r in needs if r["severity"] == "critical"),
-        "high": sum(1 for r in needs if r["severity"] == "high"),
-        "dismissed": sum(1 for r in rows if r["state"] == "dismissed"),
-        "learned": sum(1 for r in rows if r["state"] == "learned"),
-        "hidden": sum(1 for r in rows if r["state"] == "hidden"),
+        # needs_look: what flags the menu (Critical and Serious not acknowledged); needs_at for its * colour.
+        "needs_look": len(flagged), "needs_at": max([r.get("ts") or 0 for r in flagged] or [0]),
+        "critical": len(critical), "high": len(flagged) - len(critical),
+        "acked": sum(1 for r in rows if r["acked"]), "muted": sum(1 for r in rows if r["state"] == "muted"),
+        "selftest": sum(1 for r in rows if r["state"] == "selftest"),
         "archived": sum(1 for r in rows if r["state"] == "archived"),
         "active_at_firewalla": sum(1 for r in rows if r.get("status") == "active"),
-        "last_24h": sum(1 for r in rows if now - (r.get("ts") or 0) < 86400),
-        "last_7d": len(week), "total": len(rows),
+        "last_24h": sum(1 for r in counted if now - (r.get("ts") or 0) < 86400),
+        "last_7d": sum(1 for r in counted if now - (r.get("ts") or 0) < 7 * 86400), "total": len(counted),
     }
-    state["msp_alarms"] = {**msp_alarm_summary(alarms, msp.get("alarms_at")), **counts,
-                           "top_needs": [[r["kind"], r["severity"]] for r in needs[:3]],
-                           # For the Critical Alarm email (alert_worker).
+    protect = alarm_protect(rows, st, now)
+    state["msp_alarms"] = {**msp_alarm_summary(alarms, msp.get("alarms_at")), **counts, "protect": protect,
+                           "top_needs": [[r["kind"], r["severity"]] for r in flagged[:3]],
+                           # For the Critical Alarm email (alert_worker): never a muted one or a self-test.
                            "critical_list": [{"aid": r["aid"], "kind": r.get("kind"), "message": r.get("message"), "ts": r.get("ts"),
                                               "device": (r.get("device") or {}).get("name"), "why": r.get("why"),
                                               "likely": (r.get("analysis") or {}).get("likely")}
-                                             for r in needs if r["severity"] == "critical"]}
-    return {"at": msp.get("alarms_at"), "error": msp.get("error"), "counts": counts, "needs": needs, "alarms": rows,
-            "suggestions": suggestions[:8],
-            "learned": sorted(st["learned"].values(), key=lambda r: -r.get("at", 0)),
-            "per_day": sorted(per_day.items()),
-            "by_kind": Counter(r.get("kind") for r in rows).most_common(),
+                                             for r in critical]}
+    mutes = sorted(st["mutes"].values(), key=lambda m: -(m.get("at") or 0))
+    for m in mutes:
+        m["silenced"] = sum(1 for r in rows if r.get("muted_by") == m["id"])
+    return {"at": msp.get("alarms_at"), "error": msp.get("error"), "counts": counts, "alarms": rows, "flagged": [r["aid"] for r in flagged],
+            "activity": activity, "protect": protect, "mutes": mutes, "trends": alarm_trends(rows, now),
+            "per_day": sorted((d, dict(c)) for d, c in per_day.items()),
+            "by_kind": Counter(r.get("kind") for r in counted).most_common(),
             "noisy": [{"mac": mac, "name": name, "count": n, "peer": "_PEER:" in str(mac or ""),
                        "gone": any((r.get("device") or {}).get("gone") for r in rows if (r.get("device") or {}).get("mac") == mac)} for (mac, name), n in
-                      Counter(((r.get("device") or {}).get("mac"), (r.get("device") or {}).get("name")) for r in rows if r.get("device")).most_common(6)]}
+                      Counter(((r.get("device") or {}).get("mac"), (r.get("device") or {}).get("name")) for r in counted if r.get("device")).most_common(6)]}
 
 
 ALARMS_PAGE_KEEP_SECONDS = 20
@@ -1741,62 +1968,49 @@ def api_alarms_page():
 
 @app.post("/api/alarms/act")
 def api_alarms_act(payload: dict = Body(default={})):
-    """action: dismiss | undismiss (aids, note) · pin | unpin (aids; owner,
-    18 Nov 2026: kept at the top of the page) · learn (aid, reason) ·
-    forget (pattern) · decline (pattern)."""
+    """action: ack | unack (aids, note; Acknowledge: the alarm stops
+    flagging the menu and Status) · mute (match "remote" | "kind", value,
+    scope "device" | "group" | "network" | "all", scope_id, scope_name,
+    note) · unmute (id). D-1232: Mute replaces Mark Normal, Learned and
+    Suggestions; nothing is written to Firewalla."""
     action = payload.get("action")
     fields = Fields(payload)
     aids = fields.strings("aids", 500, 100)
-    pattern = fields.text("pattern", 300, strip=False)
     with alarm_lock:
         alarms_page_cache["at"] = 0   # the page is built again after this
         st = alarm_state_load()
         now = time.time()
         by_aid = {str(a.get("aid")): a for a in msp.get("alarms") or []}
-        if action == "dismiss":
+        if action == "ack":
             for aid in aids:
                 st["dismissed"][aid] = {"at": now, "note": fields.text("note", 300, strip=False)}
-        elif action == "undismiss":
+        elif action == "unack":
             for aid in aids:
                 st["dismissed"].pop(aid, None)
-        elif action == "pin":
-            for aid in aids:
-                if aid in by_aid:
-                    st["pinned"][aid] = now
-        elif action == "unpin":
-            for aid in aids:
-                st["pinned"].pop(aid, None)
-        elif action == "learn":
-            reason = fields.text("reason", 500)
-            a = by_aid.get(str(payload.get("aid"))[:100])
-            if not a:
-                return {"ok": False, "error": "no such alarm"}
-            if not reason:
-                return {"ok": False, "error": "say why it's normal"}
-            page = alarms_page_build(now)
-            row = next((r for r in page["alarms"] if r["aid"] == str(a.get("aid"))), None)
-            if row and row["severity"] == "critical":
-                return {"ok": False, "error": "a critical alarm can't be learned"}
-            pattern = alarm_pattern(a)
-            sizes = [x.get("bytes") for x in msp.get("alarms") or [] if alarm_pattern(x) == pattern and x.get("bytes")]
-            st["learned"][pattern] = {"pattern": pattern, "kind": a.get("kind"), "device": a.get("device"),
-                                      "destination": pattern.split("|")[2] or None,
-                                      "max_bytes": max(sizes) if sizes else None, "reason": reason[:300], "at": now}
-            st["declined"].pop(pattern, None)
-        elif action == "forget":
-            st["learned"].pop(pattern, None)
-        elif action == "decline":
-            if pattern:
-                st["declined"][pattern] = now
+        elif action == "mute":
+            match = fields.choice("match", ("remote", "kind"))
+            scope = fields.choice("scope", ("device", "group", "network", "all"))
+            value = fields.text("value", 300)
+            scope_id = str(fields.text("scope_id", 100) or "").upper() or None
+            scope_name = fields.text("scope_name", 200) or ("All Devices" if scope == "all" else "")
+            if not match or not scope or not value:
+                return {"ok": False, "error": "Pick what to match and where."}
+            if scope != "all" and not (scope_id if scope == "device" else scope_name):
+                return {"ok": False, "error": "This alarm has no client, group or network for that choice: pick All Devices."}
+            mid = alarm_mute_id(match, value, scope, scope_id if scope == "device" else scope_name)
+            st["mutes"][mid] = {"id": mid, "match": match, "value": value, "scope": scope, "scope_id": scope_id if scope == "device" else None,
+                                "scope_name": scope_name, "note": fields.text("note", 300) or "", "at": now, "from": fields.text("aid", 100) or ""}
+        elif action == "unmute":
+            st["mutes"].pop(fields.text("id", 40) or "", None)
         else:
             return {"ok": False, "error": "unknown action"}
-        # Dismissals and pins of alarms long gone are dropped (27 Nov 2026:
+        # Acknowledgements of alarms long gone are dropped (27 Nov 2026:
         # they were kept for ever): the alarm is no longer in Firewalla's
         # list, and the mark is older than every alarm listed and 90 days.
         if by_aid:
             gone_before = min(now - 90 * 86400, min(a.get("ts") or now for a in by_aid.values()))
             st["dismissed"] = {aid: d for aid, d in st["dismissed"].items() if aid in by_aid or (d.get("at") or now) >= gone_before}
-            st["pinned"] = {aid: at for aid, at in st["pinned"].items() if aid in by_aid or (at or now) >= gone_before}
+        st["pinned"] = {}
         alarm_state_save(st)
         return {"ok": True, "page": alarms_page_build(now)}
 

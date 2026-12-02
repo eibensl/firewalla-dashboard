@@ -4,6 +4,7 @@
 import ipaddress
 import json
 import os
+import re
 import time
 import traceback
 import requests
@@ -1814,6 +1815,19 @@ def publish_settings(system_data, now):
                          if isinstance(a, dict) and a.get("type") == "static" and a.get("ipv4")],
         }
     upnp = network_config.get("upnp") if isinstance(network_config.get("upnp"), dict) else {}
+    # Active Protect's engine switches (owner, 2 Dec 2026, D-1232): every box
+    # setting and running feature whose name speaks of an engine, as the
+    # router keeps them; the page reads Default Engine, Suricata and the MSP
+    # engine from them (their exact names were not mapped before this).
+    engine_word = re.compile(r"suric|intel|cyber|ips|ids|threat|protect|behav|strict|nse|alarm|secur|engine|msp|cloud|ai_", re.I)
+    picked = {}
+    for where, part in (("policy", box), ("runtimeFeatures", running), ("userFeatures", system_data.get("userFeatures")),
+                        ("features", system_data.get("features")), ("config", system_data.get("config"))):
+        for key, value in (part.items() if isinstance(part, dict) else ()):
+            if engine_word.search(str(key)):
+                text = json.dumps(value, default=str)
+                picked[f"{where}.{key}"] = value if len(text) <= 400 else text[:400] + "..."
+    state["active_protect"] = {"at": now, "keys": picked}
     feature_settings.update({   # its keys are the same every time: nothing to take out first
         "updated_at": now,
         "box": {

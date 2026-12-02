@@ -470,8 +470,7 @@ def claude_alarm_facts(ref):
                                     "size": f"{(r.get('bytes') or 0) / 1e6:.1f} MB", "remote": (r.get("remote") or {}).get("name"),
                                     "state": r.get("state")}
                                    for r in page["alarms"] if r["pattern"] == row["pattern"] and r["aid"] != ref][:12]
-    facts["choices"] = ["mark_normal", "dismiss", "keep_watching", "act_in_app"] if row["severity"] != "critical" \
-        else ["dismiss", "keep_watching", "act_in_app"]
+    facts["choices"] = ["acknowledge", "mute", "keep_watching"] + ([] if row.get("blocked") else ["block_it"])
     return facts
 
 
@@ -747,7 +746,7 @@ def claude_batch_candidates(st, now):
     with alarm_lock:
         alarms = alarms_page_build(now)["alarms"]
     for r in sorted(alarms, key=lambda r: -(r.get("ts") or 0)):
-        if (r.get("ts") or 0) >= now - CLAUDE_BATCH_ALARM_DAYS * 86400 and r.get("state") != "hidden" and want(f"alarm:{r['aid']}"):
+        if (r.get("ts") or 0) >= now - CLAUDE_BATCH_ALARM_DAYS * 86400 and r.get("state") not in ("muted", "selftest") and want(f"alarm:{r['aid']}"):
             (first if r.get("severity") in ("critical", "high") else rest).append((f"alarm:{r['aid']}", None, r.get("ts") or 0))
     ob = outbound_data()
     for i in (ob.get("needs_attention") or []) + (ob.get("review") or []) + (ob.get("triage") or []):
@@ -1404,6 +1403,7 @@ CLAUDE_CHOICE_WORDS = {"keep_allowing": "Allow", "keep_blocking": "Block", "star
                        "start_allowing": "Allow", "go_with_rules": "Go with Rules", "show_me_how": "Show Me How",
                        "false_alarm": "Keep As Your Rules Say", "discard": "Delete", "investigate": "Investigate", "dismiss": "Dismiss",
                        "mark_normal": "Mark Normal", "keep_watching": "Keep Watching", "act_in_app": "Change Something in the Firewalla App",
+                       "acknowledge": "Acknowledge", "mute": "Mute", "block_it": "Block It",
                        "nothing_needed": "Nothing Needed", "allow_a_domain": "Allow One Domain", "test_the_site": "Test Internet Access",
                        "look_further": "Look Further", "normal": "Normal", "needs_attention": "Needs Attention",
                        "carry_on": "Carry On", "look_again": "Look Again", "return_to_new": "Return to New",
@@ -2429,8 +2429,8 @@ def digest_facts(now=None):
         cl = p.get("claude")
         return {
             "counts": p.get("counts"),
-            "needs_a_look": [{"kind": r.get("kind"), "message": r.get("message"), "severity": r.get("severity"), "why": r.get("why"),
-                              "when": when(r.get("ts")), "claude": claude_said(cl, r.get("aid"))} for r in p.get("needs") or []][:10],
+            "to_acknowledge": [{"kind": r.get("kind"), "message": r.get("message"), "severity": r.get("severity"), "why": r.get("why"),
+                              "when": when(r.get("ts")), "claude": claude_said(cl, r.get("aid"))} for r in p.get("alarms") or [] if r.get("flag")][:10],
             "last_24h": [{"kind": r.get("kind"), "message": r.get("message"), "state": r.get("state")}
                          for r in p.get("alarms") or [] if (r.get("ts") or 0) >= now - 86400][:15],
         }
@@ -2873,6 +2873,7 @@ ALERT_KINDS = {
     "poor": ("Degraded Link", "pings lost or slow for 10 minutes, and back to normal"),
     "health": ("Dashboard Part Not Working", "a part under Dashboard Health failing for 10 minutes, and working again"),
     "critical": ("Critical Firewalla Alarm", "a new Critical alarm on the Alarms page"),
+    "engine": ("Active Protect Engine Problem", "an engine's daily self-test raised no alarm, and when it works again"),
     "equipment": ("AP or Switch Outage", "an access point or switch in Outage for 2 minutes, and back"),
     "client_offline": ("Client Offline", "a client offline longer than its Warn After time (Offline Email Warnings, below), and back online"),
     "assessment": ("Network Assessment Findings", "one email when the Network Assessment's findings are ready, one when its 7-day findings are, and one for each new 7-day finding"),
@@ -2880,7 +2881,7 @@ ALERT_KINDS = {
     "portforward": ("Port Forward Changed", "a port forward added, removed or changed, or UPnP / NAT-PMP switched on or off for a network"),
     "route": ("Route Changed", "how traffic leaves changed (dual-WAN mode, primary, Failback), or a route rule, VPN client or other route added, removed or changed"),
 }
-ALERT_LINKS = {"critical": "alarms", "health": "settings", "equipment": "equipment", "client_offline": "devices", "assessment": "assessment",
+ALERT_LINKS = {"critical": "alarms", "engine": "alarms", "health": "settings", "equipment": "equipment", "client_offline": "devices", "assessment": "assessment",
                "blockpattern": "blockedpatterns", "portforward": "portforwards", "route": "routes"}
 ALERT_ASSESSMENT_NAMED = 8   # most findings named in the email
 ALERT_ASSESSMENT_SETTLE = 600   # the findings must have been there this long (seconds) before the email
@@ -3172,6 +3173,19 @@ def alert_critical(st, now):
     st["seen_critical"] = st["seen_critical"][-500:]
 
 
+def alert_engines(st, now):
+    """Active Protect (D-1232): an engine whose self-test raised no alarm
+    is an open problem until a later test proves it again."""
+    protect = (state.get("msp_alarms") or {}).get("protect") or {}
+    for key in ("default", "suricata"):
+        e = protect.get(key) or {}
+        if e.get("verdict") == "bad":
+            alert_open(st, f"engine:{key}", "engine", f"{e.get('label')}: Something Is Wrong",
+                       f"Active Protect's {e.get('label')}: {e.get('why')}. It may be off or not working; check Protect, Active Protect in the Firewalla app.", now)
+        elif e.get("verdict") == "ok":
+            alert_resolve(st, f"engine:{key}", f"{e.get('label')}: Operational again", f"Its self-test raised its alarm again ({e.get('why')}); it was out for {{span}}.", now)
+
+
 def alert_blockpatterns(st, now):
     """One email each time a Blocked Traffic Pattern's fix fails
     (D-1104): a try after Resolved - Monitor, or after it was resolved.
@@ -3436,7 +3450,7 @@ def alert_worker():
                         alert_live["in_use"] = None
                     for check in (alert_wans, alert_poor, alert_parts, alert_clients):
                         run(check)
-                for check in (alert_equipment, alert_critical, alert_assessment, alert_blockpatterns, alert_portforwards, alert_routes, alert_send):
+                for check in (alert_equipment, alert_critical, alert_engines, alert_assessment, alert_blockpatterns, alert_portforwards, alert_routes, alert_send):
                     run(check)
                 st["log"] = [e for e in st["log"] if e["at"] >= now - ALERT_KEEP_SECONDS]
                 st["per_day"] = {d: n for d, n in st["per_day"].items() if d >= datetime.fromtimestamp(now - 7 * 86400).strftime("%Y-%m-%d")}

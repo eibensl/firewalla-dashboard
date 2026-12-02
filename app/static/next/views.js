@@ -343,6 +343,7 @@
                         const inner = `<div class="st-verdict-main">
                                 <div class="st-headline">${headline}</div>
                                 ${list}${plannedLine}
+                                ${apLine(data, false)}
                                 <div class="st-summary">${summary}</div>
                             </div>
                             <div class="st-last small">${problem ? `Last Problem<br><span>${F.esc(problem.text)} · ${F.dateTime(problem.at)}</span>` : "No problems recorded"}</div>`;
@@ -516,7 +517,7 @@
     // Allow / Block: New Connections' two buttons (they were Keep Allowing, Keep Blocking, Start Blocking, Start Allowing).
     const CL_CHOICE = { keep_allowing: "Allow", keep_blocking: "Block", start_blocking: "Block",
         start_allowing: "Allow", go_with_rules: "Go with Rules", show_me_how: "Show Me How", false_alarm: "Keep As Your Rules Say", discard: "Delete", investigate: "Investigate",
-        dismiss: "Dismiss", mark_normal: "Mark Normal", keep_watching: "Keep Watching", act_in_app: "Change Something in the Firewalla App",
+        dismiss: "Dismiss", mark_normal: "Mark Normal", keep_watching: "Keep Watching", act_in_app: "Change Something in the Firewalla App", acknowledge: "Acknowledge", mute: "Mute", block_it: "Block It",
         nothing_needed: "Nothing Needed", allow_a_domain: "Allow One Domain", test_the_site: "Test Internet Access", look_further: "Look Further",
         normal: "Normal", needs_attention: "Needs Attention", carry_on: "Carry On", look_again: "Look Again" };
     // Claude removed or switched off on Settings, never set up, or its key or sign-in refused: Claude
@@ -2612,203 +2613,320 @@
         }
     };
 
-    // Alarms: Firewalla's alarms, handled here (agreed 14 Nov 2026). Needs
-    // a Look (active, not dismissed or learned, most severe first) with
-    // Dismiss, Dismiss All and Mark Normal; Suggestions (repeats that look
-    // normal); History with tabs (t: all, active, dismissed, learned,
-    // archived), kind chips (kind), search and Export (every table's ⤓). Nothing is
-    // changed at Firewalla: archive or mute in the app or MSP.
-    const AL_TABS = [["all", "All"], ["active", "Active"], ["dismissed", "Dismissed"], ["learned", "Learned"], ["hidden", "Hidden"], ["archived", "Archived"]];
-    // Hidden: the alarm's destination was hidden on Traffic, so it needs no
-    // review (Critical ones still do).
-    const AL_HIDDEN_NOTE = "destination hidden on Traffic: no review needed";
-    const AL_SEV = { critical: ["bad", "CRITICAL"], high: ["warn", "HIGH"], normal: ["muted", "NORMAL"] };
+    // Alarms (redesign, owner 2 Dec 2026, D-1232): one table for every
+    // alarm, Active Protect's (Suricata, the Default Engine) and Firewalla's
+    // others together. Top: the Active Protect line (each engine Operational
+    // or not, from the daily self-tests) and Alarm Activity, four rings (24
+    // hours, 7, 14, 30 days) cut into Critical red, Serious yellow, Low blue
+    // and Muted grey. Each alarm is one row (a colour bar for its level, a
+    // dot until you Acknowledge a red or yellow one), opened with ▸ to short
+    // labelled lines and its buttons: Acknowledge, Mute (match the remote or
+    // the alarm type, on the client, its group, its network or all devices),
+    // Block or Unblock (Show Me How steps; nothing is changed at Firewalla).
+    // Filters (lv, kind, search); Alarm Trends pop-up; per day, By Kind,
+    // Noisiest Clients and the Inbound cards below.
+    const AL_LV = { critical: ["bad", "Critical"], high: ["warn", "Serious"], normal: ["info", "Low"], muted: ["muted", "Muted"], selftest: ["good", "Self-test"] };
+    const AL_FILTERS = [["all", "All"], ["flag", "Needs You"], ["critical", "Critical"], ["high", "Serious"], ["normal", "Low"], ["muted", "Muted"], ["selftest", "Self-test"]];
+    const ALARM_RANK = { critical: 5, high: 4, normal: 3, muted: 2, selftest: 1 };
+    const AL_TRIAGE = { review: "to review", active: "active", ignore: "marked normal" };
+    const alOpen = new Set();   // alarms opened with ▸ (kept through redraws)
     let alPage = null;
-    const alSev = r => `<span class="pl-tag ${AL_SEV[r.severity][0]}">${AL_SEV[r.severity][1]}</span>`;
-    // The dashboard's analysis of an alarm (rules and history, not AI): on
-    // hover (data-tip) and in the alarm's popup. Claude's own assessment
-    // will sit above it once Claude runs on the NAS.
-    const alAnalysis = (r, full) => {
-        const a = r.analysis;
-        if (!a) return "";
-        return `<div class="al-ana"><div class="al-ana-h">Dashboard analysis <span class="muted">· rules and history, not AI</span></div>
-            <div>${F.esc(a.likely)}</div>
-            <div class="small"><span class="muted">History:</span> ${F.esc(a.history)}</div>
-            ${a.context.map(c => `<div class="small"><span class="muted">Context:</span> ${F.esc(c)}</div>`).join("")}
-            ${a.done.map(d => `<div class="small"><span class="muted">Before:</span> ${F.esc(d)}</div>`).join("")}
-            <div class="small al-ana-act"><strong>Suggested: ${F.esc(a.action)}</strong> <span class="muted">· ${F.esc(a.action_why)}</span></div>
-            ${full ? "" : `<div class="small muted">Click Details for more.</div>`}</div>`;
-    };
-    const alTip = r => r.analysis ? ` data-tip-html data-tip="${F.esc(alAnalysis(r, false))}"` : "";
-    const alWhat = r => {
-        const remote = r.remote?.name ? ` <span class="muted">→ ${F.esc(r.remote.name)}${r.remote.country ? " · " + F.esc(r.remote.country) : ""}</span>` : "";
-        return `${F.esc(r.message || "")}${remote}`;
-    };
+    const alLv = r => r.state === "selftest" ? "selftest" : r.state === "muted" ? "muted" : r.severity;
+    const alTag = r => `<span class="pl-tag ${AL_LV[alLv(r)][0]}">${AL_LV[alLv(r)][1]}</span>`;
+    const alRemote = r => r.remote?.domain || r.remote?.ip || r.remote?.name || "";
+    const alWhat = r => r.suricata?.cause ? `Suricata: ${r.suricata.cause}` : r.engine === "Default Engine" ? `Known bad site` : r.kind || "Alarm";
     // An alarm's client by name: a link to its pop-up, or marked VPN (a VPN
     // connection, D-973) or no longer on your network (no link, D-972).
     const alName = d => d.peer || String(d.mac || "").includes("_PEER:") ? `${F.esc(d.name || "--")} <span class="small muted">· VPN</span>`
         : d.gone ? `${F.esc(d.name || d.mac || "--")} <span class="small muted">· no longer on your network</span>`
         : String(d.mac || "").includes(":") ? `<a href="#" data-client="${F.esc(d.mac)}">${F.esc(d.name || d.mac)}</a>` : F.esc(d.name || "--");
-    const alDevice = r => r.device ? alName(r.device)
-        + `<div class="small muted">${F.esc([r.device.group, r.device.network].filter(Boolean).join(" · "))}</div>` : `<span class="muted">--</span>`;
+    const alOutcome = r => !r.remote ? `<span class="muted">--</span>` : r.blocked ? `<span class="good">Blocked</span>` : `<span class="muted">Detected Only</span>`;
+    // The reviewed dot: hollow while a red or yellow alarm waits for you, filled once acknowledged.
+    const alDot = r => r.acked ? `<span class="al2-dot on" data-tip="Acknowledged ${F.esc(F.dateTime(r.acked.at))}">●</span>`
+        : r.flag ? `<span class="al2-dot ${AL_LV[r.severity][0]}" data-tip="Not acknowledged: it flags the menu${r.severity === "critical" ? " and Status" : ""} until you Acknowledge it">○</span>` : "";
+    const alMuteWords = m => `${m.match === "kind" ? `Alarm Type "${m.value}"` : m.value} on ${m.scope === "all" ? "All Devices" : `${{ device: "client", group: "group", network: "network" }[m.scope]} ${m.scope_name || m.scope_id || ""}`}`;
 
-    // The row of three small boxes between Suggestions and History: always
-    // one row, each a third of the width, so History below can span the
-    // page (Also Shown On, the fourth, went in the 20 Nov 2026 page walk).
-    function alGlance(s, perDay) {
-        const day = `<section class="st-box"><div class="st-head"><h2>Alarms per Day</h2><span class="small muted">30 days</span></div>${perDay}</section>`;
+    // Active Protect (D-1232): the engines' switches as the router keeps
+    // them (data.active_protect.keys, names matched here) and whether each
+    // works (data.msp_alarms.protect, from the self-tests and its alarms).
+    // The router's names (read 2 Dec 2026): runtimeFeatures cyber_security and fast_intel
+    // (Default Engine), basic_suricata and pcap_suricata (Suricata).
+    const AP_ENGINES = [["default", "Default Engine", /^(cyber_security|fast_intel)$/], ["suricata", "Suricata", /^(basic_suricata|pcap_suricata)$/],
+        ["msp", "MSP-Based Engine", /^$/]];   // no switch of its own in the router's data (msp_sync_* only sync with the MSP): judged by its marks
+    const AP_WORDS = { ok: ["good", "Operational"], testing: ["info", "Testing"], bad: ["bad", "Something Is Wrong"], unproven: ["warn", "On, Not Proven"], off: ["muted", "Off"] };
+    function apSwitch(keys, re) {
+        const hits = Object.entries(keys || {}).filter(([k]) => re.test(k.split(".").slice(1).join("."))).map(([, v]) => v);
+        const on = v => v === true || v === 1 || /^(on|true|enabled|1|strict|default)$/i.test(String(v)) || (v && typeof v === "object" && (v.enabled === true || v.state === true || /^on$/i.test(String(v.state))));
+        const off = v => v === false || v === 0 || /^(off|false|disabled|0)$/i.test(String(v)) || (v && typeof v === "object" && (v.enabled === false || v.state === false));
+        return hits.some(on) ? true : hits.length && hits.every(off) ? false : null;
+    }
+    function apState(data) {
+        const p = data.msp_alarms?.protect;
+        if (!p) return null;
+        const keys = data.active_protect?.keys || {};
+        const engines = AP_ENGINES.map(([id, label, re]) => {
+            const sw = apSwitch(keys, re), e = p[id] || {};
+            const verdict = sw === false ? "off" : e.verdict || "unproven";
+            return { id, label, verdict, why: sw === false ? "switched off in the Firewalla app" : e.why || "" };
+        });
+        const on = engines.filter(e => e.verdict !== "off").length;
+        return { engines, tested: p.tested_at, mode: on === 3 ? "Tri-Engine" : on === 2 ? "Dual Engine" : on === 1 ? "Single-Engine" : "Off",
+                 tone: engines.some(e => e.verdict === "bad") ? "bad" : engines.some(e => e.verdict === "unproven") ? "warn" : "good" };
+    }
+    // One line, the same on Alarms, Status and Settings; runNow adds the button.
+    function apLine(data, runNow, bare) {
+        const a = apState(data);
+        if (!a) return "";
+        const parts = a.engines.map(e => `<span class="${AP_WORDS[e.verdict][0]}" data-tip="${F.esc(e.why)}">${F.esc(e.label)} ${AP_WORDS[e.verdict][1]}</span>`).join(" · ");
+        return `<div class="ap-line small"><strong>${F.go(bare ? a.mode : `Active Protect: ${a.mode}`, "alarms")}</strong> · ${parts}${a.tested ? ` <span class="muted">· last self-test ${F.dateTime(a.tested)}</span>` : ""}${runNow ? " " + btn("plain", "al-selftest", "", "Run Self-Tests Now", "Send both of Firewalla's own tests from the NAS now; their alarms come within about 15 minutes, shown green") : ""}</div>`;
+    }
+    // Alarm Activity: a ring cut into each level's share, the total in the middle.
+    function alRing(label, c) {
+        const order = [["critical", "var(--bad)"], ["high", "var(--warn)"], ["normal", "var(--info)"], ["muted", "var(--al-mute)"]];
+        const total = order.reduce((t, [k]) => t + (c[k] || 0), 0);
+        let at = 0;
+        const arcs = order.map(([k, color]) => {
+            const share = total ? 100 * (c[k] || 0) / total : 0;
+            const arc = share ? `<circle class="al2-arc" cx="26" cy="26" r="21" pathLength="100" style="stroke:${color};stroke-dasharray:${share.toFixed(2)} 100;stroke-dashoffset:${(-at).toFixed(2)}"/>` : "";
+            at += share;
+            return arc;
+        }).join("");
+        const tip = `<strong>${F.esc(label)}</strong><br>` + order.map(([k]) => `${k === "muted" ? "Muted" : AL_LV[k][1]}: ${F.count(c[k] || 0)}`).join("<br>") + `<br>Total: ${F.count(total)}`;
+        return `<div class="kpi-ring al2-ring" data-tip="${F.esc(tip)}" data-tip-html><svg class="ring-svg" viewBox="0 0 52 52" aria-hidden="true"><circle class="ring-track" cx="26" cy="26" r="21" pathLength="100"/>${arcs}</svg>
+            <div class="ring-text"><div class="ring-value">${F.count(total)}</div><div class="ring-label">${F.esc(label)}</div>
+            <div class="ring-detail"><span class="bad">${F.count(c.critical || 0)}</span> · <span class="warn">${F.count(c.high || 0)}</span> · <span class="info">${F.count(c.normal || 0)}</span> · <span class="al2-mc">${F.count(c.muted || 0)}</span></div></div></div>`;
+    }
+    // Who an alarm's Mute or Block can be on: its client, group, network, or all devices.
+    function alScopes(r) {
+        const d = r.device || {}, out = [];
+        if (d.mac && String(d.mac).includes(":")) out.push({ scope: "device", id: d.mac, name: d.name || d.mac, label: `This client: ${d.name || d.mac}` });
+        if (d.group) out.push({ scope: "group", name: d.group, label: `Its group: ${d.group}` });
+        if (d.network) out.push({ scope: "network", name: d.network, label: `Its network: ${d.network}` });
+        out.push({ scope: "all", name: "All Devices", label: "All Devices" });
+        return out;
+    }
+    const alRadio = (name, items, pick) => items.map((x, i) => `<label class="al2-pick"><input type="radio" name="${name}" value="${i}"${i === pick ? " checked" : ""}> ${F.esc(x.label)}</label>`).join("");
+    // Mute: saved in the dashboard (never in the Firewalla app, or the dashboard never sees the alarms).
+    function alMuteAsk(r) {
+        return new Promise(resolve => {
+            const dlg = document.getElementById("infoDialog");
+            const matches = [...(alRemote(r) ? [{ match: "remote", value: alRemote(r), label: `This remote: ${alRemote(r)}` }] : []), { match: "kind", value: r.kind, label: `This alarm type: ${r.kind}` }];
+            const scopes = alScopes(r);
+            document.getElementById("infoTitle").textContent = "Mute Alarms Like This";
+            document.getElementById("infoBody").innerHTML = `<div class="al2-dlg">
+                <div class="al2-q">Matching</div>${alRadio("alMuteMatch", matches, 0)}
+                <div class="al2-q">On</div>${alRadio("alMuteOn", scopes, 0)}
+                <div class="al2-q">Note <span class="muted">(optional)</span></div><textarea id="alMuteNote" rows="2"></textarea>
+                <p class="small muted">Later alarms that match go straight into the table in grey: no *, no Status, no email. This is the dashboard only. Don't mute in the Firewalla app, or the dashboard never sees those alarms.</p>
+                <div class="small bad" id="alMuteErr"></div>
+                <div class="dg-buttons"><button type="button" class="card-button pl-btn allow" id="alMuteSave">Mute</button><button type="button" class="card-button pl-btn" id="alMuteCancel">Cancel</button></div></div>`;
+            let done = false;
+            const finish = v => { if (done) return; done = true; dlg.removeEventListener("close", onClose); resolve(v); };
+            const onClose = () => finish(null);
+            dlg.addEventListener("close", onClose);
+            document.getElementById("alMuteCancel").onclick = () => dlg.close();
+            document.getElementById("alMuteSave").onclick = async e => {
+                const m = matches[Number(dlg.querySelector('input[name="alMuteMatch"]:checked')?.value || 0)];
+                const s = scopes[Number(dlg.querySelector('input[name="alMuteOn"]:checked')?.value || 0)];
+                e.target.disabled = true;
+                const res = await post("/api/alarms/act", { action: "mute", match: m.match, value: m.value, scope: s.scope, scope_id: s.id || "", scope_name: s.name,
+                    note: document.getElementById("alMuteNote").value.trim(), aid: r.aid }).catch(() => null);
+                if (!res || res.ok === false) { e.target.disabled = false; document.getElementById("alMuteErr").textContent = res?.error || "Couldn't reach the dashboard: try again."; return; }
+                finish(res);
+                dlg.close();
+            };
+            if (!dlg.open) dlg.showModal();
+        });
+    }
+    // Block / Unblock (Show Me How): steps for the level picked; the dashboard changes nothing.
+    function alBlockSteps(r, s) {
+        const target = alRemote(r), isIp = /^[\d.:]+$/.test(target);
+        const grouped = s.scope === "device" && r.device?.group;
+        const name = `${s.name} Block ${target}`;
+        return grouped ? `<p class="bad small">${F.esc(r.device.name)} is in the group ${F.esc(r.device.group)}: Firewalla doesn't let a client in a group have its own rule. Pick its group, or move it out of the group first.</p>`
+            : `<ol class="al2-steps">
+                <li>In the Firewalla app, open <b>Rules</b> and tap <b>+</b> (on the MSP: Rules, <b>Create Rule</b>).</li>
+                <li><b>Name</b>: <code>${F.esc(name)}</code></li>
+                <li><b>ACTION</b>: Block</li>
+                <li><b>MATCHING</b>: ${isIp ? "IP Address" : "Domain"}, then type <code>${F.esc(target)}</code></li>
+                <li><b>ON</b>: ${F.esc(s.scope === "all" ? "All Devices" : s.name)}${s.scope === "all" ? "" : ` (the ${s.scope === "device" ? "client" : s.scope})`}</li>
+                <li><b>SCHEDULE</b>: Always, then <b>Save</b>.</li></ol>
+                <p class="small muted">Firewalla checks a client's or group's rules first, then its network's, then All Devices'. An Allow at the same level wins over this Block. The dashboard sees the new rule within a minute (Rules page).</p>`;
+    }
+    function alBlockShow(r) {
+        const dlg = document.getElementById("infoDialog");
+        const target = alRemote(r);
+        document.getElementById("infoTitle").textContent = r.blocked ? `Unblock ${target}` : `Block ${target}`;
+        if (r.blocked) {
+            const rule = r.rule;
+            document.getElementById("infoBody").innerHTML = `<div class="al2-dlg">
+                <p>Firewalla blocked this itself${rule ? ` with rule <a href="#" data-rule="${F.esc(rule.pid)}">#${F.esc(rule.pid)} ${F.esc(rule.name || "")}</a> (Block, On ${F.esc(rule.on?.label || rule.on?.name || (typeof rule.on === "string" ? rule.on : "") || "All Devices")})` : ", but the dashboard didn't find the rule it made: look on Rules for a Block on " + F.esc(target) + ` made ${F.esc(F.dateTime(r.ts))}`}.</p>
+                ${r.selftest ? `<p class="warn small">This is the self-test's own site: keep the rule. Unblocking it lets a known bad test site through.</p>` : ""}
+                <ol class="al2-steps"><li>In the Firewalla app, open <b>Rules</b> and find ${rule ? `rule <b>#${F.esc(rule.pid)}</b> "${F.esc(rule.name || target)}"` : `the Block on <b>${F.esc(target)}</b>`}.</li>
+                    <li>Tap it, then <b>Pause</b> (to keep it for later) or <b>Delete</b>.</li></ol>
+                <p class="small muted">A rule Active Protect made beats every Allow rule, so an Allow can't undo it on some devices only. To keep it blocked on some: delete it, then Block the site again on those devices, their group or their network.</p></div>`;
+        } else {
+            const scopes = alScopes(r);
+            document.getElementById("infoBody").innerHTML = `<div class="al2-dlg"><div class="al2-q">Block it on</div>${alRadio("alBlockOn", scopes, scopes.length - 1)}<div id="alBlockSteps">${alBlockSteps(r, scopes[scopes.length - 1])}</div></div>`;
+            document.getElementById("infoBody").onchange = e => {
+                if (e.target.name === "alBlockOn") document.getElementById("alBlockSteps").innerHTML = alBlockSteps(r, scopes[Number(e.target.value)]);
+            };
+        }
+        if (!dlg.open) dlg.showModal();
+    }
+    // Alarm Trends: plain sums from the server (alarm_trends), no AI.
+    function alTrendsShow(s) {
+        const t = s.trends || {}, w = t.weeks || [];
+        const dlg = document.getElementById("infoDialog");
+        const line = (word, key) => `${word}: ${F.count(w[0]?.[key] || 0)} this week, ${F.count(w[1]?.[key] || 0)} the week before`;
+        const most = Math.max(1, ...w.map(x => (x.critical || 0) + (x.high || 0)));
+        const bars = [...w].reverse().map((x, i) => `<div class="al2-week" data-tip="${F.esc(`${["3 weeks ago", "2 weeks ago", "Last week", "This week"][i]}: ${x.critical || 0} Critical, ${x.high || 0} Serious`)}">
+            <div class="al2-week-bar"><i style="height:${Math.round(60 * (x.high || 0) / most)}px;background:var(--warn)"></i><i style="height:${Math.round(60 * (x.critical || 0) / most)}px;background:var(--bad)"></i></div>
+            <span class="small muted">${["3 wk ago", "2 wk ago", "Last wk", "This wk"][i]}</span></div>`).join("");
+        const list = (items, f) => items.length ? `<ul class="small">${items.map(f).join("")}</ul>` : `<div class="small muted">None.</div>`;
+        document.getElementById("infoTitle").textContent = "Alarm Trends";
+        document.getElementById("infoBody").innerHTML = `<div class="al2-dlg">
+            <div>${F.esc(line("Critical", "critical"))}</div><div>${F.esc(line("Serious", "high"))}</div>
+            <div>${(t.new || []).length ? `${t.new.length} thing${t.new.length === 1 ? "" : "s"} first seen this week` : "Nothing new this week"}${t.change ? ` · biggest change: ${F.esc(t.change.kind)}, ${t.change.now} this week against ${t.change.before}` : ""}</div>
+            <div class="al2-q">Critical and Serious, Week by Week</div><div class="al2-weeks">${bars}</div>
+            <div class="al2-q">First Seen This Week</div>${list(t.new || [], x => `<li>${F.esc(x.what)}: ${F.esc(x.value)}</li>`)}
+            <div class="al2-q">One Remote, More Than One Client <span class="muted small">(Critical and Serious)</span></div>${list(t.remotes || [], x => `<li>${F.esc(x.remote)}: ${F.esc(x.clients.join(", "))}</li>`)}
+            <div class="al2-q">Clients With 3 or More Critical or Serious</div>${list(t.clients || [], x => `<li>${F.esc(x.client)}: ${x.count}</li>`)}
+            <p class="small muted">30 days. Muted alarms and self-tests are left out.</p></div>`;
+        if (!dlg.open) dlg.showModal();
+    }
+    // An alarm's opened lines: short, labelled, then its buttons.
+    function alMore(r, s) {
+        const line = (label, text) => text ? `<div><span class="muted">${label}:</span> ${text}</div>` : "";
+        const d = r.device, rem = r.remote || {};
+        const mute = r.muted_by && r.muted_by !== "hidden" ? (s.mutes || []).find(m => m.id === r.muted_by) : null;
+        const buttons = [
+            r.flag || r.acked ? btn(r.acked ? "plain" : "allow", r.acked ? "al-unack" : "al-ack", r.aid, r.acked ? "Undo Acknowledge" : "Acknowledge") : "",
+            r.selftest ? "" : mute ? btn("plain", "al-unmute", mute.id, "Unmute", `Stop muting ${alMuteWords(mute)}`) : r.state === "muted" ? "" : btn("plain", "al-mute", r.aid, "Mute…"),
+            alRemote(r) ? btn(r.blocked ? "plain" : "block", "al-block", r.aid, r.blocked ? "Unblock… Show Me How" : "Block… Show Me How") : "",
+            aiAsk(s.claude, r.aid)].join("");
+        return `<div class="al2-more">
+            ${line(`Why ${AL_LV[r.severity][1]}`, F.esc(r.why))}
+            ${r.selftest ? line("Self-test", `the dashboard's daily test of ${F.esc(r.engine)}: it proves the engine works. Nothing to do.`) : ""}
+            ${line("What happened", F.esc(r.message || ""))}
+            ${line("Likely", F.esc(r.analysis?.likely || ""))}
+            ${r.suricata ? line("Suricata", F.esc([r.suricata.category, r.suricata.classtype, r.suricata.severity && `severity ${r.suricata.severity}`, r.suricata.confidence && `confidence ${r.suricata.confidence}`].filter(Boolean).join(" · "))) : ""}
+            ${line("Remote", rem.name ? F.esc([alRemote(r), rem.country && countryName(rem.country), rem.port && `${rem.protocol || ""} ${rem.port}`.trim()].filter(Boolean).join(" · ")) : "")}
+            ${line("Client", d ? `${alName(d)}${[d.group, d.network].filter(Boolean).length ? ` <span class="muted">· ${F.esc([d.group, d.network].filter(Boolean).join(" · "))}</span>` : ""}` : "")}
+            ${line("Blocked", r.remote ? (r.blocked ? `yes, by Firewalla${r.rule ? ` (rule <a href="#" data-rule="${F.esc(r.rule.pid)}">#${F.esc(r.rule.pid)}</a>)` : ""}` : "no: detected only") : "")}
+            ${line("Firewalla", [r.triage && `MSP: ${AL_TRIAGE[r.triage] || r.triage}`, r.ai && `AI: ${r.ai.risk ? "risk flagged" : "no risk flagged"}${r.ai.advice ? `, ${r.ai.advice}` : ""}`].filter(Boolean).map(F.esc).join(" · "))}
+            ${line("History", F.esc(r.analysis?.history || ""))}
+            ${mute ? line("Muted", `${F.esc(alMuteWords(mute))}${mute.note ? ` · ${F.esc(mute.note)}` : ""}`) : r.muted_by === "hidden" ? line("Muted", "its destination is hidden on Traffic") : ""}
+            ${line("Size", r.bytes ? F.bytes(r.bytes) : "")}
+            ${line("Firewalla's status", r.status === "archived" ? "archived" : "")}
+            ${aiItem(s.claude, "alarm", r.aid, "Mute reason:")}
+            <div class="al-need-buttons">${buttons}</div></div>`;
+    }
+    function alGlance(s, inet) {
+        const days = (s.per_day || []).slice(-30);
+        const most = Math.max(1, ...days.map(([, c]) => Object.values(c).reduce((a, b) => a + b, 0)));
+        const order = [["muted", "var(--al-mute)"], ["normal", "var(--info)"], ["high", "var(--warn)"], ["critical", "var(--bad)"]];
+        const perDay = `<div class="al2-days">${days.map(([d, c]) => `<span data-tip="${F.esc(`${d}: ${order.slice().reverse().map(([k]) => `${k === "muted" ? "Muted" : AL_LV[k][1]} ${c[k] || 0}`).join(", ")}`)}">${order.map(([k, col]) => c[k] ? `<i style="height:${Math.max(1, Math.round(70 * c[k] / most))}px;background:${col}"></i>` : "").join("")}</span>`).join("")}</div>`;
+        const day = `<section class="st-box"><div class="st-head"><h2>Alarms per Day</h2><span class="small muted">30 days · self-tests left out</span></div>${perDay}</section>`;
         const kind = `<section class="st-box"><div class="st-head"><h2>By Kind</h2></div>
-            <ul class="in-ranked small">${(s.by_kind || []).map(([k, c]) => `<li><span>${F.go(F.esc(k), F.target("alarms", { kind: k, at: "al-hist" }))}</span><span class="muted">${c}</span></li>`).join("")}</ul></section>`;
+            <ul class="in-ranked small">${(s.by_kind || []).map(([k, c]) => `<li><span>${F.go(F.esc(k), F.target("alarms", { kind: k, at: "al-list" }))}</span><span class="muted">${c}</span></li>`).join("")}</ul></section>`;
         const noisy = `<section class="st-box"><div class="st-head"><h2>Noisiest Clients</h2></div>
             <ul class="in-ranked small">${(s.noisy || []).map(d => `<li><span>${d.peer ? `${F.esc(d.name || "--")} <span class="muted">· VPN</span>` : d.gone ? `${F.esc(d.name || "--")} <span class="muted">· no longer on your network</span>` : F.esc(d.name || "--")}</span><span class="muted">${d.count}</span></li>`).join("")}</ul>
-            <div class="small muted">Expected? Use Mark Normal (or mute it in the Firewalla app).</div></section>`;
-        return `<div class="al-glance">${day}${kind}${noisy}</div>`;
+            <div class="small muted">Expected? Open one of its alarms and Mute it.</div></section>`;
+        const got = (inet?.inbound_allowed || []).length;
+        const inbound = !inet?.wans ? `<section class="st-box"><div class="muted small">Loading the inbound traffic…</div></section>`
+            : `<div class="small ${got ? "bad" : "good"}">${got ? `${F.count(got)} connection${got === 1 ? "" : "s"} from the internet got in during the last 24 hours: ${F.go("see Inbound Allowed", "inallowed")}` : "Nothing from the internet got in during the last 24 hours"}.</div>${inetBlocked(inet)}`;
+        return `<div class="al-glance">${day}${kind}${noisy}</div>${inbound}`;
     }
     views.alarms = {
         source: () => "/api/alarms-page",
         // Every 3 seconds while Claude is working on a question, else 60.
         get every() { return aiBusy(alPage?.claude) ? 3 : 60; },
         async onAction(action, value) {
-            // An action the server refuses says so in the dashboard's own popup
-            // (owner, 24 Nov 2026, D-1044: a failed Mark Normal said nothing).
-            const act = body => post("/api/alarms/act", body).then(r => { if (r && r.ok === false) { alSay("Not Saved", r.error || "The dashboard didn't save that."); return null; } return r; });   // said here, in the pop-up: nothing more for the engine to say
+            // An action the server refuses says so in the dashboard's own popup (D-1044).
+            const act = body => post("/api/alarms/act", body).then(r => { if (r && r.ok === false) { alSay("Not Saved", r.error || "The dashboard didn't save that."); return null; } return r; });
+            const row = () => (alPage?.alarms || []).find(x => x.aid === value);
             if (action === "ask-claude") return askAbout("alarm", value, "this alarm");
-            if (action === "dismiss") return act({ action: "dismiss", aids: [value] });
-            if (action === "undismiss") return act({ action: "undismiss", aids: [value] });
-            if (action === "pin" || action === "unpin") return act({ action, aids: [value] });
-            if (action === "dismiss-all" || action === "undismiss-all") {
+            if (action === "al-toggle") { if (alOpen.has(value)) alOpen.delete(value); else alOpen.add(value); return null; }
+            if (action === "al-ack" || action === "al-unack") return act({ action: action === "al-ack" ? "ack" : "unack", aids: [value] });
+            if (action === "al-ack-all") {
                 const aids = String(value || "").split(",").filter(Boolean);
-                if (!aids.length) return null;
-                if (action === "dismiss-all" && !window.confirm(`Dismiss ${aids.length} alarm${aids.length === 1 ? "" : "s"} in the dashboard? (They stay active in the Firewalla app until archived there.)`)) return null;
-                return act({ action: action === "dismiss-all" ? "dismiss" : "undismiss", aids });
+                if (!aids.length || !window.confirm(`Acknowledge ${aids.length} alarm${aids.length === 1 ? "" : "s"}? They stop flagging the menu and Status.`)) return null;
+                return act({ action: "ack", aids });
             }
-            // Mark Normal asks for its reason in the dashboard's own popup, not
-            // Chrome's (which Chrome can silence: "Prevent this page from
-            // creating additional dialogs"), filled with Claude's reason (D-1044).
-            if (action === "learn") return alLearnAsk(value, alPage?.claude?.items?.[value]?.answer?.false_alarm_reason || "");
-            if (action === "forget") return act({ action: "forget", pattern: value });
-            if (action === "decline") return act({ action: "decline", pattern: value });
-            if (action === "alarm-info") {
-                const r = (alPage?.alarms || []).find(x => x.aid === value);
-                if (!r) return null;
-                const dlg = document.getElementById("infoDialog");
-                document.getElementById("infoTitle").textContent = `${r.kind} · ${F.dateTime(r.ts)}`;
-                const row = (k, v) => `<tr><td class="muted">${k}</td><td>${v}</td></tr>`;
-                document.getElementById("infoBody").innerHTML = `<div class="al-pop">
-                    ${aiItem(alPage?.claude, "alarm", r.aid, "Mark Normal reason:") || `<div class="al-claude small muted">No assessment from Claude yet: the hourly check answers alarms of the last 7 days, or press Ask Claude on its row.</div>`}
-                    ${alAnalysis(r, true)}
-                    <table class="rule-entries"><tbody>
-                        ${row("Severity", `${alSev(r)} <span class="small muted">${F.esc(r.why)}</span>`)}
-                        ${row("Status", F.esc(r.state) + (r.state === "hidden" ? ` · ${AL_HIDDEN_NOTE}` : "") + (r.dismissed?.note ? ` · ${F.esc(r.dismissed.note)}` : "") + (r.learned_as ? ` · learned: ${F.esc(r.learned_as)}` : ""))}
-                        ${row("What happened", alWhat(r))}
-                        ${row("Client", alDevice(r))}
-                        ${r.bytes ? row("Size", F.bytes(r.bytes)) : ""}
-                    </tbody></table>
-                    <div class="small muted">Archive or mute it in the Firewalla app or MSP to change Firewalla itself; Dismiss and Mark Normal here only affect the dashboard.</div></div>`;
-                if (!dlg.open) dlg.showModal();
-                return null;
+            if (action === "al-mute") { const r = row(); return r ? alMuteAsk(r) : null; }
+            if (action === "al-unmute") return act({ action: "unmute", id: value });
+            if (action === "al-block") { const r = row(); if (r) alBlockShow(r); return null; }
+            if (action === "al-trends") { if (alPage) alTrendsShow(alPage); return null; }
+            if (action === "al-selftest") {
+                const r = await post("/api/alarms/selftest", {}).catch(() => null);
+                alSay(r?.ok ? "Self-Tests Sent" : "Not Sent", r?.note || r?.error || "Couldn't reach the dashboard: try again.");
+                return r;
             }
             return null;
         },
         render(data, ctx) {
             const s = ctx.source;
-            if (!s || !s.counts) return F.empty("Waiting for data…");
+            if (!s || !s.counts || !s.activity) return F.empty("Waiting for data…");
             alPage = s;
+            const inet = rgFetch("/api/internet-page");
             const filter = ctx.filter || {};
             const now = Date.now() / 1000;
             const n = s.counts;
-            const tab = AL_TABS.some(([id]) => id === filter.t) ? filter.t : "all";
+            const lv = AL_FILTERS.some(([id]) => id === filter.lv) ? filter.lv : "all";
+            const inLv = r => lv === "all" || (lv === "flag" ? r.flag : alLv(r) === lv);
             const kindOk = r => !filter.kind || r.kind === filter.kind;
-            // Needs a Look
-            const needs = s.needs.filter(kindOk);
-            const needRows = needs.map(r => `<div class="al-need sev-${r.severity}" data-busy-scope data-item="${F.esc(r.aid)}">
-                    <div class="al-need-sev">${alSev(r)}<div class="small muted">${F.esc(r.kind)}</div></div>
-                    <div class="al-need-what"${alTip(r)}><div>${alWhat(r)}</div>
-                        <div class="small muted">${F.dateTime(r.ts)} · ${r.device ? `${alName(r.device)}${r.device.network ? " · " + F.esc(r.device.network) : ""}` : "no client"}</div>
-                        <div class="small"><span class="muted">Why:</span> ${F.esc(r.why)}</div>
-                        ${aiItem(s.claude, "alarm", r.aid, "Mark Normal reason:")}</div>
-                    <div class="al-need-buttons">${btn("plain", "alarm-info", r.aid, "Details")}${btn("plain", "dismiss", r.aid, "Dismiss")}${r.severity !== "critical" ? btn("allow", "learn", r.aid, "Mark Normal") : ""}${aiAsk(s.claude, r.aid)}</div>
-                </div>`).join("");
-            // Suggestions
-            // (Hover and Details show the analysis of the latest alarm in the pattern.)
-            const byAid = Object.fromEntries((s.alarms || []).map(r => [r.aid, r]));
-            const sugg = (s.suggestions || []).map(g => `<div class="al-sugg" data-busy-scope>
-                    <div class="al-sugg-what"${byAid[g.aid] ? alTip(byAid[g.aid]) : ""}><div><strong>${F.esc(g.kind)}</strong> · ${g.device ? F.esc(g.device.name || "") : "any client"}${g.destination ? ` → ${F.esc(g.destination)}` : ""}</div>
-                        <div class="small muted">${g.count} alarms in 7 days${g.min_bytes ? ` · ${F.bytes(g.min_bytes)} to ${F.bytes(g.max_bytes)} each` : ""} · last ${F.dateTime(g.last)}</div></div>
-                    <div class="al-need-buttons">${byAid[g.aid] ? btn("plain", "alarm-info", g.aid, "Details") : ""}${btn("allow", "learn", g.aid, "Mark Normal")}${btn("plain", "decline", g.pattern, "Not Normal")}</div>
-                </div>`).join("");
-            // History
-            const inTab = r => tab === "all" || r.state === tab;
-            const hist = s.alarms.filter(r => inTab(r) && kindOk(r) && D.textMatch(filter.search, [r.message, r.kind, r.device?.name, r.remote?.name, r.device?.network]));
-            // The shared Export (engine) takes these fuller rows for the history table.
-            (window.FirewallaExports ||= {}).alarms = { header: ["When", "Alarm No.", "Severity", "Alarm", "Status", "Client", "What happened", "Destination", "Bytes"],
-                rows: hist.map(r => [new Date(r.ts * 1000).toISOString(), r.aid, r.severity, r.kind, r.state, r.device?.name || "", r.message || "", r.remote?.name || "", r.bytes || ""]) };
-            // A row's Claude button (owner, 18 Nov 2026): it shows your own
-            // questions too, not only Claude's assessment; the conversation is
-            // in Details, with its follow-up box.
-            const alClaude = r => {
-                const v = aiConvo(s.claude, [r.aid], aiThreadsFor("alarm", r.aid));
-                if (!v) return btn("plain", "alarm-info", r.aid, "Details") + aiAsk(s.claude, r.aid);
-                return btn("plain ai", "alarm-info", r.aid, v.state[0] === "Waiting On Claude" ? "Details · Waiting On Claude" : "Details · Claude");
+            const list = s.alarms.filter(r => inLv(r) && kindOk(r) && D.textMatch(filter.search, [r.message, r.kind, r.device?.name, alRemote(r), r.device?.network, r.suricata?.cause]));
+            // The shared Export (engine) takes these fuller rows.
+            (window.FirewallaExports ||= {}).alarms = { header: ["When", "Alarm No.", "Level", "Alarm", "What Triggered It", "Client", "Remote", "Outcome", "Engine", "Acknowledged", "What happened"],
+                rows: list.map(r => [new Date(r.ts * 1000).toISOString(), r.aid, AL_LV[alLv(r)][1], r.kind, alWhat(r), r.device?.name || "", alRemote(r), r.remote ? (r.blocked ? "Blocked" : "Detected Only") : "",
+                    r.engine, r.acked ? new Date(r.acked.at * 1000).toISOString() : "", r.message || ""]) };
+            const rowHtml = r => {
+                const open = alOpen.has(r.aid);
+                return `<tr class="al2-row lv-${alLv(r)}${r.flag ? " flag" : ""}" data-item="${F.esc(r.aid)}" data-row-id="al${F.esc(r.aid)}">
+                    <td class="al2-bar" data-sort="${ALARM_RANK[alLv(r)]}"><a href="#" class="tl-tog" data-view-action="al-toggle" data-value="${F.esc(r.aid)}" aria-expanded="${open}">${open ? "▾" : "▸"}</a>${alDot(r)}</td>
+                    <td class="muted nowrap" data-sort="${r.ts}">${F.dateTime(r.ts)}</td>
+                    <td data-sort="${ALARM_RANK[alLv(r)]}">${alTag(r)}</td>
+                    <td class="al2-what">${F.esc(alWhat(r))}${r.suricata?.cause || r.engine === "Default Engine" ? "" : `<div class="small muted">${F.esc(r.engine === "Firewalla" ? "" : r.engine)}</div>`}</td>
+                    <td>${r.device ? alName(r.device) : `<span class="muted">--</span>`}</td>
+                    <td class="al2-remote">${alRemote(r) ? `${F.esc(alRemote(r))}${r.remote?.country ? ` <span class="muted small">· ${F.esc(r.remote.country)}</span>` : ""}` : `<span class="muted">--</span>`}</td>
+                    <td>${alOutcome(r)}</td>
+                    <td class="small">${F.esc(r.engine === "Firewalla" ? "Firewalla" : r.engine)}</td></tr>`
+                    + (open ? `<tr class="al2-open"><td colspan="8">${alMore(r, s)}</td></tr>` : "");
             };
-            const tabCount = id => s.alarms.filter(r => (id === "all" || r.state === id) && kindOk(r)).length;
-            const tabs = AL_TABS.map(([id, label]) => `<a class="lt-tab${tab === id ? " on" : ""}" href="${F.href(F.target("alarms", { ...filter, t: id === "all" ? undefined : id }))}">${label} · ${tabCount(id)}</a>`).join("");
+            const count = id => s.alarms.filter(r => (id === "all" || (id === "flag" ? r.flag : alLv(r) === id)) && kindOk(r)).length;
+            const chips = AL_FILTERS.map(([id, label]) => `<a class="lt-tab${lv === id ? " on" : ""}${id !== "all" && id !== "flag" ? ` al2-chip-${id}` : ""}" href="${F.href(F.target("alarms", { ...filter, lv: id === "all" ? undefined : id }))}">${label} · ${count(id)}</a>`).join("");
             const kinds = [`<a class="lt-tab${!filter.kind ? " on" : ""}" href="${F.href(F.target("alarms", { ...filter, kind: undefined }))}">All Kinds</a>`]
                 .concat((s.by_kind || []).map(([k, c]) => `<a class="lt-tab${filter.kind === k ? " on" : ""}" href="${F.href(F.target("alarms", { ...filter, kind: filter.kind === k ? undefined : k }))}">${F.esc(k)} · ${c}</a>`)).join("");
-            const alRow = r => `<tr class="${r.state === "active" ? "" : "cl-off"}" data-item="${F.esc(r.aid)}"><td class="muted" data-sort="${r.ts}">${F.dateTime(r.ts)}</td><td class="num muted" data-sort="${Number(r.aid) || 0}">${F.esc(r.aid)}</td><td>${alSev(r)}</td><td>${F.esc(r.kind)}</td>
-                    <td>${F.esc(r.state)}${r.learned_as ? `<div class="small muted">${F.esc(r.learned_as)}</div>` : ""}${r.state === "hidden" ? `<div class="small muted">${AL_HIDDEN_NOTE}</div>` : ""}</td><td>${alDevice(r)}</td><td class="al-what"${alTip(r)}>${alWhat(r)}</td>
-                    <td class="num muted">${r.bytes ? F.bytes(r.bytes) : ""}</td><td class="al-row-buttons">${alClaude(r)}${r.state === "dismissed" ? btn("plain", "undismiss", r.aid, "Undismiss") : ""}${btn("plain", r.pinned ? "unpin" : "pin", r.aid, r.pinned ? "Unpin" : "Pin")}</td></tr>`;
-            const histRows = hist.map(alRow).join("");
-            // Pinned (owner, 18 Nov 2026): alarms you keep an eye on, at the top,
-            // newest pin first, whatever the History tab or search shows. They
-            // stay while the MSP keeps them (30 days).
-            const pinned = (s.alarms || []).filter(r => r.pinned).sort((a, b) => b.pinned - a.pinned);
-            const alHead = `<thead><tr><th>When</th><th class="num">Alarm No.</th><th>Severity</th><th>Alarm</th><th>Status</th><th>Client</th><th>What Happened</th><th class="num">Size</th><th></th></tr></thead>`;
-            const pinnedBox = pinned.length ? `<section class="st-box" id="al-pinned"><div class="st-head"><h2>Pinned <span class="small muted">· ${pinned.length} alarm${pinned.length === 1 ? "" : "s"} you keep an eye on</span></h2></div>
-                <div class="al-hist-wrap"><table class="cl-table al-table">${alHead}<tbody>${pinned.map(alRow).join("")}</tbody></table></div></section>` : "";
-            const learnedRows = (s.learned || []).map(l => `<div class="al-sugg" data-busy-scope><div><div><strong>${F.esc(l.kind)}</strong> · ${F.esc(l.device?.name || "any client")}${l.destination ? ` → ${F.esc(l.destination)}` : ""}</div>
-                    <div class="small muted">${F.esc(l.reason)} · learned ${F.dateTime(l.at)} · ${l.silenced || 0} silenced${l.max_bytes ? ` · up to ${F.bytes(l.max_bytes * 10)} stays silent` : ""}</div></div>
-                    <div class="al-need-buttons">${btn("plain", "forget", l.pattern, "Forget")}</div></div>`).join("");
-            const dismissedAids = s.alarms.filter(r => r.state === "dismissed" && kindOk(r)).map(r => r.aid).join(",");
-            // Side
-            const dayMax = Math.max(1, ...(s.per_day || []).map(([, c]) => c));
-            const perDay = `<div class="in-bars" style="height:70px">${(s.per_day || []).slice(-30).map(([d, c]) => `<span style="height:${Math.max(2, Math.round(70 * c / dayMax))}px;--c:var(--accent)" data-tip="${F.esc(d)}: ${c}"></span>`).join("")}</div>`;
-            const tone = n.critical ? "bad" : n.needs_look ? "warn" : "good";
-            const headline = n.critical ? `${n.critical} Critical Alarm${n.critical === 1 ? "" : "s"}` : n.needs_look ? `${n.needs_look} Alarm${n.needs_look === 1 ? " Needs" : "s Need"} a Look` : "No Alarms Need a Look";
+            const flagged = s.alarms.filter(r => r.flag && kindOk(r)).map(r => r.aid);
+            // Your mutes, under the Muted filter (a mute with no alarm left would otherwise have no Unmute).
+            const mutes = lv === "muted" && (s.mutes || []).length ? `<div class="al2-mutes small"><strong>Your Mutes · ${s.mutes.length}</strong>${s.mutes.map(m => `<div class="al2-mute">${F.esc(alMuteWords(m))}${m.note ? ` <span class="muted">· ${F.esc(m.note)}</span>` : ""} <span class="muted">· ${m.silenced || 0} alarm${m.silenced === 1 ? "" : "s"} now${m.from === "Mark Normal" ? " · was Mark Normal" : ""}</span> ${btn("plain", "al-unmute", m.id, "Unmute")}</div>`).join("")}</div>` : "";
+            const tone = n.critical ? "bad" : n.high ? "warn" : "good";
+            const headline = n.critical ? `${n.critical} Critical Alarm${n.critical === 1 ? "" : "s"} to Acknowledge` : n.high ? `${n.high} Serious Alarm${n.high === 1 ? "" : "s"} to Acknowledge` : "No Alarms Need You";
             const read = s.at ? `read from your MSP ${F.ago(now - s.at)}` : "not read from your MSP yet";
+            const act = s.activity || {};
             return `<div class="status-view alarms-view">
                 <section class="st-verdict ${tone}">
                     <div class="st-verdict-main"><div class="st-headline">${headline}</div>
-                        <div class="st-summary">${n.active_at_firewalla ? `${n.active_at_firewalla} active at Firewalla (${n.dismissed} dismissed and ${n.learned} learned here)` : "Everything is archived at Firewalla"} · ${n.last_24h} in the last 24 hours · ${read}${s.error ? ` · <span class="bad">last read failed: ${F.esc(s.error)}</span>` : ""}.</div></div>
+                        ${apLine(data, true)}
+                        <div class="st-summary">${F.count(n.last_24h)} in the last 24 hours · ${F.count(n.muted)} muted · ${read}${s.error ? ` · <span class="bad">last read failed: ${F.esc(s.error)}</span>` : ""}.</div></div>
                 </section>
-                <div class="ring-row">
-                    ${F.ring("Active", n.needs_look, n.needs_look / Math.max(1, n.total), n.critical ? "bad" : n.needs_look ? "warn" : "good", F.target("alarms", { at: "al-needs" }), n.critical ? `${n.critical} critical` : n.high ? `${n.high} high` : "active, not dismissed")}
-                    ${F.ring("Last 7 Days", n.last_7d, n.last_7d / Math.max(1, n.total), "", "", "")}
-                    ${F.ring("Last 30 Days", n.total, n.total ? 1 : 0, "tx", F.target("alarms", { at: "al-hist" }), "")}
-                </div>
-                ${pinnedBox}
-                <section class="st-box" id="al-needs">
-                            <div class="st-head"><h2>Needs a Look <span class="small muted">· active, not dismissed or learned · most severe first${filter.kind ? " · " + F.esc(filter.kind) : ""}</span></h2>
-                                ${needs.length ? btn("plain", "dismiss-all", needs.map(r => r.aid).join(","), `Dismiss All (${needs.length})`) : ""}</div>
-                            ${needRows || `<div class="muted lt-empty">Nothing needs a look.</div>`}
-                            <div class="small muted lt-note">Dismiss: this alarm only. Mark Normal (with a reason): learn it; later alarms alike go to Learned and come back only if 10x bigger, somewhere else or from another client. Critical alarms can't be learned. All of this is in the dashboard only: archive or mute in the Firewalla app or MSP to change Firewalla itself.</div>
-                        </section>
-                        <section class="st-box">
-                            <div class="st-head"><h2>Suggestions <span class="small muted">· optional</span></h2><span class="small muted">${(s.suggestions || []).length} pattern${(s.suggestions || []).length === 1 ? "" : "s"}</span></div>
-                            <div class="small muted">Patterns that repeated this week in past alarms (nothing is waiting on you). Mark Normal one if you want future alarms like it kept out of Needs a Look; Not Normal stops the suggestion.</div>
-                            ${sugg || `<div class="muted small">No repeats to suggest right now.</div>`}
-                        </section>
-                ${alGlance(s, perDay)}
-                        <section class="st-box" id="al-hist">
-                            <div class="cl-tools"><h2 style="margin:0">History <span class="small muted">· 30 days</span></h2>
-                                <label class="cl-search"><span aria-hidden="true">⌕</span><input data-view-search="search" aria-label="Search alarms" placeholder="Search client, destination, message" value="${F.esc(filter.search || "")}"></label>
-</div>
-                            <div class="lt-tabs">${tabs}${tab === "dismissed" && dismissedAids ? btn("plain", "undismiss-all", dismissedAids, "Undismiss All") : ""}</div>
-                            <div class="lt-tabs al-kinds">${kinds}</div>
-                            ${tab === "learned" ? (learnedRows || `<div class="muted lt-empty">Nothing learned yet: use Mark Normal.</div>`) : ""}
-                            <div class="al-hist-wrap"><table class="cl-table al-table" data-export="alarms">${alHead}<tbody>${histRows}</tbody></table>
-                                ${hist.length ? "" : `<div class="muted lt-empty">No alarms match.</div>`}</div>
-                        </section>
+                <section class="st-box"><div class="st-head"><h2>Alarm Activity</h2><span class="small muted"><span class="bad">Critical</span> · <span class="warn">Serious</span> · <span class="info">Low</span> · <span class="al2-mc">Muted</span> · self-tests left out</span></div>
+                    <div class="ring-row al2-rings">${alRing("Last 24 Hours", act["24h"] || {})}${alRing("7 Days", act["7d"] || {})}${alRing("14 Days", act["14d"] || {})}${alRing("30 Days", act["30d"] || {})}</div></section>
+                <section class="st-box" id="al-list">
+                    <div class="cl-tools"><h2 style="margin:0">Alarms <span class="small muted">· 30 days</span></h2>
+                        <a href="#" class="al2-trends" data-view-action="al-trends">Alarm Trends</a>
+                        <label class="cl-search"><span aria-hidden="true">⌕</span><input data-view-search="search" aria-label="Search alarms" placeholder="Search client, remote, signature" value="${F.esc(filter.search || "")}"></label>
+                        ${lv === "flag" && flagged.length ? btn("plain", "al-ack-all", flagged.join(","), `Acknowledge All (${flagged.length})`) : ""}</div>
+                    <div class="lt-tabs">${chips}</div>
+                    <div class="lt-tabs al-kinds">${kinds}</div>
+                    ${mutes}
+                    <div class="al2-wrap"><table class="cl-table al2-table" data-export="alarms"><thead><tr><th></th><th>When</th><th>Level</th><th>What Triggered It</th><th>Client</th><th>Remote</th><th>Outcome</th><th>Engine</th></tr></thead>
+                        <tbody>${list.map(rowHtml).join("")}</tbody></table>
+                        ${list.length ? "" : `<div class="muted lt-empty">No alarms match.</div>`}</div>
+                    <div class="small muted lt-note">Red and yellow alarms flag the menu until you Acknowledge them, and red ones reach Status and email too. Blue, grey and green are background. Mute and Block are per alarm (open it with ▸). Nothing here changes Firewalla. Don't mute in the Firewalla app, or the dashboard never sees those alarms.</div>
+                </section>
+                ${alGlance(s, inet)}
             </div>`;
         }
     };
@@ -4207,9 +4325,9 @@
                 ovGlance("Clients & VPN", "devices", "good", `${online} ONLINE`,
                     [["Clients", `${online} / ${devices.length}`], ["On Wi-Fi", F.count(wifi)], ["VPN Peers", `${vp.connected} / ${vp.peers}`]],
                     `${devices.length - online} offline · PoE ${Math.round(poe)} W from ${switches.length} switch${switches.length === 1 ? "" : "es"}`),
-                ovGlance("Alarms", needsLook ? F.target("alarms", { at: "al-needs" }) : "alarms", alarmTone, al.critical ? `${al.critical} CRITICAL` : needsLook ? `${needsLook} TO LOOK AT` : "NONE TO LOOK AT",
-                    [["Needs a Look", F.count(needsLook), al.critical ? "bad" : needsLook ? "warn" : "good"], ["Last 24 h", F.count(al.last_24h ?? null)], ["In 30 Days", F.count(al.total ?? null)]],
-                    (al.top_needs || []).length ? "To look at: " + al.top_needs.map(([k, sev]) => `${F.esc(k)} (${sev})`).join(" · ") : `${F.count(al.dismissed ?? 0)} dismissed and ${F.count(al.learned ?? 0)} learned in the dashboard`),
+                ovGlance("Alarms", needsLook ? F.target("alarms", { lv: "flag", at: "al-list" }) : "alarms", alarmTone, al.critical ? `${al.critical} CRITICAL` : needsLook ? `${needsLook} SERIOUS` : "NONE NEED YOU",
+                    [["Critical", F.count(al.critical ?? 0), al.critical ? "bad" : "good"], ["Serious", F.count(al.high ?? 0), al.high ? "warn" : "good"], ["Last 24 h", F.count(al.last_24h ?? null)]],
+                    (al.top_needs || []).length ? "To acknowledge: " + al.top_needs.map(([k, sev]) => `${F.esc(k)} (${sev === "high" ? "Serious" : "Critical"})`).join(" · ") : `${F.count(al.muted ?? 0)} muted · ${F.count(al.total ?? 0)} in 30 days`),
             ].join("");
             // Throughput (the live chart the cards use)
             let chart = "";
@@ -5115,40 +5233,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             <div class="small">${apDfsLine(data)}</div>
             <div class="small muted">"app N" in yellow under a channel: the Firewalla app has channel N for that band, but the AP broadcasts on the channel shown.</div>`;
     }
-    // Alarms: the dashboard's own popup for a message, and for Mark Normal's
-    // reason (D-1044). Resolves with the server's answer, or null on Cancel.
+    // Alarms: the dashboard's own popup for a message (D-1044).
     function alSay(title, text) {
         const dlg = document.getElementById("infoDialog");
         document.getElementById("infoTitle").textContent = title;
         document.getElementById("infoBody").innerHTML = `<p>${F.esc(text)}</p>`;
         if (!dlg.open) dlg.showModal();
-    }
-    function alLearnAsk(aid, suggested) {
-        return new Promise(resolve => {
-            const dlg = document.getElementById("infoDialog");
-            document.getElementById("infoTitle").textContent = "Mark Normal";
-            document.getElementById("infoBody").innerHTML = `<div class="al-learn">
-                <p class="small">Why is this expected? Alarms like it will be filed as Learned; they come back if 10x bigger, somewhere else or from another client.</p>
-                <textarea id="alLearnText" rows="3">${F.esc(suggested)}</textarea>
-                <div class="small bad" id="alLearnErr"></div>
-                <div class="dg-buttons"><button type="button" class="card-button pl-btn allow" id="alLearnSave">Mark Normal</button><button type="button" class="card-button pl-btn" id="alLearnCancel">Cancel</button></div></div>`;
-            let done = false;
-            const finish = r => { if (done) return; done = true; dlg.removeEventListener("close", onClose); resolve(r); };
-            const onClose = () => finish(null);
-            dlg.addEventListener("close", onClose);
-            document.getElementById("alLearnCancel").onclick = () => dlg.close();
-            document.getElementById("alLearnSave").onclick = async e => {
-                const reason = document.getElementById("alLearnText").value.trim();
-                if (!reason) { document.getElementById("alLearnErr").textContent = "Say why it's normal."; return; }
-                e.target.disabled = true;
-                const r = await post("/api/alarms/act", { action: "learn", aid, reason }).catch(() => null);
-                if (!r || r.ok === false) { e.target.disabled = false; document.getElementById("alLearnErr").textContent = r?.error || "Couldn't reach the dashboard: try again."; return; }
-                finish(r);
-                dlg.close();
-            };
-            if (!dlg.open) dlg.showModal();
-            setTimeout(() => document.getElementById("alLearnText")?.focus(), 0);
-        });
     }
 
     // ============================================================
@@ -6580,6 +6670,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <div class="st-list dg-set">
                         ${m.set ? `<div class="st-line"><span>Address</span><span>${F.esc(m.address.replace(/^https:\/\//, ""))}</span></div>
                         <div class="st-line"><span>Last Read</span><span>${m.read_at ? F.dateTime(m.read_at) : "not yet"}${m.read_at ? ` <span class="muted">· ${F.count(m.lists)} target list${m.lists === 1 ? "" : "s"}, ${F.count(m.alarms)} alarm${m.alarms === 1 ? "" : "s"}</span>` : ""}</span></div>
+                        ${apLine(data, false) ? `<div class="st-line"><span>Active Protect</span><span>${apLine(data, false, true)}</span></div>` : ""}
                         ${m.error ? `<div class="small warn">The last read failed: ${F.esc(m.error)}</div>` : ""}` : ""}
                         <div class="st-line"><span>${m.set ? "New Address" : "MSP Address"}</span><span class="dg-to"><textarea id="mspUrl" rows="1" data-keep-text="mspUrl" placeholder="https://xxxxxx.firewalla.net" aria-label="MSP address" spellcheck="false" onkeydown="if (event.key === 'Enter') event.preventDefault()"></textarea></span></div>
                         <div class="st-line"><span>${m.set ? "New Read-Only Token" : "Read-Only Token"}</span><span class="dg-to"><textarea id="mspToken" rows="1" data-keep-text="mspToken" placeholder="paste the token" aria-label="MSP read-only token" spellcheck="false" autocomplete="off" onkeydown="if (event.key === 'Enter') event.preventDefault()"></textarea>${btn("plain", "msp-save", "", "Check and Save")}</span></div>
