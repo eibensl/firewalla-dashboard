@@ -1827,6 +1827,20 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 .ap-line [data-tip] { cursor: help; }
 .al2-rings .al2-ring { color: var(--text); }
 .al2-arc { fill: none; stroke-width: 5; transition: stroke-dasharray var(--speed) var(--ease), stroke-dashoffset var(--speed) var(--ease); }
+/* Ring colours: bright with a glow (owner, 2 Dec 2026, D-1236). */
+.al2-rings { --al-ring-low: color-mix(in srgb, var(--al-low) 80%, #fff); }
+.al2-arc.lv-critical { stroke: var(--bad); filter: drop-shadow(0 0 2px var(--bad)) drop-shadow(0 0 5px var(--bad)); }
+.al2-arc.lv-high { stroke: var(--warn); filter: drop-shadow(0 0 2px var(--warn)) drop-shadow(0 0 5px var(--warn)); }
+.al2-arc.lv-normal { stroke: var(--al-ring-low); filter: drop-shadow(0 0 2px var(--al-ring-low)) drop-shadow(0 0 5px var(--al-low)); }
+.al2-ring-n span { font-weight: 700; }
+.al2-ring-n .lv-critical { color: var(--bad); text-shadow: 0 0 6px var(--bad); }
+.al2-ring-n .lv-high { color: var(--warn); text-shadow: 0 0 6px var(--warn); }
+.al2-ring-n .lv-normal { color: var(--al-ring-low); text-shadow: 0 0 6px var(--al-low); }
+[data-theme="light"] .al2-rings { --al-ring-low: var(--al-low); }
+[data-theme="light"] .al2-arc.lv-critical { filter: drop-shadow(0 0 2px var(--bad)); }
+[data-theme="light"] .al2-arc.lv-high { filter: drop-shadow(0 0 2px var(--warn)); }
+[data-theme="light"] .al2-arc.lv-normal { filter: drop-shadow(0 0 2px var(--al-low)); }
+[data-theme="light"] .al2-ring-n span { text-shadow: none; }
 .al2-ring[data-tip] { cursor: help; }
 .al2-wrap .cl-table td { white-space: normal; }
 .al2-table { font-size: var(--fs-small); }
@@ -1853,6 +1867,7 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 .al2-row.lv-normal { --al-c: var(--al-low); } .al2-row.lv-selftest { --al-c: var(--good); }
 .al2-row > td { background: color-mix(in srgb, var(--al-c) 12%, transparent); color: color-mix(in srgb, var(--al-c) 72%, var(--text)); }
 .al2-row > td :is(a, span:not(.pl-tag):not(.al2-st)) { color: inherit; }
+.al2-row.lv-normal .pl-tag { color: var(--al-low); border-color: var(--al-low); background: color-mix(in srgb, var(--al-low) 12%, transparent); }
 .al2-row td :is(button, .pl-btn) { text-shadow: none; } /* buttons keep their own look (owner: keep Unmute as is) */
 .al2-row.st-review > td { background: color-mix(in srgb, var(--al-c) 20%, transparent); color: var(--al-c); font-weight: 600;
     text-shadow: 0 0 8px color-mix(in srgb, var(--al-c) 55%, transparent);
@@ -1882,7 +1897,7 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 .al2-days i { display: block; width: 100%; }
 .al2-days { display: flex; gap: 2px; align-items: flex-end; height: 72px; }
 .al2-days > span { flex: 1; display: flex; flex-direction: column-reverse; justify-content: flex-start; min-width: 3px; cursor: help; }
-.al2-chip-critical { color: var(--bad); } .al2-chip-high { color: var(--warn); } .al2-chip-normal { color: var(--info); } .al2-chip-selftest { color: var(--good); }
+.al2-chip-critical { color: var(--bad); } .al2-chip-high { color: var(--warn); } .al2-chip-normal, .al2-low-word { color: var(--al-low); } .al2-chip-selftest { color: var(--good); }
 
 /* Rules & Groups page */
 .rg-table td { white-space: normal; }

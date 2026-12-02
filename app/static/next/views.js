@@ -2707,20 +2707,21 @@
         return `<div class="ap-line small"><strong>${F.go(bare ? a.mode : `Active Protect: ${a.mode}`, "alarms")}</strong> · ${parts}${a.tested ? ` <span class="muted">· last self-test ${F.dateTime(a.tested)}</span>` : ""}${runNow ? " " + btn("plain", "al-selftest", "", "Run Self-Tests Now", "Send both of Firewalla's own tests from the NAS now; their alarms come within about 15 minutes, shown green") : ""}</div>`;
     }
     // Alarm Activity: a ring cut into each level's share, the total in the middle.
+    // Bright, glowing level colours; Low in its own blue, as in the table (D-1236).
     function alRing(label, c) {
-        const order = [["critical", "var(--bad)"], ["high", "var(--warn)"], ["normal", "var(--info)"]];
+        const order = [["critical"], ["high"], ["normal"]];
         const total = order.reduce((t, [k]) => t + (c[k] || 0), 0);
         let at = 0;
-        const arcs = order.map(([k, color]) => {
+        const arcs = order.map(([k]) => {
             const share = total ? 100 * (c[k] || 0) / total : 0;
-            const arc = share ? `<circle class="al2-arc" cx="26" cy="26" r="21" pathLength="100" style="stroke:${color};stroke-dasharray:${share.toFixed(2)} 100;stroke-dashoffset:${(-at).toFixed(2)}"/>` : "";
+            const arc = share ? `<circle class="al2-arc lv-${k}" cx="26" cy="26" r="21" pathLength="100" style="stroke-dasharray:${share.toFixed(2)} 100;stroke-dashoffset:${(-at).toFixed(2)}"/>` : "";
             at += share;
             return arc;
         }).join("");
         const tip = `<strong>${F.esc(label)}</strong><br>` + order.map(([k]) => `${AL_LV[k][1]}: ${F.count(c[k] || 0)}`).join("<br>") + `<br>Total: ${F.count(total)}`;
         return `<div class="kpi-ring al2-ring" data-tip="${F.esc(tip)}" data-tip-html><svg class="ring-svg" viewBox="0 0 52 52" aria-hidden="true"><circle class="ring-track" cx="26" cy="26" r="21" pathLength="100"/>${arcs}</svg>
             <div class="ring-text"><div class="ring-value">${F.count(total)}</div><div class="ring-label">${F.esc(label)}</div>
-            <div class="ring-detail"><span class="bad">${F.count(c.critical || 0)}</span> · <span class="warn">${F.count(c.high || 0)}</span> · <span class="info">${F.count(c.normal || 0)}</span></div></div></div>`;
+            <div class="ring-detail al2-ring-n"><span class="lv-critical">${F.count(c.critical || 0)}</span> · <span class="lv-high">${F.count(c.high || 0)}</span> · <span class="lv-normal">${F.count(c.normal || 0)}</span></div></div></div>`;
     }
     // Who an alarm's Mute or Block can be on: its client, group, network, or all devices.
     function alScopes(r) {
@@ -2924,7 +2925,7 @@
                         ${apLine(data, true)}
                         <div class="st-summary">${F.count(n.last_24h)} in the last 24 hours · ${F.count(n.muted)} muted · ${read}${s.error ? ` · <span class="bad">last read failed: ${F.esc(s.error)}</span>` : ""}.</div></div>
                 </section>
-                <section class="st-box"><div class="st-head"><h2>Alarm Activity</h2><span class="small muted"><span class="bad">Critical</span> · <span class="warn">Serious</span> · <span class="info">Low</span> · muted ones at their level · self-tests left out</span></div>
+                <section class="st-box"><div class="st-head"><h2>Alarm Activity</h2><span class="small muted"><span class="bad">Critical</span> · <span class="warn">Serious</span> · <span class="al2-low-word">Low</span> · muted ones at their level · self-tests left out</span></div>
                     <div class="ring-row al2-rings">${alRing("Last 24 Hours", act["24h"] || {})}${alRing("7 Days", act["7d"] || {})}${alRing("14 Days", act["14d"] || {})}${alRing("30 Days", act["30d"] || {})}</div>${hushLine}</section>
                 <section class="st-box" id="al-list">
                     <div class="cl-tools"><h2 style="margin:0">Alarms <span class="small muted">· 30 days</span></h2>
