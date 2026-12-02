@@ -479,7 +479,7 @@
                 // while a Critical one waits and yellow for Serious only, whether or not you
                 // have looked. Only Critical ones reach Status's Needs You (status).
                 alarms: { ...w(al.needs_look ?? 0, "alarm", al.critical ? `to acknowledge (${al.critical} Critical)` : "to acknowledge (Serious)", Math.max(al.needs_at || 0, ca.alarm || 0)),
-                    tone: al.critical ? "new" : "open", status: al.critical || 0, link: F.target("alarms", { lv: "flag", at: "al-list" }) },
+                    tone: al.critical ? "new" : "open", status: al.critical || 0, link: F.target("alarms", { st: "review", at: "al-list" }) },
                 outbound: w((o.needs_attention || 0) + (o.triage || 0) + (o.review || 0), "item", "need attention, triage or review", Math.max(o.newest_at || 0, ca.outbound || 0)),
                 // Stop Monitoring (D-919): Policy and Violations count nothing (no *) while stopped.
                 policy: w(p.stopped ? 0 : (p.triage || 0) + (p.to_review ?? p.review ?? 0), "connection", "to triage or review", Math.max(p.newest_at || 0, p.claude_at || 0, ca.policy || 0)),
@@ -623,7 +623,7 @@
                 "violations"]);
             // Alarms page: critical alarms (security, unknown VPN peer, no WAN up).
             const alarms = data.msp_alarms || {};
-            if (alarms.critical) alerts.push(["bad", `${alarms.critical} critical Firewalla alarm${alarms.critical === 1 ? "" : "s"}`, F.target("alarms", { lv: "flag", at: "al-list" })]);
+            if (alarms.critical) alerts.push(["bad", `${alarms.critical} critical Firewalla alarm${alarms.critical === 1 ? "" : "s"}`, F.target("alarms", { st: "review", at: "al-list" })]);
             // Outbound page: items assessed as Needs Attention.
             const outbound = data.outbound || {};
             if (outbound.needs_attention) alerts.push(["bad", `${outbound.needs_attention} outbound item${outbound.needs_attention === 1 ? "" : "s"} need${outbound.needs_attention === 1 ? "s" : ""} your attention`,
@@ -2911,7 +2911,7 @@
     const VALUE_NAMES = { wifi: "Wi-Fi", wired: "Wired", unresolved: "Unresolved", normal: "Normal", blocked: "Blocked",
         weak: "Weak (under −70 dBm)" };
     // Choices that aren't filters (the Policy page's open tabs) stay out of the "Showing only" bar.
-    const NOT_FILTERS = ["t1", "t2", "t3", "at", "t", "mv", "ml", "digest", "focus"];   // "at": scroll to that part of the page
+    const NOT_FILTERS = ["t1", "t2", "t3", "at", "t", "mv", "ml", "digest", "focus", "lv", "st"];   // "at": scroll to that part of the page; "lv", "st": Alarms' own Level and Status tabs (D-1234)
 
     function filterLabel(key, value, data) {
         if (NOT_FILTERS.includes(key)) return null;

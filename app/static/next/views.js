@@ -2617,21 +2617,31 @@
     // alarm, Active Protect's (Suricata, the Default Engine) and Firewalla's
     // others together. Top: the Active Protect line (each engine Operational
     // or not, from the daily self-tests) and Alarm Activity, four rings (24
-    // hours, 7, 14, 30 days) cut into Critical red, Serious yellow, Low blue
-    // and Muted grey. Each alarm is one row (a colour bar for its level, a
-    // dot until you Acknowledge a red or yellow one), opened with ▸ to short
-    // labelled lines and its buttons: Acknowledge, Mute (match the remote or
-    // the alarm type, on the client, its group, its network or all devices),
-    // Block or Unblock (Show Me How steps; nothing is changed at Firewalla).
-    // Filters (lv, kind, search); Alarm Trends pop-up; per day, By Kind,
+    // hours, 7, 14, 30 days) cut into Critical red, Serious yellow and Low
+    // blue, each alarm at its real level. Each alarm is one row: its Level
+    // (always the real one) and its Status (owner, 2 Dec 2026, D-1234):
+    // Needs Review (bright: a Critical or Serious one not acknowledged or
+    // muted), Acknowledged, Auto Mute (Low: never asks for a review) or
+    // Muted (one of your mutes); every row but Needs Review is dulled. The
+    // Status cell has the one action that fits (Acknowledge, Mute…, Unmute).
+    // ▸ opens short labelled lines and the buttons: Acknowledge, Mute (match
+    // the remote or the alarm type, on the client, its group, its network or
+    // all devices; every alike alarm turns Muted), Block or Unblock (Show Me
+    // How steps; nothing is changed at Firewalla). Filters (lv level, st
+    // status, kind, search); Alarm Trends pop-up; per day, By Kind,
     // Noisiest Clients and the Inbound cards below.
-    const AL_LV = { critical: ["bad", "Critical"], high: ["warn", "Serious"], normal: ["info", "Low"], muted: ["muted", "Muted"], selftest: ["good", "Self-test"] };
-    const AL_FILTERS = [["all", "All"], ["flag", "Needs You"], ["critical", "Critical"], ["high", "Serious"], ["normal", "Low"], ["muted", "Muted"], ["selftest", "Self-test"]];
-    const ALARM_RANK = { critical: 5, high: 4, normal: 3, muted: 2, selftest: 1 };
+    const AL_LV = { critical: ["bad", "Critical"], high: ["warn", "Serious"], normal: ["info", "Low"], selftest: ["good", "Self-Test"] };
+    const AL_LEVELS = [["all", "All Levels"], ["critical", "Critical"], ["high", "Serious"], ["normal", "Low"], ["selftest", "Self-Test"]];
+    const AL_ST = { review: "Needs Review", acked: "Acknowledged", auto: "Auto Mute", muted: "Muted", archived: "Archived" };
+    const AL_STATUSES = [["all", "All Statuses"], ["review", "Needs Review"], ["acked", "Acknowledged"], ["auto", "Auto Mute"], ["muted", "Muted"]];
+    const ALARM_RANK = { critical: 4, high: 3, normal: 2, selftest: 1 };
+    const AL_ST_RANK = { review: 5, acked: 4, archived: 3, auto: 2, muted: 1 };
     const AL_TRIAGE = { review: "to review", active: "active", ignore: "marked normal" };
     const alOpen = new Set();   // alarms opened with ▸ (kept through redraws)
     let alPage = null;
-    const alLv = r => r.state === "selftest" ? "selftest" : r.state === "muted" ? "muted" : r.severity;
+    const alLv = r => r.selftest ? "selftest" : r.severity;
+    // Archived: a Critical or Serious one Firewalla archived before you acknowledged it (no review asked).
+    const alSt = r => r.state === "muted" ? "muted" : r.selftest ? "acked" : r.flag ? "review" : r.severity === "normal" ? "auto" : r.acked ? "acked" : "archived";
     const alTag = r => `<span class="pl-tag ${AL_LV[alLv(r)][0]}">${AL_LV[alLv(r)][1]}</span>`;
     const alRemote = r => r.remote?.domain || r.remote?.ip || r.remote?.name || "";
     const alWhat = r => r.suricata?.cause ? `Suricata: ${r.suricata.cause}` : r.engine === "Default Engine" ? `Known bad site` : r.kind || "Alarm";
@@ -2641,10 +2651,21 @@
         : d.gone ? `${F.esc(d.name || d.mac || "--")} <span class="small muted">· no longer on your network</span>`
         : String(d.mac || "").includes(":") ? `<a href="#" data-client="${F.esc(d.mac)}">${F.esc(d.name || d.mac)}</a>` : F.esc(d.name || "--");
     const alOutcome = r => !r.remote ? `<span class="muted">--</span>` : r.blocked ? `<span class="good">Blocked</span>` : `<span class="muted">Detected Only</span>`;
-    // The reviewed dot: hollow while a red or yellow alarm waits for you, filled once acknowledged.
-    const alDot = r => r.acked ? `<span class="al2-dot on" data-tip="Acknowledged ${F.esc(F.dateTime(r.acked.at))}">●</span>`
-        : r.flag ? `<span class="al2-dot ${AL_LV[r.severity][0]}" data-tip="Not acknowledged: it flags the menu${r.severity === "critical" ? " and Status" : ""} until you Acknowledge it">○</span>` : "";
     const alMuteWords = m => `${m.match === "kind" ? `Alarm Type "${m.value}"` : m.value} on ${m.scope === "all" ? "All Devices" : `${{ device: "client", group: "group", network: "network" }[m.scope]} ${m.scope_name || m.scope_id || ""}`}`;
+    const alMuteOf = (r, s) => r.muted_by && r.muted_by !== "hidden" ? (s.mutes || []).find(m => m.id === r.muted_by) : null;
+    // The Status cell: the word (hover says why), then the one action that fits it.
+    function alStCell(r, s) {
+        const st = alSt(r), mute = alMuteOf(r, s);
+        const tip = st === "review" ? `Flags the menu${r.severity === "critical" ? ", Status and email" : ""} until you Acknowledge it`
+            : st === "acked" ? (r.selftest ? "The daily self-test: nothing to do" : `Acknowledged ${F.dateTime(r.acked?.at)}`)
+            : st === "auto" ? "Low: no review needed and no notice. Mute… makes it one of your mutes, and every alike alarm turns Muted"
+            : st === "muted" ? (mute ? `Muted: ${alMuteWords(mute)}${mute.note ? ` · ${mute.note}` : ""}` : "Muted: its destination is hidden on Traffic")
+            : "Firewalla archived it before you acknowledged it: no review asked";
+        const action = st === "review" ? btn("allow", "al-ack", r.aid, "Acknowledge")
+            : st === "muted" ? (mute ? btn("plain", "al-unmute", mute.id, "Unmute", `Stop muting ${alMuteWords(mute)}`) : "")
+            : r.selftest ? "" : btn("plain", "al-mute", r.aid, "Mute…");
+        return `<span class="al2-st" data-tip="${F.esc(tip)}">${AL_ST[st]}</span>${action}`;
+    }
 
     // Active Protect (D-1232): the engines' switches as the router keeps
     // them (data.active_protect.keys, names matched here) and whether each
@@ -2682,7 +2703,7 @@
     }
     // Alarm Activity: a ring cut into each level's share, the total in the middle.
     function alRing(label, c) {
-        const order = [["critical", "var(--bad)"], ["high", "var(--warn)"], ["normal", "var(--info)"], ["muted", "var(--al-mute)"]];
+        const order = [["critical", "var(--bad)"], ["high", "var(--warn)"], ["normal", "var(--info)"]];
         const total = order.reduce((t, [k]) => t + (c[k] || 0), 0);
         let at = 0;
         const arcs = order.map(([k, color]) => {
@@ -2691,10 +2712,10 @@
             at += share;
             return arc;
         }).join("");
-        const tip = `<strong>${F.esc(label)}</strong><br>` + order.map(([k]) => `${k === "muted" ? "Muted" : AL_LV[k][1]}: ${F.count(c[k] || 0)}`).join("<br>") + `<br>Total: ${F.count(total)}`;
+        const tip = `<strong>${F.esc(label)}</strong><br>` + order.map(([k]) => `${AL_LV[k][1]}: ${F.count(c[k] || 0)}`).join("<br>") + `<br>Total: ${F.count(total)}`;
         return `<div class="kpi-ring al2-ring" data-tip="${F.esc(tip)}" data-tip-html><svg class="ring-svg" viewBox="0 0 52 52" aria-hidden="true"><circle class="ring-track" cx="26" cy="26" r="21" pathLength="100"/>${arcs}</svg>
             <div class="ring-text"><div class="ring-value">${F.count(total)}</div><div class="ring-label">${F.esc(label)}</div>
-            <div class="ring-detail"><span class="bad">${F.count(c.critical || 0)}</span> · <span class="warn">${F.count(c.high || 0)}</span> · <span class="info">${F.count(c.normal || 0)}</span> · <span class="al2-mc">${F.count(c.muted || 0)}</span></div></div></div>`;
+            <div class="ring-detail"><span class="bad">${F.count(c.critical || 0)}</span> · <span class="warn">${F.count(c.high || 0)}</span> · <span class="info">${F.count(c.normal || 0)}</span></div></div></div>`;
     }
     // Who an alarm's Mute or Block can be on: its client, group, network, or all devices.
     function alScopes(r) {
@@ -2799,7 +2820,7 @@
     function alMore(r, s) {
         const line = (label, text) => text ? `<div><span class="muted">${label}:</span> ${text}</div>` : "";
         const d = r.device, rem = r.remote || {};
-        const mute = r.muted_by && r.muted_by !== "hidden" ? (s.mutes || []).find(m => m.id === r.muted_by) : null;
+        const mute = alMuteOf(r, s);
         const buttons = [
             r.flag || r.acked ? btn(r.acked ? "plain" : "allow", r.acked ? "al-unack" : "al-ack", r.aid, r.acked ? "Undo Acknowledge" : "Acknowledge") : "",
             r.selftest ? "" : mute ? btn("plain", "al-unmute", mute.id, "Unmute", `Stop muting ${alMuteWords(mute)}`) : r.state === "muted" ? "" : btn("plain", "al-mute", r.aid, "Mute…"),
@@ -2825,8 +2846,8 @@
     function alGlance(s, inet) {
         const days = (s.per_day || []).slice(-30);
         const most = Math.max(1, ...days.map(([, c]) => Object.values(c).reduce((a, b) => a + b, 0)));
-        const order = [["muted", "var(--al-mute)"], ["normal", "var(--info)"], ["high", "var(--warn)"], ["critical", "var(--bad)"]];
-        const perDay = `<div class="al2-days">${days.map(([d, c]) => `<span data-tip="${F.esc(`${d}: ${order.slice().reverse().map(([k]) => `${k === "muted" ? "Muted" : AL_LV[k][1]} ${c[k] || 0}`).join(", ")}`)}">${order.map(([k, col]) => c[k] ? `<i style="height:${Math.max(1, Math.round(70 * c[k] / most))}px;background:${col}"></i>` : "").join("")}</span>`).join("")}</div>`;
+        const order = [["normal", "var(--info)"], ["high", "var(--warn)"], ["critical", "var(--bad)"]];
+        const perDay = `<div class="al2-days">${days.map(([d, c]) => `<span data-tip="${F.esc(`${d}: ${order.slice().reverse().map(([k]) => `${AL_LV[k][1]} ${c[k] || 0}`).join(", ")}`)}">${order.map(([k, col]) => c[k] ? `<i style="height:${Math.max(1, Math.round(70 * c[k] / most))}px;background:${col}"></i>` : "").join("")}</span>`).join("")}</div>`;
         const day = `<section class="st-box"><div class="st-head"><h2>Alarms per Day</h2><span class="small muted">30 days · self-tests left out</span></div>${perDay}</section>`;
         const kind = `<section class="st-box"><div class="st-head"><h2>By Kind</h2></div>
             <ul class="in-ranked small">${(s.by_kind || []).map(([k, c]) => `<li><span>${F.go(F.esc(k), F.target("alarms", { kind: k, at: "al-list" }))}</span><span class="muted">${c}</span></li>`).join("")}</ul></section>`;
@@ -2873,34 +2894,38 @@
             const filter = ctx.filter || {};
             const now = Date.now() / 1000;
             const n = s.counts;
-            const lv = AL_FILTERS.some(([id]) => id === filter.lv) ? filter.lv : "all";
-            const inLv = r => lv === "all" || (lv === "flag" ? r.flag : alLv(r) === lv);
+            const lv = AL_LEVELS.some(([id]) => id === filter.lv) ? filter.lv : "all";
+            const stF = AL_STATUSES.some(([id]) => id === filter.st) ? filter.st : "all";
             const kindOk = r => !filter.kind || r.kind === filter.kind;
-            const list = s.alarms.filter(r => inLv(r) && kindOk(r) && D.textMatch(filter.search, [r.message, r.kind, r.device?.name, alRemote(r), r.device?.network, r.suricata?.cause]));
+            const fits = (r, l, st) => (l === "all" || alLv(r) === l) && (st === "all" || alSt(r) === st) && kindOk(r);
+            const list = s.alarms.filter(r => fits(r, lv, stF) && D.textMatch(filter.search, [r.message, r.kind, r.device?.name, alRemote(r), r.device?.network, r.suricata?.cause]));
             // The shared Export (engine) takes these fuller rows.
-            (window.FirewallaExports ||= {}).alarms = { header: ["When", "Alarm No.", "Level", "Alarm", "What Triggered It", "Client", "Remote", "Outcome", "Engine", "Acknowledged", "What happened"],
-                rows: list.map(r => [new Date(r.ts * 1000).toISOString(), r.aid, AL_LV[alLv(r)][1], r.kind, alWhat(r), r.device?.name || "", alRemote(r), r.remote ? (r.blocked ? "Blocked" : "Detected Only") : "",
+            (window.FirewallaExports ||= {}).alarms = { header: ["When", "Alarm No.", "Level", "Status", "Alarm", "What Triggered It", "Client", "Remote", "Outcome", "Engine", "Acknowledged", "What happened"],
+                rows: list.map(r => [new Date(r.ts * 1000).toISOString(), r.aid, AL_LV[alLv(r)][1], AL_ST[alSt(r)], r.kind, alWhat(r), r.device?.name || "", alRemote(r), r.remote ? (r.blocked ? "Blocked" : "Detected Only") : "",
                     r.engine, r.acked ? new Date(r.acked.at * 1000).toISOString() : "", r.message || ""]) };
             const rowHtml = r => {
-                const open = alOpen.has(r.aid);
-                return `<tr class="al2-row lv-${alLv(r)}${r.flag ? " flag" : ""}" data-item="${F.esc(r.aid)}" data-row-id="al${F.esc(r.aid)}">
-                    <td class="al2-bar" data-sort="${ALARM_RANK[alLv(r)]}"><a href="#" class="tl-tog" data-view-action="al-toggle" data-value="${F.esc(r.aid)}" aria-expanded="${open}">${open ? "▾" : "▸"}</a>${alDot(r)}</td>
+                const open = alOpen.has(r.aid), st = alSt(r);
+                return `<tr class="al2-row lv-${alLv(r)} st-${st}" data-item="${F.esc(r.aid)}" data-row-id="al${F.esc(r.aid)}">
+                    <td class="al2-bar" data-sort="${ALARM_RANK[alLv(r)]}"><a href="#" class="tl-tog" data-view-action="al-toggle" data-value="${F.esc(r.aid)}" aria-expanded="${open}">${open ? "▾" : "▸"}</a></td>
                     <td class="muted nowrap" data-sort="${r.ts}">${F.dateTime(r.ts)}</td>
                     <td data-sort="${ALARM_RANK[alLv(r)]}">${alTag(r)}</td>
+                    <td class="al2-st-cell" data-sort="${AL_ST_RANK[st]}">${alStCell(r, s)}</td>
                     <td class="al2-what">${F.esc(alWhat(r))}${r.suricata?.cause || r.engine === "Default Engine" ? "" : `<div class="small muted">${F.esc(r.engine === "Firewalla" ? "" : r.engine)}</div>`}</td>
                     <td>${r.device ? alName(r.device) : `<span class="muted">--</span>`}</td>
                     <td class="al2-remote">${alRemote(r) ? `${F.esc(alRemote(r))}${r.remote?.country ? ` <span class="muted small">· ${F.esc(r.remote.country)}</span>` : ""}` : `<span class="muted">--</span>`}</td>
                     <td>${alOutcome(r)}</td>
                     <td class="small">${F.esc(r.engine === "Firewalla" ? "Firewalla" : r.engine)}</td></tr>`
-                    + (open ? `<tr class="al2-open"><td colspan="8">${alMore(r, s)}</td></tr>` : "");
+                    + (open ? `<tr class="al2-open"><td colspan="9">${alMore(r, s)}</td></tr>` : "");
             };
-            const count = id => s.alarms.filter(r => (id === "all" || (id === "flag" ? r.flag : alLv(r) === id)) && kindOk(r)).length;
-            const chips = AL_FILTERS.map(([id, label]) => `<a class="lt-tab${lv === id ? " on" : ""}${id !== "all" && id !== "flag" ? ` al2-chip-${id}` : ""}" href="${F.href(F.target("alarms", { ...filter, lv: id === "all" ? undefined : id }))}">${label} · ${count(id)}</a>`).join("");
+            // Each filter row counts within the other's choice: Critical · 5 under Muted = 5 muted Critical ones.
+            const count = (l, st) => s.alarms.filter(r => fits(r, l, st)).length;
+            const chips = AL_LEVELS.map(([id, label]) => `<a class="lt-tab${lv === id ? " on" : ""}${id !== "all" ? ` al2-chip-${id}` : ""}" href="${F.href(F.target("alarms", { ...filter, lv: id === "all" ? undefined : id }))}">${label} · ${count(id, stF)}</a>`).join("");
+            const stChips = AL_STATUSES.map(([id, label]) => `<a class="lt-tab${stF === id ? " on" : ""}${id !== "all" ? ` al2-chip-st-${id}` : ""}" href="${F.href(F.target("alarms", { ...filter, st: id === "all" ? undefined : id }))}">${label} · ${count(lv, id)}</a>`).join("");
             const kinds = [`<a class="lt-tab${!filter.kind ? " on" : ""}" href="${F.href(F.target("alarms", { ...filter, kind: undefined }))}">All Kinds</a>`]
                 .concat((s.by_kind || []).map(([k, c]) => `<a class="lt-tab${filter.kind === k ? " on" : ""}" href="${F.href(F.target("alarms", { ...filter, kind: filter.kind === k ? undefined : k }))}">${F.esc(k)} · ${c}</a>`)).join("");
             const flagged = s.alarms.filter(r => r.flag && kindOk(r)).map(r => r.aid);
             // Your mutes, under the Muted filter (a mute with no alarm left would otherwise have no Unmute).
-            const mutes = lv === "muted" && (s.mutes || []).length ? `<div class="al2-mutes small"><strong>Your Mutes · ${s.mutes.length}</strong>${s.mutes.map(m => `<div class="al2-mute">${F.esc(alMuteWords(m))}${m.note ? ` <span class="muted">· ${F.esc(m.note)}</span>` : ""} <span class="muted">· ${m.silenced || 0} alarm${m.silenced === 1 ? "" : "s"} now${m.from === "Mark Normal" ? " · was Mark Normal" : ""}</span> ${btn("plain", "al-unmute", m.id, "Unmute")}</div>`).join("")}</div>` : "";
+            const mutes = stF === "muted" && (s.mutes || []).length ? `<div class="al2-mutes small"><strong>Your Mutes · ${s.mutes.length}</strong>${s.mutes.map(m => `<div class="al2-mute">${F.esc(alMuteWords(m))}${m.note ? ` <span class="muted">· ${F.esc(m.note)}</span>` : ""} <span class="muted">· ${m.silenced || 0} alarm${m.silenced === 1 ? "" : "s"} now${m.from === "Mark Normal" ? " · was Mark Normal" : ""}</span> ${btn("plain", "al-unmute", m.id, "Unmute")}</div>`).join("")}</div>` : "";
             const tone = n.critical ? "bad" : n.high ? "warn" : "good";
             const headline = n.critical ? `${n.critical} Critical Alarm${n.critical === 1 ? "" : "s"} to Acknowledge` : n.high ? `${n.high} Serious Alarm${n.high === 1 ? "" : "s"} to Acknowledge` : "No Alarms Need You";
             const read = s.at ? `read from your MSP ${F.ago(now - s.at)}` : "not read from your MSP yet";
@@ -2911,20 +2936,21 @@
                         ${apLine(data, true)}
                         <div class="st-summary">${F.count(n.last_24h)} in the last 24 hours · ${F.count(n.muted)} muted · ${read}${s.error ? ` · <span class="bad">last read failed: ${F.esc(s.error)}</span>` : ""}.</div></div>
                 </section>
-                <section class="st-box"><div class="st-head"><h2>Alarm Activity</h2><span class="small muted"><span class="bad">Critical</span> · <span class="warn">Serious</span> · <span class="info">Low</span> · <span class="al2-mc">Muted</span> · self-tests left out</span></div>
+                <section class="st-box"><div class="st-head"><h2>Alarm Activity</h2><span class="small muted"><span class="bad">Critical</span> · <span class="warn">Serious</span> · <span class="info">Low</span> · muted ones at their level · self-tests left out</span></div>
                     <div class="ring-row al2-rings">${alRing("Last 24 Hours", act["24h"] || {})}${alRing("7 Days", act["7d"] || {})}${alRing("14 Days", act["14d"] || {})}${alRing("30 Days", act["30d"] || {})}</div></section>
                 <section class="st-box" id="al-list">
                     <div class="cl-tools"><h2 style="margin:0">Alarms <span class="small muted">· 30 days</span></h2>
                         <a href="#" class="al2-trends" data-view-action="al-trends">Alarm Trends</a>
                         <label class="cl-search"><span aria-hidden="true">⌕</span><input data-view-search="search" aria-label="Search alarms" placeholder="Search client, remote, signature" value="${F.esc(filter.search || "")}"></label>
-                        ${lv === "flag" && flagged.length ? btn("plain", "al-ack-all", flagged.join(","), `Acknowledge All (${flagged.length})`) : ""}</div>
+                        ${stF === "review" && flagged.length ? btn("plain", "al-ack-all", flagged.join(","), `Acknowledge All (${flagged.length})`) : ""}</div>
                     <div class="lt-tabs">${chips}</div>
+                    <div class="lt-tabs">${stChips}</div>
                     <div class="lt-tabs al-kinds">${kinds}</div>
                     ${mutes}
-                    <div class="al2-wrap"><table class="cl-table al2-table" data-export="alarms"><thead><tr><th></th><th>When</th><th>Level</th><th>What Triggered It</th><th>Client</th><th>Remote</th><th>Outcome</th><th>Engine</th></tr></thead>
+                    <div class="al2-wrap"><table class="cl-table al2-table" data-export="alarms"><thead><tr><th></th><th>When</th><th>Level</th><th>Status</th><th>What Triggered It</th><th>Client</th><th>Remote</th><th>Outcome</th><th>Engine</th></tr></thead>
                         <tbody>${list.map(rowHtml).join("")}</tbody></table>
                         ${list.length ? "" : `<div class="muted lt-empty">No alarms match.</div>`}</div>
-                    <div class="small muted lt-note">Red and yellow alarms flag the menu until you Acknowledge them, and red ones reach Status and email too. Blue, grey and green are background. Mute and Block are per alarm (open it with ▸). Nothing here changes Firewalla. Don't mute in the Firewalla app, or the dashboard never sees those alarms.</div>
+                    <div class="small muted lt-note">Bright red and yellow rows need a review: they flag the menu until you Acknowledge them, and red ones reach Status and email too. Dulled rows are done: acknowledged, muted, or Low (Auto Mute: no review needed). Mute… keeps alarms like it muted, by kind or remote, on a client, group, network or all devices: every alike alarm, old and new, turns Muted. Block is in the opened row (▸). Nothing here changes Firewalla. Don't mute in the Firewalla app, or the dashboard never sees those alarms.</div>
                 </section>
                 ${alGlance(s, inet)}
             </div>`;
@@ -4325,7 +4351,7 @@
                 ovGlance("Clients & VPN", "devices", "good", `${online} ONLINE`,
                     [["Clients", `${online} / ${devices.length}`], ["On Wi-Fi", F.count(wifi)], ["VPN Peers", `${vp.connected} / ${vp.peers}`]],
                     `${devices.length - online} offline · PoE ${Math.round(poe)} W from ${switches.length} switch${switches.length === 1 ? "" : "es"}`),
-                ovGlance("Alarms", needsLook ? F.target("alarms", { lv: "flag", at: "al-list" }) : "alarms", alarmTone, al.critical ? `${al.critical} CRITICAL` : needsLook ? `${needsLook} SERIOUS` : "NONE NEED YOU",
+                ovGlance("Alarms", needsLook ? F.target("alarms", { st: "review", at: "al-list" }) : "alarms", alarmTone, al.critical ? `${al.critical} CRITICAL` : needsLook ? `${needsLook} SERIOUS` : "NONE NEED YOU",
                     [["Critical", F.count(al.critical ?? 0), al.critical ? "bad" : "good"], ["Serious", F.count(al.high ?? 0), al.high ? "warn" : "good"], ["Last 24 h", F.count(al.last_24h ?? null)]],
                     (al.top_needs || []).length ? "To acknowledge: " + al.top_needs.map(([k, sev]) => `${F.esc(k)} (${sev === "high" ? "Serious" : "Critical"})`).join(" · ") : `${F.count(al.muted ?? 0)} muted · ${F.count(al.total ?? 0)} in 30 days`),
             ].join("");

@@ -1930,13 +1930,14 @@ def alarms_page_build(now=None):
         r["analysis"] = alarm_analysis(r, rows, st, vendors, iot, history, outbound_open)
     flagged = sorted([r for r in rows if r["flag"]], key=lambda r: (-ALARM_SEVERITY[r["severity"]], -(r.get("ts") or 0)))
     counted = [r for r in rows if r["state"] != "selftest"]
-    level = lambda r: "muted" if r["state"] == "muted" else r["severity"]
-    activity = {name: dict(Counter(level(r) for r in counted if now - (r.get("ts") or 0) < secs))
+    # Rings and Alarms per Day count each alarm at its real level, muted ones
+    # too (owner, 2 Dec 2026, D-1234: the level always shows; muting is a status).
+    activity = {name: dict(Counter(r["severity"] for r in counted if now - (r.get("ts") or 0) < secs))
                 for name, secs in (("24h", 86400), ("7d", 7 * 86400), ("14d", 14 * 86400), ("30d", 30 * 86400))}
     per_day = {}
     for r in counted:
         day = per_day.setdefault(time.strftime("%Y-%m-%d", time.localtime(r.get("ts") or 0)), Counter())
-        day[level(r)] += 1
+        day[r["severity"]] += 1
     critical = [r for r in flagged if r["severity"] == "critical"]
     counts = {
         # needs_look: what flags the menu (Critical and Serious not acknowledged); needs_at for its * colour.

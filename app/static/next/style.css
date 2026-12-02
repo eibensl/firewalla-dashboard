@@ -1833,12 +1833,22 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 .al2-table td.al2-bar { white-space: nowrap; border-left: 4px solid var(--al-mute); }
 .al2-row.lv-critical td.al2-bar { border-left-color: var(--bad); } .al2-row.lv-high td.al2-bar { border-left-color: var(--warn); }
 .al2-row.lv-normal td.al2-bar { border-left-color: var(--info); } .al2-row.lv-selftest td.al2-bar { border-left-color: var(--good); }
-.al2-row.lv-muted td:not(.al2-bar) { color: var(--al-mute); }
+/* Only Needs Review is bright (owner, 2 Dec 2026, D-1234): every other row keeps
+   its level's colour, dulled; Low is always dull; muted rows' text is grey. */
+.al2-row.lv-critical:not(.st-review) td.al2-bar { border-left-color: color-mix(in srgb, var(--bad) 38%, transparent); }
+.al2-row.lv-high:not(.st-review) td.al2-bar { border-left-color: color-mix(in srgb, var(--warn) 38%, transparent); }
+.al2-row.lv-normal td.al2-bar { border-left-color: color-mix(in srgb, var(--info) 38%, transparent); }
+.al2-row.lv-selftest td.al2-bar { border-left-color: color-mix(in srgb, var(--good) 45%, transparent); }
+.al2-row:not(.st-review) td .pl-tag { opacity: .5; }
+.al2-row.st-muted td:not(.al2-bar):not(.al2-st-cell) { color: var(--al-mute); }
 /* Muted is a true grey in every theme (Sci-Fi's --muted is pale blue, too near Low's blue). */
 :root { --al-mute: #8d949e; }
-.al2-mc, .al2-chip-muted { color: var(--al-mute); }
-.al2-row.flag td { font-weight: 600; }
-.al2-dot { margin-left: 6px; font-size: 13px; cursor: help; } .al2-dot.on { color: var(--muted); }
+.al2-row.st-review td { font-weight: 600; }
+.al2-wrap .cl-table td.al2-st-cell { white-space: nowrap; }
+.al2-st { cursor: help; margin-right: 6px; }
+.al2-row.lv-critical.st-review .al2-st { color: var(--bad); } .al2-row.lv-high.st-review .al2-st { color: var(--warn); }
+.al2-row.st-muted .al2-st, .al2-chip-st-muted { color: var(--al-mute); }
+.al2-st-cell .pl-btn { padding: 1px 8px; font-size: var(--fs-small); }
 .al2-what { min-width: 160px; max-width: 340px; }
 .al2-remote { overflow-wrap: anywhere; max-width: 260px; }
 .al2-open > td { background: var(--raised); }
