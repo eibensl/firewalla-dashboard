@@ -2628,8 +2628,9 @@
     // the remote or the alarm type, on the client, its group, its network or
     // all devices; every alike alarm turns Muted), Block or Unblock (Show Me
     // How steps; nothing is changed at Firewalla). Filters (lv level, st
-    // status, kind, search); Alarm Trends pop-up; per day, By Kind,
-    // Noisiest Clients and the Inbound cards below.
+    // status, kind, search); under the rings, what your mutes hide (owner,
+    // 2 Dec 2026, D-1235: Alarm Trends removed, it only ever said None);
+    // per day, By Kind, Noisiest Clients and the Inbound cards below.
     const AL_LV = { critical: ["bad", "Critical"], high: ["warn", "Serious"], normal: ["info", "Low"], selftest: ["good", "Self-Test"] };
     const AL_LEVELS = [["all", "All Levels"], ["critical", "Critical"], ["high", "Serious"], ["normal", "Low"], ["selftest", "Self-Test"]];
     const AL_ST = { review: "Needs Review", acked: "Acknowledged", auto: "Auto Mute", muted: "Muted", archived: "Archived" };
@@ -2650,7 +2651,11 @@
     const alName = d => d.peer || String(d.mac || "").includes("_PEER:") ? `${F.esc(d.name || "--")} <span class="small muted">· VPN</span>`
         : d.gone ? `${F.esc(d.name || d.mac || "--")} <span class="small muted">· no longer on your network</span>`
         : String(d.mac || "").includes(":") ? `<a href="#" data-client="${F.esc(d.mac)}">${F.esc(d.name || d.mac)}</a>` : F.esc(d.name || "--");
-    const alOutcome = r => !r.remote ? `<span class="muted">--</span>` : r.blocked ? `<span class="good">Blocked</span>` : `<span class="muted">Detected Only</span>`;
+    // Outcome (owner, 2 Dec 2026, D-1235): Blocked by Firewalla, Allowed (a
+    // connection that went through), or Detected Only (no connection, e.g.
+    // New Device, Dual WAN, a VPN client: nothing to allow or block).
+    const alOutcomeWord = r => !alRemote(r) ? "Detected Only" : r.blocked ? "Blocked" : "Allowed";
+    const alOutcome = r => `<span class="${{ Blocked: "good", Allowed: "", "Detected Only": "muted" }[alOutcomeWord(r)]}">${alOutcomeWord(r)}</span>`;
     const alMuteWords = m => `${m.match === "kind" ? `Alarm Type "${m.value}"` : m.value} on ${m.scope === "all" ? "All Devices" : `${{ device: "client", group: "group", network: "network" }[m.scope]} ${m.scope_name || m.scope_id || ""}`}`;
     const alMuteOf = (r, s) => r.muted_by && r.muted_by !== "hidden" ? (s.mutes || []).find(m => m.id === r.muted_by) : null;
     // The Status cell: the word (hover says why), then the one action that fits it.
@@ -2795,27 +2800,6 @@
         }
         if (!dlg.open) dlg.showModal();
     }
-    // Alarm Trends: plain sums from the server (alarm_trends), no AI.
-    function alTrendsShow(s) {
-        const t = s.trends || {}, w = t.weeks || [];
-        const dlg = document.getElementById("infoDialog");
-        const line = (word, key) => `${word}: ${F.count(w[0]?.[key] || 0)} this week, ${F.count(w[1]?.[key] || 0)} the week before`;
-        const most = Math.max(1, ...w.map(x => (x.critical || 0) + (x.high || 0)));
-        const bars = [...w].reverse().map((x, i) => `<div class="al2-week" data-tip="${F.esc(`${["3 weeks ago", "2 weeks ago", "Last week", "This week"][i]}: ${x.critical || 0} Critical, ${x.high || 0} Serious`)}">
-            <div class="al2-week-bar"><i style="height:${Math.round(60 * (x.high || 0) / most)}px;background:var(--warn)"></i><i style="height:${Math.round(60 * (x.critical || 0) / most)}px;background:var(--bad)"></i></div>
-            <span class="small muted">${["3 wk ago", "2 wk ago", "Last wk", "This wk"][i]}</span></div>`).join("");
-        const list = (items, f) => items.length ? `<ul class="small">${items.map(f).join("")}</ul>` : `<div class="small muted">None.</div>`;
-        document.getElementById("infoTitle").textContent = "Alarm Trends";
-        document.getElementById("infoBody").innerHTML = `<div class="al2-dlg">
-            <div>${F.esc(line("Critical", "critical"))}</div><div>${F.esc(line("Serious", "high"))}</div>
-            <div>${(t.new || []).length ? `${t.new.length} thing${t.new.length === 1 ? "" : "s"} first seen this week` : "Nothing new this week"}${t.change ? ` · biggest change: ${F.esc(t.change.kind)}, ${t.change.now} this week against ${t.change.before}` : ""}</div>
-            <div class="al2-q">Critical and Serious, Week by Week</div><div class="al2-weeks">${bars}</div>
-            <div class="al2-q">First Seen This Week</div>${list(t.new || [], x => `<li>${F.esc(x.what)}: ${F.esc(x.value)}</li>`)}
-            <div class="al2-q">One Remote, More Than One Client <span class="muted small">(Critical and Serious)</span></div>${list(t.remotes || [], x => `<li>${F.esc(x.remote)}: ${F.esc(x.clients.join(", "))}</li>`)}
-            <div class="al2-q">Clients With 3 or More Critical or Serious</div>${list(t.clients || [], x => `<li>${F.esc(x.client)}: ${x.count}</li>`)}
-            <p class="small muted">30 days. Muted alarms and self-tests are left out.</p></div>`;
-        if (!dlg.open) dlg.showModal();
-    }
     // An alarm's opened lines: short, labelled, then its buttons.
     function alMore(r, s) {
         const line = (label, text) => text ? `<div><span class="muted">${label}:</span> ${text}</div>` : "";
@@ -2834,7 +2818,7 @@
             ${r.suricata ? line("Suricata", F.esc([r.suricata.category, r.suricata.classtype, r.suricata.severity && `severity ${r.suricata.severity}`, r.suricata.confidence && `confidence ${r.suricata.confidence}`].filter(Boolean).join(" · "))) : ""}
             ${line("Remote", rem.name ? F.esc([alRemote(r), rem.country && countryName(rem.country), rem.port && `${rem.protocol || ""} ${rem.port}`.trim()].filter(Boolean).join(" · ")) : "")}
             ${line("Client", d ? `${alName(d)}${[d.group, d.network].filter(Boolean).length ? ` <span class="muted">· ${F.esc([d.group, d.network].filter(Boolean).join(" · "))}</span>` : ""}` : "")}
-            ${line("Blocked", r.remote ? (r.blocked ? `yes, by Firewalla${r.rule ? ` (rule <a href="#" data-rule="${F.esc(r.rule.pid)}">#${F.esc(r.rule.pid)}</a>)` : ""}` : "no: detected only") : "")}
+            ${line("Outcome", alRemote(r) ? (r.blocked ? `Blocked by Firewalla${r.rule ? ` (rule <a href="#" data-rule="${F.esc(r.rule.pid)}">#${F.esc(r.rule.pid)}</a>)` : ""}` : "Allowed: the connection went through") : "Detected Only: no connection, nothing to allow or block")}
             ${line("Firewalla", [r.triage && `MSP: ${AL_TRIAGE[r.triage] || r.triage}`, r.ai && `AI: ${r.ai.risk ? "risk flagged" : "no risk flagged"}${r.ai.advice ? `, ${r.ai.advice}` : ""}`].filter(Boolean).map(F.esc).join(" · "))}
             ${line("History", F.esc(r.analysis?.history || ""))}
             ${mute ? line("Muted", `${F.esc(alMuteWords(mute))}${mute.note ? ` · ${F.esc(mute.note)}` : ""}`) : r.muted_by === "hidden" ? line("Muted", "its destination is hidden on Traffic") : ""}
@@ -2878,7 +2862,6 @@
             if (action === "al-mute") { const r = row(); return r ? alMuteAsk(r) : null; }
             if (action === "al-unmute") return act({ action: "unmute", id: value });
             if (action === "al-block") { const r = row(); if (r) alBlockShow(r); return null; }
-            if (action === "al-trends") { if (alPage) alTrendsShow(alPage); return null; }
             if (action === "al-selftest") {
                 const r = await post("/api/alarms/selftest", {}).catch(() => null);
                 alSay(r?.ok ? "Self-Tests Sent" : "Not Sent", r?.note || r?.error || "Couldn't reach the dashboard: try again.");
@@ -2901,7 +2884,7 @@
             const list = s.alarms.filter(r => fits(r, lv, stF) && D.textMatch(filter.search, [r.message, r.kind, r.device?.name, alRemote(r), r.device?.network, r.suricata?.cause]));
             // The shared Export (engine) takes these fuller rows.
             (window.FirewallaExports ||= {}).alarms = { header: ["When", "Alarm No.", "Level", "Status", "Alarm", "What Triggered It", "Client", "Remote", "Outcome", "Engine", "Acknowledged", "What happened"],
-                rows: list.map(r => [new Date(r.ts * 1000).toISOString(), r.aid, AL_LV[alLv(r)][1], AL_ST[alSt(r)], r.kind, alWhat(r), r.device?.name || "", alRemote(r), r.remote ? (r.blocked ? "Blocked" : "Detected Only") : "",
+                rows: list.map(r => [new Date(r.ts * 1000).toISOString(), r.aid, AL_LV[alLv(r)][1], AL_ST[alSt(r)], r.kind, alWhat(r), r.device?.name || "", alRemote(r), alOutcomeWord(r),
                     r.engine, r.acked ? new Date(r.acked.at * 1000).toISOString() : "", r.message || ""]) };
             const rowHtml = r => {
                 const open = alOpen.has(r.aid), st = alSt(r);
@@ -2930,6 +2913,11 @@
             const headline = n.critical ? `${n.critical} Critical Alarm${n.critical === 1 ? "" : "s"} to Acknowledge` : n.high ? `${n.high} Serious Alarm${n.high === 1 ? "" : "s"} to Acknowledge` : "No Alarms Need You";
             const read = s.at ? `read from your MSP ${F.ago(now - s.at)}` : "not read from your MSP yet";
             const act = s.activity || {};
+            // What your mutes hide (D-1235): muted alarms by real level, linked to the worst level's muted ones.
+            const hush = s.alarms.filter(r => r.state === "muted");
+            const hushBy = l => hush.filter(r => r.severity === l).length;
+            const hushTop = ["critical", "high"].find(hushBy);
+            const hushLine = hush.length ? `<div class="small al2-hush">${F.go(`Muted in 30 days: ${F.count(hush.length)}${hushTop ? `, including ${["critical", "high"].filter(hushBy).map(l => `${hushBy(l)} ${AL_LV[l][1]}`).join(" and ")}` : ", all Low"}`, F.target("alarms", { lv: hushTop, st: "muted", at: "al-list" }))}</div>` : "";
             return `<div class="status-view alarms-view">
                 <section class="st-verdict ${tone}">
                     <div class="st-verdict-main"><div class="st-headline">${headline}</div>
@@ -2937,10 +2925,9 @@
                         <div class="st-summary">${F.count(n.last_24h)} in the last 24 hours · ${F.count(n.muted)} muted · ${read}${s.error ? ` · <span class="bad">last read failed: ${F.esc(s.error)}</span>` : ""}.</div></div>
                 </section>
                 <section class="st-box"><div class="st-head"><h2>Alarm Activity</h2><span class="small muted"><span class="bad">Critical</span> · <span class="warn">Serious</span> · <span class="info">Low</span> · muted ones at their level · self-tests left out</span></div>
-                    <div class="ring-row al2-rings">${alRing("Last 24 Hours", act["24h"] || {})}${alRing("7 Days", act["7d"] || {})}${alRing("14 Days", act["14d"] || {})}${alRing("30 Days", act["30d"] || {})}</div></section>
+                    <div class="ring-row al2-rings">${alRing("Last 24 Hours", act["24h"] || {})}${alRing("7 Days", act["7d"] || {})}${alRing("14 Days", act["14d"] || {})}${alRing("30 Days", act["30d"] || {})}</div>${hushLine}</section>
                 <section class="st-box" id="al-list">
                     <div class="cl-tools"><h2 style="margin:0">Alarms <span class="small muted">· 30 days</span></h2>
-                        <a href="#" class="al2-trends" data-view-action="al-trends">Alarm Trends</a>
                         <label class="cl-search"><span aria-hidden="true">⌕</span><input data-view-search="search" aria-label="Search alarms" placeholder="Search client, remote, signature" value="${F.esc(filter.search || "")}"></label>
                         ${stF === "review" && flagged.length ? btn("plain", "al-ack-all", flagged.join(","), `Acknowledge All (${flagged.length})`) : ""}</div>
                     <div class="lt-tabs">${chips}</div>

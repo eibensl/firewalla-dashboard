@@ -1668,36 +1668,6 @@ def alarm_rule_for(a):
     return None
 
 
-def alarm_trends(rows, now):
-    """Alarm Trends (D-1232): plain sums over the 30 days, no AI. Muted
-    alarms and self-tests left out."""
-    real = [r for r in rows if r["state"] not in ("muted", "selftest")]
-    weeks = [{"critical": sum(1 for r in real if r["severity"] == "critical" and w * 7 * 86400 <= now - (r.get("ts") or 0) < (w + 1) * 7 * 86400),
-              "high": sum(1 for r in real if r["severity"] == "high" and w * 7 * 86400 <= now - (r.get("ts") or 0) < (w + 1) * 7 * 86400)}
-             for w in range(4)]
-    recent = [r for r in real if now - (r.get("ts") or 0) < 7 * 86400]
-    older = [r for r in real if now - (r.get("ts") or 0) >= 7 * 86400]
-    def first_seen(label, key):
-        seen = {key(r) for r in older} - {None, ""}
-        return [{"what": label, "value": v} for v in dict.fromkeys(key(r) for r in recent) if v and v not in seen]
-    new = (first_seen("kind", lambda r: r.get("kind")) + first_seen("client", lambda r: (r.get("device") or {}).get("name"))
-           + first_seen("country", lambda r: (r.get("remote") or {}).get("country")) + first_seen("signature", lambda r: (r.get("suricata") or {}).get("cause")))
-    serious = [r for r in real if r["severity"] in ("critical", "high")]
-    by_remote = {}
-    for r in serious:
-        name = (r.get("remote") or {}).get("name")
-        if name and r.get("device"):
-            by_remote.setdefault(name, set()).add(r["device"].get("name"))
-    by_client = Counter((r.get("device") or {}).get("name") for r in serious if r.get("device"))
-    this_week = Counter(r.get("kind") for r in recent)
-    last_week = Counter(r.get("kind") for r in real if 7 * 86400 <= now - (r.get("ts") or 0) < 14 * 86400)
-    change = max(set(this_week) | set(last_week), key=lambda k: abs(this_week[k] - last_week[k]), default=None)
-    return {"weeks": weeks, "new": new[:12],
-            "remotes": [{"remote": k, "clients": sorted(v)} for k, v in by_remote.items() if len(v) > 1][:6],
-            "clients": [{"client": k, "count": n} for k, n in by_client.most_common() if n >= 3][:6],
-            "change": {"kind": change, "now": this_week[change], "before": last_week[change]} if change and this_week[change] != last_week[change] else None}
-
-
 def alarm_state_save(st):
     temporary = ALARM_STATE_FILE + ".tmp"
     with open(temporary, "w", encoding="utf-8") as handle:
@@ -1962,7 +1932,7 @@ def alarms_page_build(now=None):
     for m in mutes:
         m["silenced"] = sum(1 for r in rows if r.get("muted_by") == m["id"])
     return {"at": msp.get("alarms_at"), "error": msp.get("error"), "counts": counts, "alarms": rows, "flagged": [r["aid"] for r in flagged],
-            "activity": activity, "protect": protect, "mutes": mutes, "trends": alarm_trends(rows, now),
+            "activity": activity, "protect": protect, "mutes": mutes,
             "per_day": sorted((d, dict(c)) for d, c in per_day.items()),
             "by_kind": Counter(r.get("kind") for r in counted).most_common(),
             "noisy": [{"mac": mac, "name": name, "count": n, "peer": "_PEER:" in str(mac or ""),
