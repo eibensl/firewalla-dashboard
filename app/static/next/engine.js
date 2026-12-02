@@ -572,8 +572,31 @@
     }
     let sortObserver = null;
     function sortAll() {
-        [canvas(), $("infoBody")].forEach(root => root?.querySelectorAll("table, .table").forEach(t => { applyFilter(t); applySort(t); addExportButton(t); applyWidths(t); }));
+        [canvas(), $("infoBody")].forEach(root => root?.querySelectorAll("table, .table").forEach(t => { applyFilter(t); applySort(t); addExportButton(t); applyWidths(t); phoneBox(t, root); }));
         sortObserver?.takeRecords();   // our own moves are not new content
+    }
+    // Phones (D-1231): a table that isn't already in a scrolling box goes
+    // into one (.ph-box, style.css), so it scrolls sideways at the width its
+    // columns need instead of being squeezed to the screen. Not a table
+    // inside another table's cell. A grid table (F.table) gets ~120 px a
+    // column instead (--ph-min, style.css), and scrolls sideways itself.
+    function phoneBox(table, root) {
+        if (!PHONE.matches) return;
+        if (table.tagName !== "TABLE") {
+            const cols = table.querySelector(":scope > .thead")?.children.length || 0;
+            const rows = table.querySelector(":scope > .rows");
+            // Columns of a fixed width can need more: the rows' own width once laid out.
+            const need = Math.max(cols * 120, rows?.scrollWidth || 0);
+            if (cols > 2 && need > (parseFloat(table.style.getPropertyValue("--ph-min")) || 0)) table.style.setProperty("--ph-min", `${need}px`);
+            return;
+        }
+        if (table.parentElement?.classList.contains("ph-box") || table.parentElement?.closest("table")) return;
+        for (let p = table.parentElement; p && p !== root; p = p.parentElement)
+            if (/(auto|scroll)/.test(getComputedStyle(p).overflowX)) return;
+        const box = document.createElement("div");
+        box.className = "ph-box";
+        table.before(box);
+        box.append(table);
     }
     function onSortClick(e) {
         const th = e.target.closest(".sortable[data-sort-col]");
@@ -789,7 +812,8 @@
         if (!parts || parts.heads.length < 2) return;
         parts.heads.forEach(h => { if (!h.querySelector(":scope > .col-grip")) h.insertAdjacentHTML("beforeend", `<span class="col-grip" title="Drag to size this column · double-click: the table's own widths again"></span>`); });
         const w = widthStore()[sortKeyOf(table, parts)];
-        const sized = !!(w && Object.keys(w).length === parts.heads.length);
+        // Widths set on the PC squeeze a phone's narrow table (D-1231): a phone lays it out by its words.
+        const sized = !PHONE.matches && !!(w && Object.keys(w).length === parts.heads.length);
         table.classList.toggle("col-sized", sized);
         table.style.tableLayout = sized ? "fixed" : "";
         // Wider than its box: the widths are kept as shares of the box, so the

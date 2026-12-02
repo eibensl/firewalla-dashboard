@@ -1929,6 +1929,7 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 }
 @media (max-width: 520px) {
     .topbar h1 { font-size: 18px; }
+    [data-theme="scifi"] .topbar h1 { letter-spacing: .05em; }   /* the wide Sci-Fi spacing put a long name on 3 lines (D-1231) */
     .topbar .subtitle { display: none; }
 }
 
@@ -2064,11 +2065,28 @@ details.tf-group > summary::-webkit-details-marker { display: none; }
 .cl-scroll .cl-table td.nowrap, .cl-table .nowrap, .dc-table td.nowrap { white-space: nowrap; }   /* short values on one line; long ones wrap */
 /* Phones (owner, 20 Nov 2026): a table too wide for the screen must not make
    the whole page pan sideways. A table that isn't already in a scrolling box
-   becomes its own box, no taller than the screen, so it scrolls both ways
-   while its column titles stay at the top of the box. */
+   is put in one (.ph-box, engine.js phoneBox), no taller than the screen, so
+   it scrolls both ways while its column titles stay at the top of the box.
+   Phones (owner, 2 Dec 2026, D-1231): columns are never squeezed to fit the
+   screen: each takes the width its words need, up to 15em (longer text
+   wraps at spaces, a word is never broken), and the table scrolls sideways
+   in its box. Column widths set on the PC are not used here (engine.js). */
 @media (max-width: 900px) {
-    .status-view table:not(:is(.cl-scroll, .tf-scroll, .ob-table) table) { display: block; max-width: 100%; max-height: 75vh; overflow: auto; }
-    .status-view table:not(:is(.cl-scroll, .tf-scroll, .ob-table) table) thead th { top: 0; }
+    .ph-box { max-width: 100%; max-height: 75vh; overflow: auto; }
+    .ph-box > table thead th { top: 0; }
+    :is(.canvas-scroller, #infoBody) table { table-layout: auto !important; width: max-content !important; min-width: 100%; }
+    /* Cells may wrap: with each column as wide as its words, only text longer than 15em does
+       (a cell kept on one line would run over the next column). <col> widths are the PC's too. */
+    :is(.canvas-scroller, #infoBody) table :is(td, th) { max-width: 15em; overflow-wrap: break-word !important; white-space: normal !important; width: auto !important; }   /* width: a PC "width: 1%" column relied on staying on one line */
+    :is(.canvas-scroller, #infoBody) table col { width: auto !important; }
+    :is(.canvas-scroller, #infoBody) table :is(td, th):has(select, input, textarea) { max-width: none; }   /* a pick box keeps its width */
+    /* The grid tables (cards.js F.table: Client Access, radios): at least ~120 px a column
+       (--ph-min, engine.js phoneBox), titles and rows scrolling sideways together. */
+    .table { overflow-x: auto; }
+    .table > .tr, .table > .rows { min-width: max(100%, var(--ph-min, 0px)); }
+    /* Alarms' three small boxes, one under another; an opened "Change this" box gets a whole line. */
+    .status-view .al-glance { grid-template-columns: minmax(0, 1fr); }
+    .lc-no > details[open] { flex-basis: 100%; }
 }
 
 /* Alarms: the four small boxes, always one row (a quarter each) */
