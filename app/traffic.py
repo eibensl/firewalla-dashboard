@@ -1532,8 +1532,9 @@ def alarm_mute_hits(m, a):
 # 360053002674), sent from the NAS at 03:10. Suricata: a UDP packet to
 # 4.3.2.1:54321 (a Suricata Notice, detect only). Default Engine: a fetch of
 # examplebotnetdomain.com (an intel alarm; the first one, 2 Dec, made block
-# rule #1073 on All Devices). An engine is Something Is Wrong when its last
-# test raised no alarm within ALARM_SELFTEST_WAIT.
+# rule #1073 on All Devices; later tests hit that rule instead of alarming,
+# and the hit counts, D-1233). An engine is Something Is Wrong when its last
+# test raised no alarm (or rule hit) within ALARM_SELFTEST_WAIT.
 ALARM_SELFTEST_WAIT = 1800
 ALARM_SELFTEST_AT = (3, 10)
 ALARM_SELFTEST_ENGINES = {"suricata": "Suricata", "default": "Default Engine"}
@@ -1599,6 +1600,22 @@ def api_alarms_selftest():
     return {"ok": True, "note": "Self-tests sent. Their alarms arrive within about 15 minutes, shown green."}
 
 
+def alarm_selftest_rule_hit(ran):
+    """The Default Engine's later self-tests (owner, 2 Dec 2026, D-1233):
+    once its first test alarm made a block on examplebotnetdomain.com
+    (#1073 here), that rule answers the lookup and the engine raises no
+    alarm again (a repeat test from a PC, 2 Dec: Suricata alarmed, intel
+    didn't). A hit on that block at the test proves the engine's block
+    works. -> {pid, at} or None."""
+    for rule in (state.get("policy_rules") or {}).get("rules") or []:
+        t = str(rule.get("target") or "").lower()
+        at = rule.get("last_hit_ts") or 0
+        if (rule.get("action") == "block" and rule.get("disabled") is not True and rule.get("active") is not False
+                and (t == "examplebotnetdomain.com" or t.endswith(".examplebotnetdomain.com")) and at >= ran - 5):
+            return {"pid": str(rule.get("pid")), "at": at}
+    return None
+
+
 def alarm_protect(rows, st, now):
     """Each Active Protect engine's state (D-1232): ok (Operational: its
     last self-test, or a real alarm of it in 7 days, proved it), testing,
@@ -1613,8 +1630,12 @@ def alarm_protect(rows, st, now):
         ran = run.get("at") or 0
         proof = max([r.get("ts") or 0 for r in rows if r.get("selftest") == key] or [0])
         real = max([r.get("ts") or 0 for r in rows if r.get("engine") == label and not r.get("selftest")] or [0])
+        hit = alarm_selftest_rule_hit(ran) if key == "default" and ran else None
         if ran and proof >= ran - 120:
             verdict, why = "ok", f"self-test alarm at {time.strftime('%m/%d %H:%M', time.localtime(proof))}"
+        elif hit:
+            verdict, why = "ok", f"self-test blocked by rule #{hit['pid']} at {time.strftime('%m/%d %H:%M', time.localtime(hit['at']))} (the block it made on the test site)"
+            proof = max(proof, hit["at"])
         elif ran and now - ran < ALARM_SELFTEST_WAIT:
             verdict, why = "testing", f"self-test sent at {time.strftime('%H:%M', time.localtime(ran))}, waiting for its alarm"
         elif ran:
