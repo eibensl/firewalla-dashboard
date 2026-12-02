@@ -1821,8 +1821,8 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
 /* Tables in a scroll part of the page: one scroll moves everything; long names wrap. */
 .al-hist-wrap .cl-table td { white-space: normal; }
 .al-hist-wrap .cl-table td:first-child { white-space: nowrap; }
-/* Alarms page (D-1232): one table, each row's level as a colour bar, the
-   reviewed dot, ▸ opens short lines; rings cut into the levels' shares. */
+/* Alarms page (D-1232): one table, each row in its level's colour (D-1236),
+   ▸ opens short lines; rings cut into the levels' shares. */
 .ap-line { margin: 4px 0; display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; }
 .ap-line [data-tip] { cursor: help; }
 .al2-rings .al2-ring { color: var(--text); }
@@ -1837,13 +1837,30 @@ a.rule-link { color: inherit; text-decoration: underline dotted; cursor: pointer
    its level's colour, dulled; Low is always dull; muted rows' text is grey. */
 .al2-row.lv-critical:not(.st-review) td.al2-bar { border-left-color: color-mix(in srgb, var(--bad) 38%, transparent); }
 .al2-row.lv-high:not(.st-review) td.al2-bar { border-left-color: color-mix(in srgb, var(--warn) 38%, transparent); }
-.al2-row.lv-normal td.al2-bar { border-left-color: color-mix(in srgb, var(--info) 38%, transparent); }
+.al2-row.lv-normal td.al2-bar { border-left-color: color-mix(in srgb, var(--al-low) 45%, transparent); }
 .al2-row.lv-selftest td.al2-bar { border-left-color: color-mix(in srgb, var(--good) 45%, transparent); }
 .al2-row:not(.st-review) td .pl-tag { opacity: .5; }
-.al2-row.st-muted td:not(.al2-bar):not(.al2-st-cell) { color: var(--al-mute); }
 /* Muted is a true grey in every theme (Sci-Fi's --muted is pale blue, too near Low's blue). */
-:root { --al-mute: #8d949e; }
-.al2-row.st-review td { font-weight: 600; }
+:root { --al-mute: #8d949e; --al-low: #8a93ff; } /* Low: its own blue, apart from the cyan buttons (owner, D-1236) */
+[data-theme="light"] { --al-low: #4453d6; }
+/* Whole rows in their level's colour (owner, 2 Dec 2026, D-1236): a Critical or
+   Serious alarm still to review is bright with a glow; once reviewed (acknowledged
+   or muted) it keeps its colour, dulled; every Low row is dull blue. The dull text
+   is the level's colour mixed with the theme's own text colour, so it stays easy
+   to read on dark and light backgrounds. */
+.al2-row { --al-c: var(--al-mute); }
+.al2-row.lv-critical { --al-c: var(--bad); } .al2-row.lv-high { --al-c: var(--warn); }
+.al2-row.lv-normal { --al-c: var(--al-low); } .al2-row.lv-selftest { --al-c: var(--good); }
+.al2-row > td { background: color-mix(in srgb, var(--al-c) 12%, transparent); color: color-mix(in srgb, var(--al-c) 72%, var(--text)); }
+.al2-row > td :is(a, span:not(.pl-tag):not(.al2-st)) { color: inherit; }
+.al2-row td :is(button, .pl-btn) { text-shadow: none; } /* buttons keep their own look (owner: keep Unmute as is) */
+.al2-row.st-review > td { background: color-mix(in srgb, var(--al-c) 20%, transparent); color: var(--al-c); font-weight: 600;
+    text-shadow: 0 0 8px color-mix(in srgb, var(--al-c) 55%, transparent);
+    border-top: 1px solid color-mix(in srgb, var(--al-c) 45%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--al-c) 45%, transparent); }
+.cl-table tr.al2-row:hover > td { background: color-mix(in srgb, var(--al-c) 15%, transparent); }
+.cl-table tr.al2-row.st-review:hover > td { background: color-mix(in srgb, var(--al-c) 28%, transparent); }
+[data-theme="light"] .al2-row > td { color: color-mix(in srgb, var(--al-c) 62%, var(--text)); }
+[data-theme="light"] .al2-row.st-review > td { color: color-mix(in srgb, var(--al-c) 85%, var(--text)); text-shadow: none; }
 .al2-wrap .cl-table td.al2-st-cell { white-space: nowrap; }
 .al2-st { cursor: help; margin-right: 6px; }
 .al2-row.lv-critical.st-review .al2-st { color: var(--bad); } .al2-row.lv-high.st-review .al2-st { color: var(--warn); }
