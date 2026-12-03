@@ -1345,17 +1345,22 @@ def open_unused_one_way_steps(row, sides):
                 lines.append(f"{ip},{proto}:{','.join(sorted(ports, key=lambda p: int(p.split('-')[0])))}")
             if not by_proto:
                 lines.append(ip)
-    # The starting side's own list on an allow rule, if it has one.
+    # The starting side's own list on an allow rule, if it has one: one its
+    # own rules use, whatever it is called (D-1237).
     prefix = howto_group_list_prefix(on_name)
+    if (start_obj or {}).get("kind") == "device" and on_name != start_name:
+        on_ref = ("group", str(((sides.get(str(start_obj.get("id") or "").upper()) or {}).get("groups") or [""])[0]))
+    else:
+        on_ref = ((start_obj or {}).get("kind"), str((start_obj or {}).get("id") or ""))
+    mine = howto_owned_lists(*on_ref)
     own = None
     for x in (state.get("policy_rules") or {}).get("rules") or []:
-        lst = x.get("matching") or {}
+        lst, on = x.get("matching") or {}, x.get("applies_on") or {}
         if x.get("action") == "allow" and x.get("disabled") is not True and lst.get("kind") == "target_list" \
-                and str(lst.get("id") or "").startswith("TL-") and (x.get("applies_on") or {}).get("name") == on_name:
+                and str(lst.get("id") or "") in mine and on.get("kind") == on_ref[0] and str(on.get("id") or "").upper() == on_ref[1].upper():
             nm = (msp["lists"].get(str(lst.get("id"))) or {}).get("name") or lst.get("name") or ""
-            if not prefix or nm.startswith(prefix):
-                own = (nm, x.get("pid"), access_rule_text(x))
-                break
+            own = (nm, x.get("pid"), access_rule_text(x))
+            break
     ports_words = ", ".join(way["ports"]) or "the ports used"
     steps = []
     if own:
@@ -2240,7 +2245,7 @@ def howto_short_name(name):
     number in front ("G03 ") and its network at the end (" .6"), the way the
     owner names his own lists ("T08 NAS PC B")."""
     text = str(name or "").strip()
-    return re.sub(r"\s+\.\d+(\.\d+)*$", "", re.sub(r"^[A-Za-z]\d{1,3}\s+", "", text)).strip() or text
+    return re.sub(r"\s+\.\d+(\.\d+)*$", "", re.sub(r"^[A-Za-z]\d{1,4}\s+", "", text)).strip() or text
 
 
 def howto_list_rule_name(on_name, list_name):
@@ -2261,7 +2266,7 @@ def howto_list_rule_name(on_name, list_name):
 def howto_group_list_prefix(name):
     """"T14 " for a group named "G14 …" (owner, 28 Nov 2026: a list for a
     group carries its group's number, T## = G##); "" otherwise."""
-    m = re.match(r"^[Gg](\d{2,3})\b", str(name or ""))
+    m = re.match(r"^[Gg](\d{1,4})\b", str(name or ""))
     return f"T{m.group(1)} " if m else ""
 
 
@@ -2278,28 +2283,86 @@ def howto_unit_list_prefix(unit, groups=None):
     return ""
 
 
-def howto_list_number(taken=()):
-    """"T11 " when most of your lists are numbered that way (T01 ... T10):
-    the next number, with the same letters and width. "" otherwise."""
+def howto_next_number(taken=(), groups=None):
+    """The next free number for something the dashboard asks you to make
+    (owner, 2 Dec 2026, D-1237: a new group, its target list and its rules
+    share one number, G## for the group and its rules, T## for the list):
+    one past the highest G or T number in your groups, your lists and the
+    names already given in this plan, so it is free for both."""
     names = [str(tl.get("name") or "") for tl in msp["lists"].values()]
-    marks = [m for m in (re.match(r"^([A-Za-z]{1,2})(\d{2,3})\s", n) for n in names + list(taken)) if m]
-    if not marks or sum(1 for n in names if re.match(r"^[A-Za-z]{1,2}\d{2,3}\s", n)) * 2 < len(names):
-        return ""
-    letters = max({m.group(1) for m in marks}, key=lambda x: sum(1 for m in marks if m.group(1) == x))
-    mine = [m.group(2) for m in marks if m.group(1) == letters]
-    return f"{letters}{max(int(n) for n in mine) + 1:0{max(len(n) for n in mine)}d} "
+    names += [str(g.get("name") or "") for g in (groups if groups is not None else howto_groups_by_id()).values()]
+    marks = [int(m.group(1)) for m in (re.match(r"^[GgTt](\d{1,4})\s", n) for n in names + list(taken)) if m]
+    return max(marks, default=0) + 1
 
 
-def howto_group_number(groups):
-    """"G30 " when most of your groups are numbered that way (G01 ... G29): the next number, with the same letter and width;
-    "" otherwise. Firewalla's own Quarantine group doesn't count."""
-    names = [str(g.get("name") or "") for g in groups.values() if str(g.get("name") or "").lower() != "quarantine"]
-    marks = [m for m in (re.match(r"^([A-Za-z])(\d{2,3})\s", n) for n in names) if m]
-    if not marks or len(marks) * 2 < len(names):
-        return ""
-    letter = max({m.group(1) for m in marks}, key=lambda x: sum(1 for m in marks if m.group(1) == x))
-    mine = [m.group(2) for m in marks if m.group(1) == letter]
-    return f"{letter}{max(int(n) for n in mine) + 1:0{max(len(n) for n in mine)}d} "
+def howto_list_number(taken=()):
+    """"T31 ": the number a new list gets when it has no group's number to
+    share (D-1237: always numbered, whatever your other lists are called)."""
+    return f"T{howto_next_number(taken):02d} "
+
+
+def howto_group_number(groups, taken=()):
+    """"G31 ": the number a new group gets (D-1237: always numbered; its
+    lists then get T31). Firewalla's own Quarantine group has none."""
+    return f"G{howto_next_number(taken, groups):02d} "
+
+
+def howto_groups_by_id():
+    return {str(g.get("id")): g for g in (state.get("groups") or {}).get("groups") or []}
+
+
+def howto_list_owners_map():
+    """{list id: {(kind, id): first rule number}}: the groups and clients
+    whose Allow or Block rules use each of your target lists, paused rules
+    too. This, not the list's name, says whose a list is (owner, 2 Dec 2026,
+    D-1237: name and number your lists, groups and rules as you like)."""
+    out = {}
+    for r in (state.get("policy_rules") or {}).get("rules") or []:
+        m, on = r.get("matching") or {}, r.get("applies_on") or {}
+        lid = str(m.get("id") or "")
+        if m.get("kind") != "target_list" or r.get("purpose") in ("dap", "ap_allow") or lid not in msp["lists"] \
+                or on.get("kind") not in ("group", "device"):
+            continue
+        key = (on["kind"], str(on.get("id") or "").upper() if on["kind"] == "device" else str(on.get("id") or ""))
+        try:
+            pid = int(r.get("pid"))
+        except (TypeError, ValueError):
+            pid = 10 ** 9
+        users = out.setdefault(lid, {})
+        users[key] = min(users.get(key, pid), pid)
+    return out
+
+
+def howto_list_owner(lid, users=None):
+    """The group or client a list belongs to (D-1061: one owner each): the
+    one whose rule uses it. When several do, the group whose number it
+    carries (T20 for G20), else the one whose rule was made first."""
+    u = (users if users is not None else howto_list_owners_map()).get(str(lid)) or {}
+    if len(u) < 2:
+        return next(iter(u), None)
+    m = re.match(r"^[Tt](\d{1,4})\s", str((msp["lists"].get(str(lid)) or {}).get("name") or ""))
+    if m:
+        groups = howto_groups_by_id()
+        for key in sorted(u, key=u.get):
+            g = re.match(r"^[Gg](\d{1,4})\s", str((groups.get(key[1]) or {}).get("name") or "")) if key[0] == "group" else None
+            if g and int(g.group(1)) == int(m.group(1)):
+                return key
+    return min(u, key=u.get)
+
+
+def howto_owned_lists(kind, uid, users=None):
+    """The ids of the lists this group or client owns (its own rules use them)."""
+    users = users if users is not None else howto_list_owners_map()
+    key = (kind, str(uid or "").upper() if kind == "device" else str(uid or ""))
+    return {lid for lid in users if howto_list_owner(lid, users) == key}
+
+
+def howto_new_list_ids(since=0):
+    """Lists first seen after `since` (or since the dashboard began noting
+    when each list first appeared): a list a step asked you to make, found
+    whatever you named it (D-1237)."""
+    first = msp.get("first_seen") or {}
+    return [lid for lid in msp["lists"] if (first.get(lid) or 0) > (since or 0)]
 
 
 def howto_own_list_name(unit, dst_picked, dsts, taken=(), groups=None, prefix=None):
@@ -3182,7 +3245,7 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                 "app": {"note": "Target lists can only be made on the MSP website."},
                 "note": f"Then Create. It is {u['name']}'s own list: no other group's rule uses it.", "picture": "msp-targetlist-create.jpg",
                 "undo": f"Delete the list \"{name}\" (after its rule).",
-                "watch": {"kind": "list", "name": name, "lines": lines}})
+                "watch": {"kind": "list", "name": name, "lines": lines, "at": time.time()}})
         taken.append(name)
         rn = howto_list_rule_name(u["name"], name)
         steps.append({"title": f"Create the rule \"{rn}\": {rule_action.title()} Target List {name} On {u['name']}", "msp": {"path": ["Rules", "Create Rule"], "fields": [
@@ -3195,7 +3258,7 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
             "note": "Then Create. Direction appears once Matching is set.", "picture": "msp-rule-create.jpg",
             "undo": f"Delete the rule \"{rn}\" On {u['name']}.",
             "watch": {"kind": "rule", "action": rule_action, "on": [u["kind"], str(u["id"])], "list": name,
-                      **({"list_id": str(list_id)} if str(list_id) in msp["lists"] else {})}})
+                      **({"list_id": str(list_id)} if str(list_id) in msp["lists"] else {"at": time.time()})}})
         add.append({"pid": f"new-{i}", "action": rule_action, "type": "category", "applies_on": howto_unit_obj(u),
                     "matching": {"kind": "target_list", "id": list_id, "name": name}, "direction": direction,
                     "sim_targets": lines, "display_name": name})
@@ -4272,6 +4335,9 @@ def howto_rule_pid(watch):
     # The list by its id when it was there already (it may be renamed since), else by its name.
     names = ({str(watch["list_id"])} if str(watch.get("list_id") or "") in msp["lists"]
              else {i for i, tl in msp["lists"].items() if norm(tl.get("name")) == norm(watch["list"])})
+    if not names and watch.get("list"):
+        # The list was named your own way (D-1237): a list made since the step.
+        names = set(howto_new_list_ids(watch.get("at")))
     on = howto_watch_on(watch)
     if on[1] is None:
         return None
@@ -4331,6 +4397,10 @@ def howto_seen(watch):
         # step makes, or one since deleted, by its name.
         known = msp["lists"].get(str(watch.get("id") or ""))
         named = [known] if known else [tl for tl in lists if norm(tl.get("name")) == norm(watch["name"])]
+        if not named and kind == "list" and watch.get("lines"):
+            # Named your own way (owner, 2 Dec 2026, D-1237): a list made
+            # since the step was written that holds every one of its lines.
+            named = [msp["lists"][lid] for lid in howto_new_list_ids(watch.get("at"))]
         want = {norm(l) for l in watch["lines"]}
         if kind == "list":
             # Every line's address, protocol and ports are in the list, however
@@ -4660,7 +4730,7 @@ def howto_renumber_lists(steps, earlier):
     rows that each need a new list were both told "T13 …" (28 Nov 2026). A
     list of the same name is the same list (the rows share it) and is left."""
     taken = howto_new_lists(earlier)
-    number = lambda name: (re.match(r"^([A-Za-z]{1,2}\d{2,3})\s", name) or [None, None])[1]
+    number = lambda name: (re.match(r"^([A-Za-z]{1,2}\d{1,4})\s", name) or [None, None])[1]
     # A group's number is shared by its lists on purpose (T## = G##): never moved.
     made = [m.group(1) for s in list(earlier) + list(steps) for m in [re.search(r'Make a group "([^"]+)"', str(s.get("title") or ""))] if m]
     group_numbers = {howto_group_list_prefix(n).strip() for n in [g.get("name") for g in access_sides()[1].values()] + made} - {""}
@@ -4668,7 +4738,7 @@ def howto_renumber_lists(steps, earlier):
         if name in taken or not number(name) or number(name) in group_numbers or number(name) not in {number(t) for t in taken}:
             taken.append(name)
             continue
-        new = howto_list_number(taken) + name[len(number(name)) + 1:]
+        new = howto_list_number(taken + made) + name[len(number(name)) + 1:]
         swap = lambda v: (v.replace(name, new) if isinstance(v, str) else [swap(x) for x in v] if isinstance(v, (list, tuple))
                           else {k: swap(x) for k, x in v.items()} if isinstance(v, dict) else v)
         steps = [swap(s) for s in steps]
