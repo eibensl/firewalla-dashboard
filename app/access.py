@@ -3016,6 +3016,7 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
                       "watch": {"kind": "pair_group", "members": moving, "as": "setting", "keys": [k for k in names if settings.get(k)]}})
     add, skipped = [], []
     local = {str(r.get("pid")) for r in access_local_rules()}
+    allowed_copied = []   # the lines of the Allow lists copied for the new group, outbound
     for r in (state.get("policy_rules") or {}).get("rules") or []:
         if r.get("disabled") is True:
             continue
@@ -3057,6 +3058,8 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
             lname = unique(howto_fit([unnumbered(tl.get("name")) or "List", srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ", prefix=tpre))
             steps += howto_list_copy_steps(r, lname, copied, new_name)
             copy = {**copy, "sim_targets": copied}
+            if r.get("action") == "allow" and r.get("direction", "bidirection") in ("outbound", "bidirection") and pid in local:
+                allowed_copied += copied
         elif pid in deciding:
             skipped.append(f"#{pid} {text} (it is what allows what you asked to take away)")
             continue
@@ -3068,9 +3071,12 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
             for st in steps[first:]:
                 st["untried"] = HOWTO_UNTRIED_INTERNET
     if act == "allow":
-        # What was asked, for the new group only: a target list of B + an Allow On it.
-        lname = unique(howto_fit([unnumbered(list_name) or "List", srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ", prefix=tpre))
         steps = list(prereq) + steps
+    # What was asked, for the new group only: a target list of B + an Allow On it.
+    # Not when a list copied above already allows every line of it (2 Dec 2026:
+    # the plan made "T10 List - Client 07" and a second list with the same line).
+    if act == "allow" and not (lines and all(howto_line_covered(allowed_copied, l) for l in lines)):
+        lname = unique(howto_fit([unnumbered(list_name) or "List", srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ", prefix=tpre))
         steps.append({"title": f"Create the target list \"{lname}\"",
                       "msp": {"path": ["Target Lists", "Create Target List"], "fields": [["List Name", lname, lname], ["Category", "Private", None],
                               ["Targets", f"{len(lines)} line{'s' if len(lines) != 1 else ''}", "\n".join(lines)], ["Notes", "what it's for", None]], "lines": list(lines)},
