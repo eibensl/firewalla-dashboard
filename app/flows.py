@@ -1439,7 +1439,7 @@ def publish_flow_history_status(force=False):
 # (13 Nov 2026). The last raw records are kept for /api/local-traffic/status.
 #
 # ALLOWED local flows come from the router's stored history instead (the
-# list the app's Local Flows tab shows), read every 3 minutes: the live
+# list the app's Local Flows tab shows), read every minute: the live
 # stream sends only about two thirds of them (17 Nov 2026: 531 of the 826
 # the router stored in five minutes; 20 of 80 device pairs missing, e.g.
 # NAS <-> cameras, Speakers, Phone B -> Fire TV). Blocked local flows still
@@ -1854,11 +1854,11 @@ def local_traffic_worker():
 
 
 LOCAL_HISTORY_URL = f"{BASE_URL}/v1/encipher/complex?command=get&target=0.0.0.0"
-LOCAL_HISTORY_SECONDS = 180
+LOCAL_HISTORY_SECONDS = 60                # a read a minute (owner, 3 Dec 2026, D-1245; it was 3 minutes)
 LOCAL_HISTORY_LAG_SECONDS = 120          # the router writes local flows in batches, about once a minute
 LOCAL_HISTORY_MAX = 5000                 # rows per call (the router filter's limit)
 LOCAL_HISTORY_CATCH_UP_SECONDS = 86400   # after a restart, at most the last day is read back
-LOCAL_HISTORY_GIVE_UP = 3                # failed reads in a row (9 minutes) before the live stream takes over
+LOCAL_HISTORY_GIVE_UP = 9                # failed reads in a row (9 minutes) before the live stream takes over
 # mode: "live" = the live stream's allowed local flows are recorded (at the
 # start, and while the history stays unreadable); "history" = they come from the
 # history; "starting" = after a restart with a saved place, the first read
