@@ -1418,7 +1418,6 @@
     // Pages marked "hidden" are reached by links only. Settings sits in the
     // foot, always on screen with the collapse arrow.
     let navPopOpen = null;   // the heading whose pop-out is open
-    let navShownPage = null; // the page the menu's own list was last drawn for
     const navItem = p => `<button class="nav-item${p.id === state.page ? " active" : ""}" data-page="${p.id}" title="${F.esc(p.label)}">${navIcon(p.icon)}<span class="nav-label">${F.esc(p.label)}</span></button>`;
     // A heading's pages, for its pop-out and for the list in the menu. A heading
     // with groups (Traffic: Internal, External) lists each group's pages under
@@ -1435,18 +1434,14 @@
             // plain menu item that opens it, no pop-out.
             if (s.direct && s.pages.length === 1) return navItem(s.pages[0]);
             const here = s.pages.find(p => p.id === state.page);
-            // The heading of the page you are on lists its pages in the menu itself
-            // (owner, 28 Nov 2026, D-1189: to go from page to page under one heading
-            // without opening its pop-out each time). With the menu as icons only,
-            // the list is hidden and the pop-out serves.
-            return `<button class="nav-item nav-sec${here ? " active expanded" : ""}${navPopOpen === s.id ? " open" : ""}" data-section="${s.id}" title="${F.esc(s.label)}" aria-haspopup="true" aria-expanded="${!!here || navPopOpen === s.id}">${navIcon(s.icon)}<span class="nav-label">${F.esc(s.label)}</span><span class="nav-caret" aria-hidden="true">›</span></button>`
-                + (here ? `<div class="nav-sub" role="group" aria-label="${F.esc(s.label)}">${navPages(s)}</div>` : "");
+            // Every heading, the one of the page you are on too, opens its pages
+            // to the right of the menu (owner, 3 Dec 2026, D-1244; from 28 Nov,
+            // D-1189, that heading listed them under it in the menu).
+            return `<button class="nav-item nav-sec${here ? " active" : ""}${navPopOpen === s.id ? " open" : ""}" data-section="${s.id}" title="${F.esc(s.label)}" aria-haspopup="true" aria-expanded="${navPopOpen === s.id}">${navIcon(s.icon)}<span class="nav-label">${F.esc(s.label)}</span><span class="nav-caret" aria-hidden="true">›</span></button>`;
         }).join("");
         $("navFoot").innerHTML = menuPages().filter(p => p.id === "settings").map(navItem).join("") + siteLinks();
         renderNavPop();
         navBadges();
-        // The page you went to stays in view when its heading's list is longer than the menu (a short window).
-        if (navShownPage !== state.page) { navShownPage = state.page; document.querySelector("#nav .nav-sub .nav-item.active")?.scrollIntoView({ block: "nearest" }); }
     }
     // Which network this copy watches (FIREWALLA_SITE_NAME and
     // FIREWALLA_SITE_OTHERS in compose.yaml). Each other copy (another
@@ -1544,8 +1539,6 @@
             const head = e.target.closest("[data-section]");
             if (head) {
                 e.stopPropagation();
-                // Its pages are already listed under it (unless the menu is icons only): no pop-out.
-                if (head.classList.contains("expanded") && !document.body.classList.contains("nav-collapsed")) { if (navPopOpen) navPop(null); return; }
                 navPop(navPopOpen === head.dataset.section ? null : head.dataset.section);
                 return;
             }

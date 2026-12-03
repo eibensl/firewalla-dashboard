@@ -605,21 +605,19 @@ body.nav-hidden:not(.nav-peek) .sidebar .nav-icon * { animation-play-state: paus
 .nav-caret { order: 3; margin-left: 2px; color: #3f86b3; font-size: 16px; line-height: 1; }
 .nav-sec.open { background: rgba(40, 160, 255, .18); border-color: rgba(120, 220, 255, .6); color: #e9fbff; box-shadow: inset 0 0 16px rgba(40, 160, 255, .35), 0 0 10px rgba(40, 160, 255, .25); }
 .nav-sec .nav-star { order: 2; margin: 0; }
-/* The pages of the heading you are in, listed under it in the menu (owner, 28 Nov 2026, D-1189); hidden when the menu is icons only. */
-.nav-sec.expanded .nav-caret { transform: rotate(90deg); }
-.nav-sub { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 6px 12px; padding-left: 6px; border-left: 1px solid rgba(90, 200, 255, .4); }
-.nav-sub .nav-item { padding-top: 4px; padding-bottom: 4px; gap: 7px; }
-.nav-sub .nav-pop-sub { padding: 6px 8px 2px; border-top: 0; margin-top: 0; }
-.nav-sub .nav-pop-sub ~ .nav-item { padding-left: 12px; }
-body.nav-collapsed .nav-sub { display: none; }
-[data-theme="light"] .nav-sub { border-left-color: rgba(37, 99, 235, .35); }
-/* The pop-out stands out from the menu and the page behind it (owner, 20 Nov 2026). */
-#navPop { position: fixed; z-index: 2100; min-width: 240px; max-height: calc(100vh - 16px); overflow-y: auto; background: radial-gradient(140% 80% at 0% 0%, #14274a 0%, #080d1a 70%);
-    border: 1px solid rgba(110, 215, 255, .55); border-radius: 10px; padding: 6px; box-shadow: 0 8px 30px rgba(0, 0, 0, .6), 0 0 18px rgba(40, 160, 255, .3), inset 0 0 22px rgba(40, 160, 255, .12);
-    display: flex; flex-direction: column; gap: 1px; }
+/* The open heading's caret points at its pop-out. */
+.nav-sec.open .nav-caret { color: #e9fbff; }
+/* The pop-out stands out from the menu and the page behind it (owner, 20 Nov
+   2026): one solid panel, nothing of the page shows through, with a dark
+   shadow round it and bright, larger text (owner, 3 Dec 2026, D-1244: easy
+   to read now that every heading opens to the right). */
+#navPop { position: fixed; z-index: 2100; min-width: 250px; max-height: calc(100vh - 16px); overflow-y: auto; background: #0b1528;
+    border: 1px solid rgba(110, 215, 255, .75); border-radius: 10px; padding: 6px; box-shadow: 0 0 0 4px rgba(4, 8, 16, .85), 0 10px 34px rgba(0, 0, 0, .8), 0 0 18px rgba(40, 160, 255, .3);
+    display: flex; flex-direction: column; gap: 2px; isolation: isolate; }
 #navPop[hidden] { display: none; }
-#navPop .nav-item { color: #b9d9ee; }
-.nav-pop-head { padding: 4px 12px 6px; font: 11px Consolas, "Cascadia Mono", ui-monospace, monospace; letter-spacing: .16em; text-transform: uppercase; color: #6fa6c9; }
+#navPop .nav-item { color: #eef8ff; font-size: 13px; padding-top: 9px; padding-bottom: 9px; text-shadow: none; }
+#navPop .nav-item:hover { background: rgba(40, 160, 255, .22); color: #ffffff; }
+.nav-pop-head { padding: 4px 12px 6px; font: 600 11px Consolas, "Cascadia Mono", ui-monospace, monospace; letter-spacing: .16em; text-transform: uppercase; color: #9fd4f2; border-bottom: 1px solid rgba(90, 200, 255, .3); margin-bottom: 2px; }
 .nav-pop-sub { padding: 8px 12px 2px; font: 600 11px Consolas, "Cascadia Mono", ui-monospace, monospace; letter-spacing: .16em; text-transform: uppercase; color: #7fd8ff; border-top: 1px solid rgba(90, 200, 255, .25); margin-top: 4px; }
 .nav-pop-head + .nav-pop-sub { border-top: 0; margin-top: 0; }
 .nav-pop-sub ~ .nav-item { padding-left: 22px; }
@@ -640,7 +638,11 @@ body.nav-collapsed .nav-mask .hw-switch { display: none; }
 [data-theme="light"] .nav-item:hover .nav-icon { stroke: #0f4c81; }
 [data-theme="light"] .nav-caret { color: #7b9bb5; }
 [data-theme="light"] .nav-sec.open { background: rgba(37, 99, 235, .1); border-color: rgba(37, 99, 235, .5); color: #0f2a44; box-shadow: inset 0 0 16px rgba(37, 99, 235, .14), 0 0 10px rgba(37, 99, 235, .12); }
-[data-theme="light"] #navPop { background: radial-gradient(140% 80% at 0% 0%, #ffffff 0%, #eef3fa 70%); border-color: rgba(37, 99, 235, .4); box-shadow: 0 8px 30px rgba(15, 23, 42, .18), 0 0 18px rgba(40, 120, 220, .15); }
+[data-theme="light"] #navPop { background: #ffffff; border-color: rgba(37, 99, 235, .5); box-shadow: 0 0 0 4px rgba(255, 255, 255, .9), 0 10px 34px rgba(15, 23, 42, .3), 0 0 18px rgba(40, 120, 220, .15); }
+[data-theme="light"] #navPop .nav-item { color: #10263d; }
+[data-theme="light"] #navPop .nav-item:hover { color: #071a2e; }
+[data-theme="light"] .nav-pop-head { border-bottom-color: rgba(37, 99, 235, .25); }
+[data-theme="light"] .nav-sec.open .nav-caret { color: #0f2a44; }
 [data-theme="light"] .nav-pop-sub { color: #0a6fa8; border-top-color: rgba(37, 99, 235, .2); }
 [data-theme="light"] .nav-collapse { border-top-color: rgba(37, 99, 235, .2); }
 /* Collapsed menu: a strip of icons only (page names on hover). */
