@@ -17,6 +17,7 @@
 # does that (Partly Used, Narrow It) and the assessment lists its rows
 # (D-1072: it feeds the assessment rather than a second checker).
 from datetime import datetime
+from core import natural_key
 
 TRAFFIC_DAYS = 7
 TRAFFIC_COVER_SECONDS = 6.5 * 86400   # the oldest row must be this old: a week, give or take the hour rows
@@ -56,7 +57,7 @@ def traffic_findings(rows, sides, blocked_keys, rules_say, now, week_seen=False)
         x = tried.setdefault((src, dst), {}).setdefault((protocol, int(port)), {"days": set(), "tries": 0})
         x["days"].add(datetime.fromtimestamp(last).date())
         x["tries"] += n or 0
-    for (src, dst), ports in sorted(tried.items(), key=lambda t: (name(t[0][0]).lower(), name(t[0][1]).lower())):
+    for (src, dst), ports in sorted(tried.items(), key=lambda t: (natural_key(name(t[0][0])), natural_key(name(t[0][1])))):
         often = sorted(p for p, x in ports.items() if len(x["days"]) >= TRAFFIC_BLOCKED_DAYS and rules_say(src, dst, *p) == "blocked")
         if not often:
             continue

@@ -42,7 +42,7 @@ import time
 import requests
 from fastapi import Body
 
-from core import DATA_DIR, Fields, app, policy_read_json, state
+from core import DATA_DIR, natural_key, Fields, app, policy_read_json, state
 from access import access_is_gear
 from policy import LOCAL_PORT_SERVICES, local_no_client, policy_data
 
@@ -113,7 +113,7 @@ def bp_scope(p, groups):
         return
     found = {groups[str(r["src"]).upper()] for r in p["cards"].values() if str(r["src"]).upper() in groups}
     if found or not p.get("groups"):   # (kept when its connections have all left it)
-        p["groups"], p["group_names"] = sorted(g for g, _ in found), sorted(n for _, n in found)
+        p["groups"], p["group_names"] = sorted((g for g, _ in found), key=natural_key), sorted((n for _, n in found), key=natural_key)
 
 
 def bp_add_card(p, c, now):
@@ -162,7 +162,7 @@ def bp_title(p):
     cards = list(p["cards"].values())
     if not cards:   # every connection left it (bp_absorb): the name it last had
         return p.get("last_title") or BP_KIND_WORDS[p["kind"]]
-    who = sorted({r["src_name"] for r in cards})
+    who = sorted({r["src_name"] for r in cards}, key=natural_key)
     names = f"{', '.join(who[:3])}{' …' if len(who) > 3 else ''}"
     if p["kind"] == "search":
         n = len({r["dst"] for r in cards})
@@ -368,7 +368,7 @@ def bp_view(p):
     cards = sorted(p["cards"].values(), key=lambda r: -(r["last"] or 0))
     shown = [r for r in cards if not r.get("gear")]
     gear = [r for r in cards if r.get("gear")]
-    sources = sorted({(r["src"], r["src_name"]) for r in cards}, key=lambda x: x[1])
+    sources = sorted({(r["src"], r["src_name"]) for r in cards}, key=lambda x: natural_key(x[1]))
     devices = {str(d.get("mac") or "").upper(): d for d in state.get("devices") or []}
     service = LOCAL_PORT_SERVICES.get(p["port_key"]) if p.get("port_key") else None
     return {"id": p["id"], "kind": p["kind"], "kind_word": BP_KIND_WORDS[p["kind"]], "status": p["status"], "title": bp_title(p),
@@ -385,7 +385,7 @@ def bp_view(p):
             # Every connection in it, newest first: source → destination, port, last try.
             "connections": [{"src": r["src_name"], "dst": r["dst"] if r.get("nobody") else r["dst_name"], "nobody": bool(r.get("nobody")),
                              "gear": bool(r.get("gear")), "port": r["port"], "tries": r["total"], "last": r["last"]} for r in cards[:200]],
-            "connection_count": len(cards), "destinations": sorted({r["dst"] if r.get("nobody") else r["dst_name"] for r in cards})[:12]}
+            "connection_count": len(cards), "destinations": sorted({r["dst"] if r.get("nobody") else r["dst_name"] for r in cards}, key=natural_key)[:12]}
 
 
 @app.get("/api/blocked-patterns-page")

@@ -694,6 +694,13 @@ def mbps(bytes_per_second):
     )
 
 
+def natural_key(value):
+    """A sort key that orders a name's numbers as numbers, not letters: G80
+    before G100, T20 before T120, #99 before #1000 (owner, 2 Dec 2026, D-1238)."""
+    parts = re.split(r"(\d+)", "" if value is None else str(value).lower())
+    return [int(p) if i % 2 else p for i, p in enumerate(parts)]
+
+
 def safe_number(value):
     try:
         number = float(value)

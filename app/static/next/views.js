@@ -46,7 +46,7 @@
             `${rv && rv.state !== "healthy" ? rv.word + " · " : ""}CPU ${F.pct(m.cpu_usage_percent, 0)} · memory ${F.pct(m.memory_usage_percent, 0)} · up ${F.duration(m.uptime_seconds)}`,
             "router"
         ]];
-        Object.entries(data.switches || {}).sort((a, b) => a[1].name.localeCompare(b[1].name)).forEach(([id, s]) => {
+        Object.entries(data.switches || {}).sort((a, b) => a[1].name.localeCompare(b[1].name, undefined, { numeric: true })).forEach(([id, s]) => {
             const poe = F.num(s.poe_used_watts) ? ` · PoE ${Math.round(s.poe_used_watts)} W` : "";
             tiles.push([D.gearHealth(s) !== "bad", s.name, "Switch",
                 `${healthNote(s)}${F.num(s.temperature) !== null ? Math.round(s.temperature) + " °C" : ""}${poe}`,
@@ -1741,7 +1741,7 @@
             // A link can pick the pair: #trafficpath?a=<mac>&b=<mac> (used once, until you pick).
             const f = ctx.filter || {};
             if (!tp.src && !tp.dst && f.a && f.b && !tp.fromLink) { tp.src = String(f.a).toUpperCase(); tp.dst = String(f.b).toUpperCase(); tp.fromLink = true; }
-            const clients = (data.devices || []).filter(x => x.mac && x.name).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
+            const clients = (data.devices || []).filter(x => x.mac && x.name).slice().sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, { numeric: true }));
             const pick = (side, label) => `<label class="tp-lab">${label}<select data-view-action="tp-pick" data-value="${side}" data-keep-text="tp-${side}">
                 <option value="">Choose a client…</option>${clients.map(x => `<option value="${F.esc(x.mac)}"${tp[side] === x.mac ? " selected" : ""}>${F.esc(x.name)}</option>`).join("")}</select></label>`;
             const s = ctx.source;
@@ -1814,7 +1814,7 @@
             const choices = (list, side, key, label, chosen) => {
                 const seen = new Map();
                 list.forEach(r => { const x = seen.get(id(r[side])) || { name: r[side].name || id(r[side]), n: 0 }; x.n += 1; seen.set(id(r[side]), x); });
-                const opts = [...seen].sort((a, b) => String(a[1].name).localeCompare(String(b[1].name)));
+                const opts = [...seen].sort((a, b) => String(a[1].name).localeCompare(String(b[1].name), undefined, { numeric: true }));
                 return `<label class="rg-pick"><span class="small muted">${label}</span><select data-view-search="${key}" aria-label="${label}">
                     <option value="">All</option>${opts.map(([v, x]) => `<option value="${F.esc(v)}"${v === chosen ? " selected" : ""}>${F.esc(x.name)} (${F.count(x.n)})</option>`).join("")}</select></label>`;
             };
@@ -1911,7 +1911,7 @@
         if (String(key).includes(",")) return String(key).split(",").filter(Boolean).map(k => `<div>${ctSide(s, k)}</div>`).join("");
         if (key === "internet") return "Internet";
         if (key === "all" || key.startsWith("k:")) {
-            const names = ctKindMacs(s, key).map(m => s.devices[m].name).sort((a, b) => a.localeCompare(b));
+            const names = ctKindMacs(s, key).map(m => s.devices[m].name).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
             return `<span title="${F.esc(names.length ? names.join("\n") : "No client of this kind yet")}">${F.esc(ctKindName(key))} <span class="muted">(${names.length})</span></span>${key === "all" ? "" : ` <span class="pl-tag" title="Every client of this Type / Manufacturer / Model, now and later">KIND</span>`}`;
         }
         const [kind, id] = [key.slice(0, 1), key.slice(2)];
@@ -1997,7 +1997,7 @@
     function ctListsBox(s) {
         const item = (field, o, maker = "") => `<li>${F.esc(o.value)}${o.used ? ` <span class="muted small">in use</span>` : ""}
             <button type="button" class="card-button small ct-del" data-view-action="ct-unlist" data-value="${F.esc(`${field}|${maker}|${o.value}`)}" title="Remove from the list">✕</button></li>`;
-        const models = Object.entries(s.options.model).sort(([a], [b]) => a.localeCompare(b))
+        const models = Object.entries(s.options.model).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
             .map(([maker, list]) => `<li class="ct-lgroup"><strong>${F.esc(maker || "No Manufacturer")}</strong><ul>${list.map(o => item("model", o, maker)).join("")}</ul></li>`).join("");
         return `<div class="ct-lists">
             <div><div class="cl-pop-title">Types</div><ul>${s.options.type.map(o => item("type", o)).join("")}</ul></div>
@@ -2251,7 +2251,7 @@
             const local = s.rows.filter(r => r.dst !== "internet");
             const inTab = r => tab === "planned" ? ctPlanned(r) : r.dst !== "internet";
             const rows = s.rows.filter(r => inTab(r) && D.textMatch(filter.search, [s.devices[r.src]?.name, s.devices[r.dst]?.name, r.dst]))
-                .sort((a, b) => name(a.src).localeCompare(name(b.src)) || (a.dst === "internet" ? -1 : b.dst === "internet" ? 1 : name(a.dst).localeCompare(name(b.dst))));
+                .sort((a, b) => name(a.src).localeCompare(name(b.src), undefined, { numeric: true }) || (a.dst === "internet" ? -1 : b.dst === "internet" ? 1 : name(a.dst).localeCompare(name(b.dst), undefined, { numeric: true })));
             const ports = local.flatMap(r => r.ports);
             const block = ports.filter(p => p.status === "block").length;
             const planned = s.rows.flatMap(r => r.ports).filter(p => p.planned).length;
@@ -2303,8 +2303,8 @@
     }
     function ctSidePicker(s, name, current, target, extra = false) {
         const opt = (v, label) => `<option value="${F.esc(v)}"${v === current ? " selected" : ""}>${F.esc(label)}</option>`;
-        const devices = Object.entries(s.devices).sort(([, a], [, b]) => a.name.localeCompare(b.name));
-        const proposed = Object.values(s.proposed).sort((a, b) => a.name.localeCompare(b.name));
+        const devices = Object.entries(s.devices).sort(([, a], [, b]) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+        const proposed = Object.values(s.proposed).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
         const kinds = new Map();
         for (const [, d] of devices) {
             if (!d.type) continue;
@@ -2317,7 +2317,7 @@
         // A kind no device has any more (its devices renamed or gone) stays
         // pickable while a Need uses it.
         if (current.startsWith("k:") && !kinds.has(current)) kinds.set(current, 0);
-        const kindOpts = [...kinds].sort(([a], [b]) => ctKindName(a).localeCompare(ctKindName(b)))
+        const kindOpts = [...kinds].sort(([a], [b]) => ctKindName(a).localeCompare(ctKindName(b), undefined, { numeric: true }))
             .map(([k, n]) => opt(k, `${ctKindName(k)} (${n})`)).join("");
         const listed = `${extra ? "" : target ? opt("internet", "Internet") : opt("all", `All Devices (${devices.length})`)}
             <optgroup label="Every Client Of A Kind (now and later)">${kindOpts}</optgroup>
@@ -2476,7 +2476,7 @@
     // with their details; matched to the real one when it joins. s = the
     // Planned Changes data (/api/connections-page); q = clients in Quarantine.
     function ctPlannedClients(s, q) {
-        const proposed = Object.values(s?.proposed || {}).sort((a, b) => a.name.localeCompare(b.name));
+        const proposed = Object.values(s?.proposed || {}).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
         const rows = proposed.map(p => `<tr data-mac="">
                 <td>${F.esc(p.name)} <span class="pl-tag">NEW</span></td>
                 ${["type", "maker", "model"].map(f => `<td>${ctPicker(s, "p:" + p.id, p, f)}</td>`).join("")}
@@ -4550,7 +4550,7 @@
                 <div class="small muted lt-note">Read only: change rules in the Firewalla app. A rule's number or what it matches opens its popup; a group or client opens its popup. The filters above the table narrow it to one kind of target, to the ${F.count(mine.length)} rules Admin created, or to one of Firewalla's Built-In Protections (${F.count(rules.length - mine.length)} rules).</div>
             </section>`;
             // Your target lists (from your MSP) and the rules that use them.
-            const listRows = Object.entries(lists).sort((x, y) => String(x[1].name).localeCompare(String(y[1].name))).map(([id, l]) => {
+            const listRows = Object.entries(lists).sort((x, y) => String(x[1].name).localeCompare(String(y[1].name), undefined, { numeric: true })).map(([id, l]) => {
                 const users = rules.filter(r => String(r.matching?.id || r.target || "") === id);
                 return `<tr><td>${l.name ? hn(l.name) : F.esc(id)}</td><td class="num">${F.count(l.count || 0)}</td>
                     <td>${users.length ? users.map(r => `<a class="rule-link ${r.action === "allow" ? "good" : r.action === "block" ? "bad" : ""}" href="#" data-rule="${F.esc(r.pid)}">#${F.esc(r.pid)} ${F.esc(String(r.action || ""))}</a> <span class="muted">· ${rgSide(r.applies_on, data)}</span>`).join("<br>") : `<span class="muted">--</span>`}</td>
@@ -4806,7 +4806,7 @@
             const ports = !v.ports ? "" : `<div class="gr-ports">Ports: ${v.ports.length ? F.esc(v.ports.join("; ")) + (v.every_port ? ` <span class="muted">· All Ports for some members</span>` : "") : "All Ports"}</div>`;
             return `<span class="${v.tone}">${GR_MARK[v.tone]} ${full ? `<a href="#" class="${v.tone}" data-client="${F.esc(v.mac)}">${F.esc(name)}</a>` : F.esc(name)}</span> <span class="muted">· ${bits}</span>${ports}`;
         };
-        const list = t.devs.length ? `<div class="gr-rcols">${t.devs.slice().sort((p, q) => String(x.names[p.mac] || p.mac).localeCompare(String(x.names[q.mac] || q.mac))).map(v => `<div>${dev(v)}</div>`).join("")}</div>` : `<div class="muted">No members</div>`;
+        const list = t.devs.length ? `<div class="gr-rcols">${t.devs.slice().sort((p, q) => String(x.names[p.mac] || p.mac).localeCompare(String(x.names[q.mac] || q.mac), undefined, { numeric: true })).map(v => `<div>${dev(v)}</div>`).join("")}</div>` : `<div class="muted">No members</div>`;
         return `<div class="gr-reach"><div class="tip-sub">${F.esc(sub)}</div>${list}</div>`;
     }
 
@@ -5011,7 +5011,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         render(data, ctx) {
             const filter = ctx.filter || {};
             const lists = ctx.source?.lists || {};
-            const groups = (data.groups?.groups || []).slice().sort((x, y) => String(x.name).localeCompare(String(y.name)));
+            const groups = (data.groups?.groups || []).slice().sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
             const all = groups.map(g => grAnalyse(g, data, lists));
             const reach = rgFetch("/api/groups-reach")?.groups || null;
             // Single clients in no group count as groups of their own here ("c:MAC").
@@ -5039,7 +5039,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const inGroup = new Set(groups.flatMap(g => (g.members || []).map(m => String(m).toUpperCase())));
             // Clients only: network equipment isn't counted or listed (owner, 20 Nov 2026).
             const clients = (Array.isArray(data.devices) ? data.devices : []).filter(d => !clGear(data, d));
-            const outside = clients.filter(d => !inGroup.has(String(d.mac).toUpperCase())).sort((x, y) => String(x.name || x.mac).localeCompare(String(y.name || y.mac)));
+            const outside = clients.filter(d => !inGroup.has(String(d.mac).toUpperCase())).sort((x, y) => String(x.name || x.mac).localeCompare(String(y.name || y.mac), undefined, { numeric: true }));
             // Clients in no group (owner, 22 Nov 2026): listed in the table too,
             // pinned at the top whichever way it is sorted (data-sort-group -1),
             // and marked as a client, not a group. Not a fault: no colour.
@@ -5218,7 +5218,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             ${BANDS.map(([b, label]) => `<th class="num" data-tip="Wi-Fi clients on this AP's ${label} GHz radio">${label} GHz</th>`).join("")}
             ${BANDS.map(([b, label]) => `<th class="num">${label} GHz Channel</th><th class="num">Width</th><th class="num">Power</th>`
                 + `<th class="num" data-tip="How busy this band's channel is, % of the time (100 minus Firewalla's channel utilization, which is the free share)">Ch Use</th>`).join("")}</tr></thead>
-            <tbody>${aps.slice().sort((x, y) => String(x[1].name).localeCompare(String(y[1].name))).map(([id, a]) => {
+            <tbody>${aps.slice().sort((x, y) => String(x[1].name).localeCompare(String(y[1].name), undefined, { numeric: true })).map(([id, a]) => {
                 const r = a.radio_settings || {};
                 const cell = (v, unit) => `<td class="num" data-sort="${v ?? ""}">${v ?? `<span class="muted">--</span>`}${v != null && unit ? ` <span class="muted">${unit}</span>` : ""}</td>`;
                 // What each radio is really doing (owner, 22 Nov 2026): a band the AP
@@ -5296,7 +5296,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     const RR_HEALTH = { healthy: "good", look: "warn", checking: "warn", acked: "muted", planned: "muted", outage: "bad" };
     function rrRows(data) {
         const st = Object.values(data.wifi_stations || {});
-        return Object.entries(data.access_points || {}).sort((x, y) => String(x[1].name).localeCompare(String(y[1].name))).map(([id, a]) => {
+        return Object.entries(data.access_points || {}).sort((x, y) => String(x[1].name).localeCompare(String(y[1].name), undefined, { numeric: true })).map(([id, a]) => {
             const mine = st.filter(s => s.ap_name === a.name), live = a.radios_live || {};
             const bands = RR_BANDS.map(([b, label]) => {
                 if (live && typeof live === "object" && !live[b]) return `<span class="rr-cell rr-sb off"><span class="rr-sb-meta"><span>off</span></span></span>`;
@@ -5344,7 +5344,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         }).join("");
         const goodShare = sig.length ? good / sig.length : 0;
         const weakest = sig.length ? Math.min(...sig) : null;
-        const byAp = aps.map(a => ({ name: String(a.name).replace(/^AP7 /, ""), n: st.filter(s => s.ap_name === a.name).length })).sort((x, y) => x.name.localeCompare(y.name));
+        const byAp = aps.map(a => ({ name: String(a.name).replace(/^AP7 /, ""), n: st.filter(s => s.ap_name === a.name).length })).sort((x, y) => x.name.localeCompare(y.name, undefined, { numeric: true }));
         const most = Math.max(1, ...byAp.map(x => x.n));
         return `<section class="fx rr-fx" id="rr-gauges">${FX_DEFS}
             <div class="rr-grid">${left}${RR_BANDS.map(([b, label]) => rrDial(b, label, aps, per[b])).join("")}${right}${head}${rrRows(data)}</div>
@@ -5380,7 +5380,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 out.push({ id, name: a.name, band, channel: r.channel, width: r.width_mhz, power: r.tx_power, air: radioAir(band, r.channel, r.width_mhz) });
             });
         });
-        return out.sort((x, y) => String(x.name).localeCompare(String(y.name)));
+        return out.sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
     }
     // A band's channel map: one row per AP, its stretch of air drawn on the
     // band. Where it overlaps another of your APs (owner, 24 Nov 2026,
@@ -5447,7 +5447,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const to = inBlock ? r.channel : block, keep = inBlock && Number(r.width) === plan.width;
             const sharing = mine.filter(o => o !== r && placed[o.id] === block).map(o => o.name);
             return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing };
-        }).concat(away.map(r => ({ ...r, follows: true, keep: false, sharing: [] }))).sort((x, y) => String(x.name).localeCompare(String(y.name)));
+        }).concat(away.map(r => ({ ...r, follows: true, keep: false, sharing: [] }))).sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
     }
     // Power advice for one radio (owner, 24 Nov 2026, D-1005), from the
     // server's day of signal (state.wifi_power): act settling (TX power
@@ -5725,7 +5725,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const lans = (data.interfaces || []).filter(i => i.network_type === "lan" && !vpnAll[i.target]
                 && !Object.values(vpnAll).some(v => v.interface === i.name))
                 // By VLAN ID, the network without one (LAN Admin) first (owner, 20 Nov 2026).
-                .sort((a, b) => (a.vlan_id ?? -1) - (b.vlan_id ?? -1) || String(a.display_name || a.name).localeCompare(String(b.display_name || b.name)));
+                .sort((a, b) => (a.vlan_id ?? -1) - (b.vlan_id ?? -1) || String(a.display_name || a.name).localeCompare(String(b.display_name || b.name), undefined, { numeric: true }));
             const wans = Object.values(data.internet?.wans || {});
             const fact = (label, value) => `<div class="nm-fact"><span class="small muted">${label}</span><span>${value === null || value === undefined || value === "" ? "-" : value}</span></div>`;
             // The router's own sockets, lit where the network runs over them
@@ -7178,7 +7178,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             `<a class="lt-tab${String(f.kind || "") === k ? " on" : ""}" href="${F.href(tfGo({ ...f, kind: k || undefined }))}">${label}</a>`).join("");
         const select = (key, label, options) => `<label class="tf-pick"><span>${label}</span><select data-view-search="${key}"><option value="">Any</option>${options.map(([v, l]) =>
             `<option value="${F.esc(v)}"${String(f[key] || "") === String(v) ? " selected" : ""}>${F.esc(l)}</option>`).join("")}</select></label>`;
-        const devices = (data.devices || []).filter(d => d.mac).map(d => [String(d.mac).toUpperCase(), d.name || d.mac]).sort((a, b) => a[1].localeCompare(b[1]));
+        const devices = (data.devices || []).filter(d => d.mac).map(d => [String(d.mac).toUpperCase(), d.name || d.mac]).sort((a, b) => a[1].localeCompare(b[1], undefined, { numeric: true }));
         if (f.mac && !devices.some(([m]) => m === String(f.mac).toUpperCase())) devices.unshift([f.mac, tfDeviceName(f, data)]);
         const c = p.choices || {};
         const who = f.mac || f.device;
@@ -7307,7 +7307,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             `<a class="tf-seg${String(f.h || "") === h ? " on" : ""}" href="${F.href(go({ ...f, h: h || undefined }))}">${label}</a>`).join("");
         const result = [["", "All"], ["normal", "Allowed"], ["blocked", "Blocked"]].map(([k, label]) =>
             `<a class="lt-tab${String(f.kind || "") === k ? " on" : ""}" href="${F.href(go({ ...f, kind: k || undefined }))}">${label}</a>`).join("");
-        const devices = (data.devices || []).filter(d => d.mac).map(d => [String(d.mac).toUpperCase(), d.name || d.mac]).sort((x, y) => x[1].localeCompare(y[1]));
+        const devices = (data.devices || []).filter(d => d.mac).map(d => [String(d.mac).toUpperCase(), d.name || d.mac]).sort((x, y) => x[1].localeCompare(y[1], undefined, { numeric: true }));
         const pick = (key, label, list, value) => `<label class="tf-pick"><span>${label}</span><select data-view-search="${key}"><option value="">Every client</option>${list.map(([v, l]) =>
             `<option value="${F.esc(v)}"${String(value || "").toUpperCase() === v ? " selected" : ""}>${F.esc(l)}</option>`).join("")}</select></label>`;
         // With: the devices the Device talked with in the period, busiest first.
@@ -8851,7 +8851,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         // gets Removed From Network.
         // Router, Switches, Access Points, as the tables above (22 Nov 2026).
         const kindOrder = { router: 0, switch: 1, ap: 2 };
-        const rows = (s.units || []).slice().sort((a, b) => (kindOrder[a.type] ?? 3) - (kindOrder[b.type] ?? 3) || a.name.localeCompare(b.name))
+        const rows = (s.units || []).slice().sort((a, b) => (kindOrder[a.type] ?? 3) - (kindOrder[b.type] ?? 3) || a.name.localeCompare(b.name, undefined, { numeric: true }))
             .map(u => ({ u, now: s.incidents.filter(r => r.unit_id === u.id && ehActive(s, r)).length })).map(({ u, now }) => `<tr>
                 <td>${F.dot(u.shown === "bad" ? "bad" : u.shown === "checking" ? "warn" : u.shown === "acked" ? "acked" : "good", `${u.verdict?.word || "Healthy"}${u.verdict?.sentence && u.verdict.sentence !== "Healthy." ? ": " + u.verdict.sentence : ""}`)}
                     <a href="#" data-view-action="eh-unit" data-value="${F.esc(u.id)}" title="Its issues of the last 30 days, oldest first">${F.esc(u.name)}</a>
@@ -9714,7 +9714,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             kbPage = s;
             const f = ctx.filter || {};
             const q = String(f.q || "").toLowerCase();
-            const names = [...new Set(s.entries.flatMap(e => e.about.filter(a => a.kind !== "port").map(a => a.name)))].sort((a, b) => a.localeCompare(b));
+            const names = [...new Set(s.entries.flatMap(e => e.about.filter(a => a.kind !== "port").map(a => a.name)))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
             let list = s.entries.filter(e => !q || [e.title, e.text, e.origin_label, ...e.about.map(a => a.name), ...(e.conversation || []).map(m => m.text)].join(" ").toLowerCase().includes(q));
             if (f.about === "general") list = list.filter(e => !e.about.length);
             else if (f.about) list = list.filter(e => e.about.some(a => a.name === f.about));

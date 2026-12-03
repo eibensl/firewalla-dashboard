@@ -10,7 +10,7 @@ import traceback
 import requests
 
 from core import (
-    DATA_DIR,
+    DATA_DIR, natural_key,
     AWG_PEER_ACTIVE_RATE_MBPS, AWG_PEER_ONLINE_SECONDS, DEFAULT_OFFLINE_IDLE_SECONDS,
     DEVICE_FLOW_RATE_STALE_SECONDS, HOSTS_URL, INTERFACE_METADATA, ROUTER_POLL_SECONDS, router_read_hook, router_system,
     VPN_DISCOVERY_POLL_SECONDS, awg_peer_rate_state, device_flow_counter_state, router_ips,
@@ -1621,7 +1621,7 @@ def publish_groups(system_data, now):
             "allowed": allowed,
             "rules": rule_count,
         })
-    groups.sort(key=lambda g: (g["id"] != "1", g["name"].lower()))  # Quarantine first
+    groups.sort(key=lambda g: (g["id"] != "1", natural_key(g["name"])))  # Quarantine first
     state["groups"] = {"groups": groups, "updated_at": now}
 
 

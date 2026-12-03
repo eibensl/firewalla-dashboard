@@ -40,7 +40,7 @@ import uuid
 from fastapi import Body
 
 from core import (
-    DATA_DIR,
+    DATA_DIR, natural_key,
     Fields, app, claude_load, claude_lock, claude_public, policy_read_json, router_ready, state,
 )
 from router import (
@@ -282,7 +282,7 @@ def connections_build():
             p["undecided_last"] = max(p["undecided_last"], last or 0)
     rows = []
     for (a, b), pair in pairs.items():
-        src, dst = sorted((a, b), key=lambda m: (-pair["starts"][m], devices[m]["name"].lower()))
+        src, dst = sorted((a, b), key=lambda m: (-pair["starts"][m], natural_key(devices[m]["name"])))
         ports = []
         for p in pair["ports"].values():
             starts = p["starters"]
@@ -334,7 +334,7 @@ def connections_build():
             "options": connections_options(list(devices.values()) + list(proposed.values()), details["added"]),
             "needs": connections_needs(details, rows, sides, groups, devices), "proposed": proposed,
             "groups": sorted(({"id": str(g["id"]), "name": g["name"]} for g in groups.values()),
-                             key=lambda g: g["name"].lower())}
+                             key=lambda g: natural_key(g["name"]))}
 
 
 def connections_options(shown, added):
@@ -342,7 +342,7 @@ def connections_options(shown, added):
     guessed) and the ones you added with Other. used = in use (a value in
     use can't be deleted from its list)."""
     def pack(values, used):
-        return [{"value": v, "used": v in used} for v in sorted(values, key=str.lower)]
+        return [{"value": v, "used": v in used} for v in sorted(values, key=natural_key)]
     out = {}
     for field in ("type", "maker"):
         used = {d[field] for d in shown if d[field]}
@@ -583,7 +583,7 @@ def need_sides(key, sides, groups, devices=None):
         if devices is None:
             devices = (connections_cache["data"] or {}).get("devices") or {}
         macs = set(devices) if key == "all" else need_kind_macs(key, devices)
-        return sorted((s for mac, s in sides.items() if mac in macs and not access_is_gear(s)), key=lambda s: s["name"].lower())
+        return sorted((s for mac, s in sides.items() if mac in macs and not access_is_gear(s)), key=lambda s: natural_key(s["name"]))
     return []
 
 

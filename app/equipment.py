@@ -13,7 +13,7 @@ import requests
 from fastapi import Body
 
 from core import (
-    DATA_DIR,
+    DATA_DIR, natural_key,
     claude_reply_format,
     APS_URL, CLAUDE_KINDS, FWAPC_BASE_URL, FWAPC_CONFIG_URL, Fields,
     ROUTER_MODEL, STATIONS_URL, SWITCHES_URL, SWITCH_FAST_STALE_SECONDS, app, router_read_hook,
@@ -2560,8 +2560,8 @@ def eh_radio_history(c, now):
                     lines.append("all right after a settings push" if pushed == len(moves)
                                  else "none after a settings push" if not pushed
                                  else f"{pushed} of {len(moves)} right after a settings push")
-            shares = sorted(radios_now[o]["name"] for o in radios_now if o != uid and radios_now[o].get(band)
-                            and eh_share_air(band, (live["channel"], live["width"]), (radios_now[o][band]["channel"], radios_now[o][band]["width"])))
+            shares = sorted((radios_now[o]["name"] for o in radios_now if o != uid and radios_now[o].get(band)
+                            and eh_share_air(band, (live["channel"], live["width"]), (radios_now[o][band]["channel"], radios_now[o][band]["width"]))), key=natural_key)
             bands.append({"band": band, "label": label, "channel": live["channel"], "width": live["width"], "power": live["power"],
                           "lines": lines, "shares": shares, "why": EH_CHANNEL_WHY.get(band)})
         out[uid] = {"bands": bands, "events": [{"at": r["at"], "band": r["band"], "kind": r["kind"], "before": r["before"], "after": r["after"],
@@ -3550,7 +3550,7 @@ def eh_switch_look_checks(c, uid, unit, raw, norm, now):
         if on:
             gear.append(str(p))
             switches_on = [known_units[m] for m in macs if m in sws and m != uid]
-            names[str(p)] = ", ".join(sorted(switches_on or on))
+            names[str(p)] = ", ".join(sorted(switches_on or on, key=natural_key))
     gear.sort(key=lambda x: int(x) if x.isdigit() else 0)
     # Remember them: a port to a unit that went down no longer lists it.
     # Forgotten after a day without it (the unit moved, or was taken away).
@@ -4145,7 +4145,7 @@ def eh_assess(c, incident_id):
     else:
         cause, sure, why = "Can't Tell", "Guess", "Firewalla gave no detail that points to a cause"
     if names and cause not in ("Upstream Unit", "Lost Contact"):
-        why += f"; at the same time: {', '.join(sorted(set(names)))}"
+        why += f"; at the same time: {', '.join(sorted(set(names), key=natural_key))}"
     # Did its Wi-Fi clients drop? A real drop (3 or more, and half or more
     # of them) means it wasn't routine, whatever else looked normal.
     before = next((s.get("clients_before") for s in snaps if s.get("clients_before") is not None), None)
@@ -4425,7 +4425,7 @@ def api_equipment_health(incident: int = None):
         owner_causes = eh_meta(c, EH_OWNER_CAUSES_KEY) or {}
     units = []
     verdicts = equipment_verdicts()
-    for uid, u in sorted(eh["units"].items(), key=lambda x: (x[1]["type"], x[1]["name"])):
+    for uid, u in sorted(eh["units"].items(), key=lambda x: (x[1]["type"], natural_key(x[1]["name"]))):
         mine = [i for i in incidents if i["unit_id"] == uid and i.get("cause")]
         issues = [i for i in mine if not i.get("routine")]
         units.append({"id": uid, "name": u["name"], "type": u["type"], "label": u["label"], "shown": equipment_health_shown(uid),

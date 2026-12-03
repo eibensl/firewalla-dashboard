@@ -3,7 +3,10 @@ Run: python tests/rulecheck/test_trafficcheck.py app"""
 import os
 import sys
 
-sys.path.insert(0, os.path.join(os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "app")))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import stubs  # noqa: E402
+
+stubs.install(os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "app"))
 from trafficcheck import traffic_findings  # noqa: E402
 
 NOW = 1795800000.0

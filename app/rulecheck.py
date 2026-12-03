@@ -31,6 +31,7 @@
 # rule_findings() only reads what it is given, so it can be tried out on
 # made-up rules; the assessment adds first-seen and Decline to each finding.
 
+from core import natural_key
 from access import (
     ACCESS_LEVEL_NAMES, access_covers, access_entry_covers, access_is_gear, access_list_entries, access_rule_level,
     access_rule_text, access_target_list_side,
@@ -53,7 +54,7 @@ def rulecheck_label(rule):
 
 
 def rulecheck_listed(names):
-    names = sorted(names)
+    names = sorted(names, key=natural_key)
     more = len(names) - RULECHECK_NAMES_MAX
     return ", ".join(names[:RULECHECK_NAMES_MAX]) + (f" and {more} more" if more > 0 else "")
 
@@ -220,7 +221,7 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
                                     "other never reaches anything Firewalla has, so they can talk with or without this entry."],
                  ["What To Do", "Nothing breaks. If they should be kept apart, fix the gear; otherwise decline this."]],
                 gear_fix, f"{r.get('pid')}:{','.join(sorted(dead))}")
-    for gid, g in sorted(groups.items(), key=lambda t: str(t[0])):
+    for gid, g in sorted(groups.items(), key=lambda t: natural_key(t[0])):
         members = [m for m in g.get("members") or [] if m in sides]
         open_to = {(m, o) for m in members for o in sides if o not in members and together(m, o)} if g.get("vqlan") else set()
         inside = {(a, b) for a in members for b in members if a < b and together(a, b)} if g.get("isolation") else set()
@@ -275,7 +276,7 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
              ["Already Done By", named],
              ["Why It Matters", f"{'Its client is' if len(covered) == 1 else 'All ' + str(len(covered)) + ' of its clients are'} "
                                 "already covered by the wider rule, for the same target and with the same result."],
-             *([["Check First", f"{other} {', '.join('#' + str(p) for p in sorted(between, key=str)[:RULECHECK_NAMES_MAX])}: today this rule "
+             *([["Check First", f"{other} {', '.join('#' + str(p) for p in sorted(between, key=natural_key)[:RULECHECK_NAMES_MAX])}: today this rule "
                                 f"comes before {'it' if len(between) == 1 else 'them'}; without it {'it' if len(between) == 1 else 'they'} "
                                 f"would win over #{wides[0].get('pid')} for these clients, wherever the targets meet."]] if between else []),
              ["What To Do", "Delete it: the wider rule does the same."]],

@@ -1902,7 +1902,7 @@
         const filter = Object.fromEntries(new URLSearchParams(query || ""));
         const data = state.data || {}, wifi = page === "wifi";
         const rows = (Array.isArray(data.devices) ? data.devices : []).map(d => D.deviceInfo(d, data))
-            .filter(r => r.connection === page && D.deviceMatches(r, filter)).sort((a, b) => a.name.localeCompare(b.name));
+            .filter(r => r.connection === page && D.deviceMatches(r, filter)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
         const unit = filter.ap || filter.switch || "";
         const part = filter.band ? ` · ${F.band(filter.band)}` : filter.port ? ` · Port ${filter.port}` : "";
         $("infoTitle").textContent = `${unit}${part} · ${rows.length} Client${rows.length === 1 ? "" : "s"}`;

@@ -10,7 +10,7 @@ from collections import Counter
 from fastapi import Body
 
 from core import (
-    DATA_DIR,
+    DATA_DIR, natural_key,
     CLAUDE_STATE_FILE, Fields, app, claude_load, claude_lock, claude_public, policy_read_json,
     state,
 )
@@ -163,7 +163,7 @@ def policy_why(cards):
     if rules == "allowed" and blocked:
         title = "Why Might This Be Blocked?"
         deciding = first.get("deciding") or "your rules"
-        named = sorted({x for c in cards for x in c.get("blocked_by") or [] if x and "not named" not in x})
+        named = sorted({x for c in cards for x in c.get("blocked_by") or [] if x and "not named" not in x}, key=natural_key)
         lines.append({"tag": "Known", "text": f"{deciding} allows it, yet the router blocked {pct(blocked)} of {total} tries"
                       + ("" if named else "; the router names nothing for it"),
                       "check": "The router's records say what blocked a try when it knows; here they don't." if not named else ""})
@@ -199,7 +199,7 @@ def policy_why(cards):
         for name, x in uniq:
             if x["effect"] == "lifts blocks":
                 lines.append({"tag": "Possible", "text": f"{name}: {x['what']} (nothing is enforced for it)", "check": "Turn it back on in the Firewalla app."})
-        named = sorted({x for c in cards for x in c.get("allowed_by") or [] if x})
+        named = sorted({x for c in cards for x in c.get("allowed_by") or [] if x}, key=natural_key)
         if named:
             lines.append({"tag": "Known", "text": "The router says allowed by: " + "; ".join(named[:3]), "check": "That rule wins over the block: see Rules."})
         for name, x in uniq:
@@ -1193,7 +1193,7 @@ def policy_patterns(cards, taken_out):
                 f"{sum(nodev(c) for c in cs)} with no client · {cs[0]['dst_group']['name']}")
     for addr, cs in bucket([c for c in cards if nodev(c)], lambda c: c["dst"]["mac"]).items():
         if len(cs) > 1 or sum(c["flows"] for c in cs) > 1:
-            who = sorted({c["src"]["name"] for c in cs})
+            who = sorted({c["src"]["name"] for c in cs}, key=natural_key)
             add("nodev", f"nodev|{addr}", cs, f"{', '.join(who[:3])}{' …' if len(who) > 3 else ''} → {addr} (no client)",
                 f"{len(who)} client{'s' if len(who) != 1 else ''} · {len({c['port_key'] for c in cs})} port{'s' if len({c['port_key'] for c in cs}) != 1 else ''} · {sum(c['flows'] for c in cs)} tries")
     for (dst, port_key), cs in bucket([c for c in cards if failing(c)], lambda c: (c["dst"]["mac"], c["port_key"])).items():
@@ -1830,7 +1830,7 @@ def policy_quiet_new(st, r, v, now):
     qid = f"q{int(now)}"
     q = st.setdefault("quiet_patterns", {})[qid] = {
         "id": qid, "created": now, "review_at": now + POLICY_QUIET_REVIEW_DAYS * 86400, "kind": "blocked",
-        "pair": macs[:2], "names": sorted({n for p in pairs for n in (p["src"]["name"], p["dst"]["name"])}),
+        "pair": macs[:2], "names": sorted({n for p in pairs for n in (p["src"]["name"], p["dst"]["name"])}, key=natural_key),
         "port_key": r.get("port_key"), "port": r.get("port"), "rules": sorted(won),
         "rule_text": [x["text"] for x in ((v.get("rules") or {}).get("rows") or []) if x.get("result") == "won"],
         "max_day": POLICY_QUIET_MAX_DAY, "matches": [], "match_count": 0, "last_at": max((p["last_seen"] for p in pairs), default=now),

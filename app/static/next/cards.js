@@ -1271,7 +1271,7 @@
                 .map(p => lit(p.link_up, p.link_speed, p.rx_mbps, p.tx_mbps)), D.gearTone(sw)];
         }
         const ap = (data.access_points || {})[n.id.slice(3)] || {};
-        return [Object.entries(ap.eth_ports || {}).sort(([a], [b]) => a.localeCompare(b)).map(([, p]) => lit(p.connected, p.speed, 0, 0)), D.gearTone(ap)];
+        return [Object.entries(ap.eth_ports || {}).sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true })).map(([, p]) => lit(p.connected, p.speed, 0, 0)), D.gearTone(ap)];
     }
     // On the map a model drawing takes the room the unit's picture took before.
     const fwMapScale = (a, kind) => kind === "ap" ? 20 / a.h : NODE[kind][0] * ICON_SCALE[kind] / a.w;
@@ -2093,14 +2093,14 @@
                 ...Object.values(data.switches || {}).flatMap(s => Object.values(s.ports || {}).flatMap(p => p.connected_macs || []))].map(m => String(m).toUpperCase()));
             return (data.devices || []).filter(d => d.online && !placed.has(String(d.mac || "").toUpperCase()))
                 .map(d => ({ name: d.name || d.ip || d.mac, mac: String(d.mac || "").toUpperCase(), dev: d }))
-                .sort((x, y) => String(x.name).localeCompare(String(y.name)));
+                .sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
         }
         const id = unit.slice(3);
         if (unit.startsWith("ap:")) {
             const names = Object.fromEntries((data.devices || []).map(d => [String(d.mac || "").toUpperCase(), d.name]));
             return Object.entries(data.wifi_stations || {}).filter(([, st]) => st.connection_type === "wifi" && st.ap_id === id)
                 .map(([mac, st]) => ({ name: names[mac.toUpperCase()] || st.name || mac, mac: mac.toUpperCase(), wifi: st }))
-                .sort((x, y) => String(x.name).localeCompare(String(y.name)));
+                .sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
         }
         const wifi = Object.fromEntries(Object.keys(data.wifi_stations || {}).map(mac => [mac.toUpperCase(), true]));
         const notWired = mac => !!wifi[mac] || !!(data.access_points || {})[mac] || !!(data.switches || {})[mac];
@@ -2221,7 +2221,7 @@
             nodes.get("router").children.push(n);
         });
         const order = n => ({ switch: 0, junction: 1, ap: 2, group: 3 })[n.kind] ?? 4;
-        nodes.forEach(n => n.children.sort((x, y) => order(x) - order(y) || String(x.id).localeCompare(String(y.id))));
+        nodes.forEach(n => n.children.sort((x, y) => order(x) - order(y) || String(x.id).localeCompare(String(y.id), undefined, { numeric: true })));
         const wans = D.wanInterfaces(data).map(i => ({ id: "wan:" + i.name, kind: "wan", iface: i, children: [], w: NODE.wan[0], h: NODE.wan[1] }));
         // Your way in from outside (owner, 20 Nov 2026): one VPN cloud for the router's VPN servers.
         if (vpnState(data).servers.length) wans.push({ id: "vpn", kind: "vpn", children: [], w: NODE.vpn[0], h: NODE.vpn[1] });

@@ -14,7 +14,7 @@ import requests
 from fastapi import Body
 
 from core import (
-    DATA_DIR,
+    DATA_DIR, natural_key,
     FLOW_HISTORY_DATABASE, Fields, INTERFACE_METADATA, LIVE_URL, RECENT_FLOW_MAX_RECORDS, ROUTER_IS_GOLD_PRO, router_read_note, router_reads, router_reads_lock,
     SYSTEM_LIVESTATS_STALE_SECONDS, app, claude_problem, claude_source, claude_worker, internet_flow_fingerprints,
     StateFileError, internet_flow_lock, internet_flow_records, mbps, msp, policy_read_json, recent_flow_lock, replace_contents,
@@ -759,9 +759,9 @@ def missing_settings_view():
         exceptions.append({"mac": mac, "name": (devices.get(mac) or {}).get("name") or mac, "group": group[1],
                            "group_wait": settings["groups"].get(group[0]), "wait": wait})
     return {"default": settings["default"], "choices": list(MISSING_WAITS), "groups": out_groups,
-            "devices": sorted(exceptions, key=lambda x: x["name"].lower()),
+            "devices": sorted(exceptions, key=lambda x: natural_key(x["name"])),
             "all_devices": sorted(({"mac": m, "name": d.get("name") or m} for m, d in devices.items() if m not in settings["devices"]),
-                                  key=lambda x: x["name"].lower())}
+                                  key=lambda x: natural_key(x["name"]))}
 
 
 @app.get("/api/missing/wait")

@@ -27,7 +27,7 @@ import time
 
 from fastapi import Body
 
-from core import DATA_DIR, Fields, INTERFACE_METADATA, app, msp, policy_read_json, state
+from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, msp, policy_read_json, state
 from router import access_device_protect, feature_settings, internet_interface_name
 from access import (
     HOWTO_GROUP_SWITCHES, HOWTO_STEP_KEYS, HOWTO_UNTRIED_INTERNET, access_allowed_owner, access_is_gear, access_isolated, access_local_rules, access_paused, access_rule_text,
@@ -418,7 +418,7 @@ def ob_choices(x, sides, groups):
            for gid, g in groups.items() if gid != QUARANTINE and any(m in sides for m in g.get("members") or [])]
     out += [{"ref": f"d:{m}", "name": s["name"], "kind": "client", "count": 1}
             for m, s in sides.items() if not s["groups"] and m != x["mac"] and not access_is_gear(s)]
-    return sorted(out, key=lambda c: (c["kind"] != "group", str(c["name"]).lower()))
+    return sorted(out, key=lambda c: (c["kind"] != "group", natural_key(c["name"])))
 
 
 def ob_refs(text, choices):
@@ -458,7 +458,7 @@ def ob_networks():
         if meta.get("network_type") == "wan" or not meta.get("subnet") or not str(meta.get("interface") or "").startswith("br"):
             continue
         out.append({"uuid": str(uuid), "name": internet_interface_name(uuid) or meta.get("display_name") or str(uuid), "vlan": meta.get("vlan_id")})
-    return sorted(out, key=lambda n: str(n["name"]).lower())
+    return sorted(out, key=lambda n: natural_key(n["name"]))
 
 
 def ob_ssids(sides):
@@ -470,7 +470,7 @@ def ob_ssids(sides):
         s = sides.get(str(mac).upper())
         if ssid and not ssid.startswith("FWAP") and s:
             seen.setdefault(ssid, []).append(s.get("network_name"))
-    return sorted(({"ssid": k, "network": max(set(v), key=v.count)} for k, v in seen.items()), key=lambda x: x["ssid"].lower())
+    return sorted(({"ssid": k, "network": max(set(v), key=v.count)} for k, v in seen.items()), key=lambda x: natural_key(x["ssid"]))
 
 
 def ob_port_network(port, networks):
@@ -505,7 +505,7 @@ def ob_ports():
     """Every Firewalla switch port, for a wired client's new place."""
     networks = ob_networks()
     out = []
-    for sid, sw in sorted((state.get("switches") or {}).items(), key=lambda t: str(t[1].get("name") or "")):
+    for sid, sw in sorted((state.get("switches") or {}).items(), key=lambda t: natural_key(t[1].get("name"))):
         for key, p in sorted((sw.get("ports") or {}).items(), key=lambda t: int(t[0]) if str(t[0]).isdigit() else 999):
             net, vlan = ob_port_network(p, networks)
             use = "uplink" if p.get("connection_type") == "infrastructure" else (", ".join(p.get("connected_names") or [])[:60] or ("in use" if p.get("link_up") else "free"))
@@ -905,7 +905,7 @@ def ob_not_covered(scope, groups, sides):
     def where_words(ws):
         ws = sorted(ws)
         return ", ".join(ws[:4]) + (f" and {len(ws) - 4} more" if len(ws) > 4 else "")
-    return sorted(({"what": k, "where": where_words(v)} for k, v in out.items()), key=lambda i: i["what"].lower())
+    return sorted(({"what": k, "where": where_words(v)} for k, v in out.items()), key=lambda i: natural_key(i["what"]))
 
 
 def ob_pre(text):
@@ -940,7 +940,7 @@ def ob_planned(x):
         guess = bool(maker and vendor and (maker in vendor or vendor in maker or maker.split()[0] == vendor.split()[0]))
         options.append({"id": pid, "name": p["name"], "type": d.get("type"), "maker": d.get("maker"), "model": d.get("model"), "guess": guess,
                         "needs": sum(1 for n in st["needs"] if f"p:{pid}" in n.get("src", "").split(",") + n.get("dst", "").split(","))})
-    options.sort(key=lambda o: (not o["guess"], str(o["name"]).lower()))
+    options.sort(key=lambda o: (not o["guess"], natural_key(o["name"])))
     if link and link.get("pid"):
         link = {"pid": link["pid"], "name": link["proposed"]["name"], "needs": len(link.get("needs") or []), "at": link.get("at")}
     return options, link
@@ -966,7 +966,7 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
            "choices": choices,
            "clients": sorted(({"mac": m, "name": s["name"], "group": (groups.get(s["groups"][0]) or {}).get("name") if s["groups"] else None}
                               for m, s in sides.items() if m != x["mac"] and not access_is_gear(s) and QUARANTINE not in s["groups"]),
-                             key=lambda c: (str(c["name"]).lower(), str(c["group"] or "~")))}   # A to Z by name (owner, 27 Nov 2026, D-1085)
+                             key=lambda c: (natural_key(c["name"]), str(c["group"] or "~")))}   # A to Z by name (owner, 27 Nov 2026, D-1085)
     # A private Wi-Fi address isn't supported (owner, 23 Nov 2026, D-936): the
     # phone must have private addressing turned off, and then it rejoins under
     # its real address as a new entry in Quarantine, which is the one to onboard.
@@ -981,7 +981,7 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
                   "ssid": ((state.get("wifi_stations") or {}).get(m) or {}).get("ssid"), "same_name": str(s_["name"]).strip().lower() == key}
                  for m, s_ in sides.items() if m != x["mac"] and not ob_private(m)
                  and (str(s_["name"]).strip().lower() == key or (QUARANTINE in s_["groups"] and ((devices.get(m) or {}).get("first_found") or 0) >= recent))]
-        twins.sort(key=lambda t: (not t["same_name"], str(t["name"]).lower()))
+        twins.sort(key=lambda t: (not t["same_name"], natural_key(t["name"])))
         out["gate"] = {"confirmed": pmac == "1", "twins": twins[:6], "ssid": ((state.get("wifi_stations") or {}).get(x["mac"]) or {}).get("ssid")}
         out["mode"] = None
         return out
@@ -1161,7 +1161,7 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
     same = lambda a, b: (a, b)
     now_to, now_back = reach(x, rules, groups, iso, paused, same)
     after_to, after_back = reach(x, trial, t_groups, t_iso, t_paused, moved)
-    names = lambda ys: sorted(y["name"] for y in ys)
+    names = lambda ys: sorted((y["name"] for y in ys), key=natural_key)
     out["reach"] = {"now": {"to": names(now_to), "back": names(now_back)}, "after": {"to": names(after_to), "back": names(after_back)}}
     if out["mode"] == "mirror":
         m_to, m_back = reach(m_side, rules, groups, iso, paused, same)
@@ -1174,8 +1174,8 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
         asked_to, asked_from = covered(out["to"]), covered(out["frm"])
         out["reach"]["extra_to"] = names(y for y in after_to if y["mac"] not in asked_to)
         out["reach"]["extra_back"] = names(y for y in after_back if y["mac"] not in asked_from)
-        out["reach"]["missing_to"] = sorted(sides[m]["name"] for m in asked_to if m in sides and m != x["mac"] and m not in {y["mac"] for y in after_to})
-        out["reach"]["missing_back"] = sorted(sides[m]["name"] for m in asked_from if m in sides and m != x["mac"] and m not in {y["mac"] for y in after_back})
+        out["reach"]["missing_to"] = sorted((sides[m]["name"] for m in asked_to if m in sides and m != x["mac"] and m not in {y["mac"] for y in after_to}), key=natural_key)
+        out["reach"]["missing_back"] = sorted((sides[m]["name"] for m in asked_from if m in sides and m != x["mac"] and m not in {y["mac"] for y in after_back}), key=natural_key)
     return out
 
 
@@ -1205,7 +1205,7 @@ def ob_mirror(x, shown, m_side, sides, groups, steps):
     rules = [r for r in (state.get("policy_rules") or {}).get("rules") or [] if r.get("disabled") is not True]
     m_ips = set(howto_addresses(m_side)[0]) | set(m_side.get("ips") or [])
     x_ips = howto_addresses(x)[0]
-    for tid, tl in sorted(msp["lists"].items(), key=lambda t: str(t[1].get("name") or "").lower()):
+    for tid, tl in sorted(msp["lists"].items(), key=lambda t: natural_key(t[1].get("name") or "")):
         endings = list(dict.fromkeys(e for _, ip, e in list_check_lines(tl) if ip in m_ips))
         if not endings or not x_ips:
             continue
@@ -1304,8 +1304,8 @@ def api_onboarding_page(mac: str = None, mode: str = None, like: str = None, to:
         plan.pop("_fix", None)
     # Onboarding and offboarding changes in progress, as the Changes list shows them (steps seen, saved steps).
     changes = [c for c in howto_mark_done() if (c.get("request") or {}).get("kind") in ("onboard", "offboard") and c.get("status") != "done"]
-    return {"check": check, "rotations": (state.get("mac_rotation") or {}).get("events") or [], "quarantined": sorted(quarantined, key=lambda r: str(r["name"]).lower()),
-            "loose": sorted(loose, key=lambda r: str(r["name"]).lower()), "plan": plan,
+    return {"check": check, "rotations": (state.get("mac_rotation") or {}).get("events") or [], "quarantined": sorted(quarantined, key=lambda r: natural_key(r["name"])),
+            "loose": sorted(loose, key=lambda r: natural_key(r["name"])), "plan": plan,
             "changes": changes, "learning": ob_learning_view(sides, groups), "updated_at": time.time()}
 
 
@@ -1424,7 +1424,7 @@ def off_has(x):
     """Everything a client has in your setup, found while Firewalla still has it."""
     ips = set(howto_addresses(x)[0]) | set(x.get("ips") or [])
     lists = []
-    for tid, tl in sorted(msp["lists"].items(), key=lambda t: str(t[1].get("name") or "").lower()):
+    for tid, tl in sorted(msp["lists"].items(), key=lambda t: natural_key(t[1].get("name") or "")):
         mine = [text for text, ip, _ in list_check_lines(tl) if ip in ips]
         if mine:
             lists.append((tid, tl, mine))
@@ -1614,8 +1614,8 @@ def api_offboarding_page(mac: str = None, keep: str = None):
         kept = off_empty_load()["kept"]
     empty = [{"id": gid, "name": g.get("name") or gid, "kept": kept.get(str(gid)), "steps": off_group_steps(gid, groups, rules_all)[0]}
              for gid, g in groups.items() if gid != QUARANTINE and not g.get("members")]
-    return {"candidates": sorted(rows, key=lambda r: str(r["name"]).lower()), "plan": plan, "changes": changes,
-            "empty_groups": sorted(empty, key=lambda e: str(e["name"]).lower()), "updated_at": now}
+    return {"candidates": sorted(rows, key=lambda r: natural_key(r["name"])), "plan": plan, "changes": changes,
+            "empty_groups": sorted(empty, key=lambda e: natural_key(e["name"])), "updated_at": now}
 
 
 @app.post("/api/offboarding/keep-group")

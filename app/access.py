@@ -12,7 +12,7 @@ from datetime import datetime
 from fastapi import Body
 
 from core import (
-    DATA_DIR,
+    DATA_DIR, natural_key,
     Fields, INTERFACE_METADATA, app, msp, policy_read_json, public_error, router_ips,
     router_macs, router_ready, state,
 )
@@ -946,7 +946,7 @@ def groups_reach():
                 if own or tone != "bad":
                     talk.append({"group": yid, "own": own, "tone": tone, "devs": devs})
             # Its own group first, then groups by name, then single clients.
-            talk.sort(key=lambda t: (not t["own"], bool((units.get(t["group"]) or {}).get("client")), str((units.get(t["group"]) or {}).get("name") or "").lower()))
+            talk.sort(key=lambda t: (not t["own"], bool((units.get(t["group"]) or {}).get("client")), natural_key((units.get(t["group"]) or {}).get("name") or "")))
             out[str(xid)] = talk
         data = {"groups": out, "clients": {cid: {"name": c["name"], "mac": c["members"][0]} for cid, c in alone.items()},
                 "updated_at": time.time(), "took": round(time.time() - started, 2), "pairs": len(done)}
@@ -1095,7 +1095,7 @@ def api_access_test(a: str = "", b: str = "", dir: str = "ab", proto: str = "any
     expect = "blocked" if expect in ("blocked", "block") else "allowed"
     check, suffix, words = howto_port(proto, port)
     # Each side in name order (owner, 20 Nov 2026: the Every Pair grid sorted both ways).
-    by_name = lambda xs: sorted(xs, key=lambda s: s["name"].lower())
+    by_name = lambda xs: sorted(xs, key=lambda s: natural_key(s["name"]))
     srcs, _, a_picked = howto_expand(access_test_refs(a), sides, groups)
     dsts, _, b_picked = howto_expand(access_test_refs(b), sides, groups)
     srcs, dsts = by_name(srcs), by_name(dsts)
@@ -1464,7 +1464,7 @@ def open_unused_grid(r, on, used, exact, sides, cut):
     return {"ports": ports, "on_kind": on_side.get("kind"), "on_name": on_side.get("name") or on_side.get("label"),
             "list": lst, "clients": [{"mac": m, "name": sides[m]["name"],
                                       "ports": {p: ((cp.get(m) or {}).get(p) or 0) if ((cp.get(m) or {}).get(p) or 0) >= cut else 0 for p in ports}}
-                                     for m in sorted(clients, key=lambda m: str(sides[m]["name"]).lower())]}
+                                     for m in sorted(clients, key=lambda m: natural_key(sides[m]["name"]))]}
 
 
 def open_unused_rows(now=None):
@@ -1896,7 +1896,7 @@ def api_access_client(mac: str):
             "members": sorted(({"mac": o["mac"], "name": o["name"], "online": bool(o["online"]),
                                 "out": {"verdict": a["verdict"], "uncertain": bool(a["uncertain"]), "conflict": bool(a.get("conflict"))},
                                 "in": {"verdict": b["verdict"], "uncertain": bool(b["uncertain"]), "conflict": bool(b.get("conflict"))}}
-                               for o, a, b in zip(members, out, back)), key=lambda m: str(m["name"]).lower()),
+                               for o, a, b in zip(members, out, back)), key=lambda m: natural_key(m["name"])),
         })
     # The router's own address on each local network (VPN networks left out).
     empty = {"allowed": 0, "blocked": 0, "uncertain": 0, "conflict": 0, "deciding": []}
@@ -1916,7 +1916,7 @@ def api_access_client(mac: str):
     rows.sort(key=lambda r: (section[r["section"]], not r["own"], r["kind"] == "router", r.get("status") != "gateway",
                              r["out"]["allowed"] + r["in"]["allowed"] == 0 if r["kind"] != "router" else False,
                              tuple(int(x) for x in r["order"].split(".")) if r.get("order") else (),
-                             r["name"].lower()))
+                             natural_key(r["name"])))
     return {"client": access_side_out(client, groups), "internet": access_internet(client),
             "rows": rows, "updated_at": time.time()}
 
@@ -2018,15 +2018,15 @@ def howto_catalog():
     dev = lambda s: {"mac": s["mac"], "name": s["name"], "ip": s["ip"], "ip_text": s.get("ip_text"), "online": s["online"], "reserved": howto_reserved(s["mac"]),
                      "network": s["network"], "group": s["groups"][0] if s["groups"] else None}
     out_groups = sorted(({"id": g["id"], "name": g["name"], "vqlan": bool(g.get("vqlan")), "isolation": bool(g.get("isolation")),
-                          "members": sorted((dev(sides[m]) for m in g.get("members") or [] if m in sides), key=lambda d: d["name"].lower())}
-                         for g in groups.values()), key=lambda g: g["name"].lower())
+                          "members": sorted((dev(sides[m]) for m in g.get("members") or [] if m in sides), key=lambda d: natural_key(d["name"]))}
+                         for g in groups.values()), key=lambda g: natural_key(g["name"]))
     networks = {}
     for s in sides.values():
         if s["network"]:
             networks[s["network"]] = networks.get(s["network"], 0) + 1
     return {"groups": out_groups,
-            "networks": sorted(({"id": n, "name": internet_interface_name(n), "count": c} for n, c in networks.items()), key=lambda n: n["name"].lower()),
-            "ungrouped": sorted((dev(s) for s in sides.values() if not s["groups"]), key=lambda d: d["name"].lower())}
+            "networks": sorted(({"id": n, "name": internet_interface_name(n), "count": c} for n, c in networks.items()), key=lambda n: natural_key(n["name"])),
+            "ungrouped": sorted((dev(s) for s in sides.values() if not s["groups"]), key=lambda d: natural_key(d["name"]))}
 
 
 def howto_expand(refs, sides, groups):
@@ -2675,7 +2675,7 @@ def howto_pair_fix(a, b, suffix, words, groups, sides, iso=frozenset()):
     target-list allow, and a target-list allow never gets through Isolation
     (real tests 4 and 8, 16 Nov 2026). A device's own Isolation would keep
     the two apart, so it goes off."""
-    name = howto_fit(sorted((a["name"], b["name"]), key=str.lower))
+    name = howto_fit(sorted((a["name"], b["name"]), key=natural_key))
     gid = "new-pair"
     new = {"id": gid, "name": name, "members": [a["mac"], b["mac"]], "vqlan": True, "isolation": False}
     ref = {"kind": "group", "id": gid, "name": name}
@@ -3654,7 +3654,7 @@ def howto_side_pairs(fix, rules, sides, skip):
                 cause.setdefault((m, x), label)
                 cause.setdefault((x, m), label)
     keys = set(cause) - skip
-    ordered = sorted(keys, key=lambda k: (sides[k[0]]["name"].lower(), sides[k[1]]["name"].lower()))
+    ordered = sorted(keys, key=lambda k: (natural_key(sides[k[0]]["name"]), natural_key(sides[k[1]]["name"])))
     return [(sides[x], sides[y]) for x, y in ordered[:HOWTO_SIDE_PAIRS]], len(keys), cause, ports
 
 
@@ -3954,7 +3954,7 @@ def howto_keep(fix, idx, let, rules, groups, pairs, probes, iso, want, sides, pa
                                        "this way doesn't work for what you asked, so no keep steps were worked out" if not res["ok"] else
                                        "no step found that keeps it without changing more")
     changed = [r for r in rows.values() if r["after"] != r["before"]]
-    res.update(impacts=sorted(rows.values(), key=lambda r: (r["an"].lower(), r["bn"].lower())),
+    res.update(impacts=sorted(rows.values(), key=lambda r: (natural_key(r["an"]), natural_key(r["bn"]))),
                also=[f"{r['an']} → {r['bn']}: {r['before']} → {r['after']}" for r in changed][:HOWTO_SIDE_SHOWN],
                also_count=len(changed), keep_steps=sum(1 for s_ in fix["steps"] if s_.get("keep")))
     for r in rows.values():
@@ -4182,7 +4182,7 @@ def howto_merged(fixes, words, sides, groups, idx):
         kept = r.pop("kept_by", 0)
         r["cant"] = r["cant"] if r["keep"] and not kept else None
         r["after"] = r["today"] if r["keep"] else None   # unticked: one line per way (ways)
-    return sorted(out, key=lambda r: (r["an"].lower(), r["bn"].lower()))
+    return sorted(out, key=lambda r: (natural_key(r["an"]), natural_key(r["bn"])))
 
 
 def howto_direction(act, a_refs, b_refs, port, suffix, words, sides, groups, rules, iso, paused, label, both=False, idx=0, let=frozenset(), model=False,

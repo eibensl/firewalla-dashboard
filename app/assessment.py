@@ -51,7 +51,7 @@ import time
 from fastapi import Body
 from fastapi.responses import FileResponse, Response
 
-from core import DATA_DIR, Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, state
+from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, state
 from flows import local_history_fetch
 from router import access_device_protect, feature_settings
 
@@ -319,7 +319,7 @@ def assessment_build(st):
                             "vlan": None, "online": bool(p.get("online")), "place": {"kind": "vpn", "gear": p.get("interface")},
                             "place_at": None, "level": "Full", "why": "A VPN client: its traffic always goes through the router"})
 
-    clients.sort(key=lambda c: ({"Hidden": 0, "Ask": 1, "Partial": 2, "Not Seen Yet": 3, "Full": 4}.get(c["level"], 5), str(c["name"]).lower()))
+    clients.sort(key=lambda c: ({"Hidden": 0, "Ask": 1, "Partial": 2, "Not Seen Yet": 3, "Full": 4}.get(c["level"], 5), natural_key(c["name"])))
     counts = {}
     for c in clients:
         counts[c["level"]] = counts.get(c["level"], 0) + 1
@@ -460,7 +460,7 @@ def assessment_findings(st, clients, now):
                     "sig": sig, "first_seen": first, "declined": no["at"] if no and no.get("sig") == sig else None})
 
     for (level, key), group in sorted(sets.items(), key=lambda t: t[0]):
-        names = sorted(c["name"] for c in group)
+        names = sorted((c["name"] for c in group), key=natural_key)
         where = next((f"{c['place']['gear']} port {c['place']['port']}" for c in group if (c.get("place") or {}).get("kind") == "wired"), None)
         listed = ", ".join(names[:8]) + (f" and {len(names) - 8} more" if len(names) > 8 else "")
         if level == "Partial":
@@ -487,7 +487,7 @@ def assessment_findings(st, clients, now):
             continue
         macs = [c["mac"] for c in group if c["mac"] in sides]
         for r in every:
-            hit = sorted(sides[m]["name"] for m in macs if rule_names_client(r, m))
+            hit = sorted((sides[m]["name"] for m in macs if rule_names_client(r, m)), key=natural_key)
             if not hit:
                 continue
             why = f"It names {', '.join(hit[:6])}, behind another router: Firewalla can't tell that client's traffic apart."

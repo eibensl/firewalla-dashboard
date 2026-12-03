@@ -17,7 +17,7 @@ from fastapi import Body, Request
 import core
 
 from core import (
-    CONFIG_DIR, DATA_DIR,
+    CONFIG_DIR, DATA_DIR, natural_key,
     FLOW_HISTORY_HOURS, Fields, StateFileError, app, claude_load, claude_lock, claude_public, msp,
     policy_read_json, public_error, router_ready, state, wan_networks,
 )
@@ -2036,7 +2036,7 @@ def rule_side(obj, sides, by_ip):
             out["entries_error"] = msp["error"] or "list not found in your MSP"
     elif obj.get("kind") in ("device", "group", "network"):
         out["devices"] = sorted(({"mac": s["mac"], "name": s["name"], "ip": s.get("ip")}
-                                 for s in sides.values() if access_covers(obj, s)), key=lambda d: d["name"].lower())
+                                 for s in sides.values() if access_covers(obj, s)), key=lambda d: natural_key(d["name"]))
     return out
 
 
@@ -2069,7 +2069,7 @@ def api_hover_names():
     out_groups = {}
     for g in groups.values():
         members = sorted(({"name": sides[m]["name"], "ip": sides[m].get("ip_text") or sides[m].get("ip") or ""}
-                          for m in g.get("members") or [] if m in sides), key=lambda x: x["name"].lower())
+                          for m in g.get("members") or [] if m in sides), key=lambda x: natural_key(x["name"]))
         out_groups[g["name"]] = {"id": g["id"], "members": members}
     out_lists = {}
     from listcheck import list_line_reader   # here: listcheck loads after this file
@@ -2131,13 +2131,13 @@ def api_group(gid: str):
                 # group's list naming this group or, via, some of its members).
                 "allowed": [{"name": a.get("name"), "kind": a.get("kind"), "pid": a.get("pid"),
                              "own": str(a.get("set_on")) == gid[1:], "via": a.get("via") or []} for a in g.get("allowed") or []],
-                "members": sorted(members, key=lambda m: m["name"].lower())}
+                "members": sorted(members, key=lambda m: natural_key(m["name"]))}
     if gid.startswith("n"):
         network = gid[1:]
         members = [member(s) for s in sides.values()
                    if (s.get("network") or "none") == network and not any(str(x) in groups for x in s["groups"])]
         label = internet_interface_name(network) if network != "none" else "No network"
-        return {"id": gid, "kind": "network", "name": f"{label} (no group)", "members": sorted(members, key=lambda m: m["name"].lower())}
+        return {"id": gid, "kind": "network", "name": f"{label} (no group)", "members": sorted(members, key=lambda m: natural_key(m["name"]))}
     return {"error": f"No group {gid}"}
 
 
@@ -2427,7 +2427,7 @@ def api_site_test_page(test: str = None, mac: str = None):
         current["settling"] = bool(chosen.get("end")) and "results" not in chosen
     device_mac = (current or {}).get("mac") or pick
     devices = sorted(({"mac": str(d.get("mac") or "").upper(), "name": d.get("name") or d.get("mac"), "online": d.get("online"),
-                       "ip": d.get("ip")} for d in state.get("devices") or [] if d.get("mac")), key=lambda d: str(d["name"]).lower())
+                       "ip": d.get("ip")} for d in state.get("devices") or [] if d.get("mac")), key=lambda d: natural_key(d["name"]))
     return {
         "now": now, "device": site_test_device(device_mac) if device_mac else None,
         "groups": site_test_groups(device_mac) if device_mac else [],
@@ -3218,7 +3218,7 @@ def block_why_fixes(why, side, groups, dest):
         fixes.append(allow_fix())
     if kind in ("rule", "firewalla") and rule:
         if on.get("kind") == "all_devices":
-            others = sorted(g["name"] for g in groups.values() if g.get("members") and g["id"] not in (side.get("groups") or []))
+            others = sorted((g["name"] for g in groups.values() if g.get("members") and g["id"] not in (side.get("groups") or [])), key=natural_key)
             fixes.append({"title": f"Leave {on_name} out of {rule_text}",
                           "steps": ["Firewalla can't leave one group out of an All Devices rule. Make the same rule on each other group instead: "
                                     f"{', '.join(others[:12])}{' and more' if len(others) > 12 else ''} "
@@ -3439,9 +3439,9 @@ def api_site_check(macs: str = "", groups: str = "", sites: str = ""):
     sides, gmap = access_sides()
     clients = sorted(({"mac": m, "name": s["name"], "online": s.get("online"),
                        "groups": [gmap[g]["name"] for g in s.get("groups") or [] if g in gmap]}
-                      for m, s in sides.items() if not access_is_gear(s)), key=lambda c: c["name"].lower())
+                      for m, s in sides.items() if not access_is_gear(s)), key=lambda c: natural_key(c["name"]))
     group_list = sorted(({"id": g["id"], "name": g["name"], "members": len(g.get("members") or [])} for g in gmap.values() if g.get("members")),
-                        key=lambda g: g["name"].lower())
+                        key=lambda g: natural_key(g["name"]))
     picked_macs = [m for m in dict.fromkeys(x.strip().upper() for x in str(macs).split(",")) if m in sides]
     picked_groups = [g for g in dict.fromkeys(x.strip() for x in str(groups).split(",")) if g in gmap]
     names = [n for n in dict.fromkeys(site_check_name(x) for x in re.split(r"[\s,]+", str(sites))) if n][:SITE_CHECK_SITES]
@@ -3471,7 +3471,7 @@ def api_site_check(macs: str = "", groups: str = "", sites: str = ""):
             seen_macs += 1
             rows.append({"mac": m, "name": sides[m]["name"], "online": sides[m].get("online"),
                          "cells": [site_check_cell(sides[m], s, rules, reach[s], country[s], now, sides) for s in names]})
-        return sorted(rows, key=lambda r: r["name"].lower())
+        return sorted(rows, key=lambda r: natural_key(r["name"]))
 
     def summary(rows):
         return [{"site": s, **{v: sum(1 for r in rows if r["cells"][i]["verdict"] == v) for v in ("allowed", "blocked", "unclear")},
@@ -4564,7 +4564,7 @@ def api_traffic_hide(payload: dict = Body(default={})):
             outbound_state_save(ob)
             outbound_cache["data"] = None
     return {"ok": True, "hidden": len(st["hidden"]), "rows": len(picks),
-            "groups": sorted({g["name"] for gs in groups_of.values() for g in gs})}
+            "groups": sorted({g["name"] for gs in groups_of.values() for g in gs}, key=natural_key)}
 
 
 # ------------------------------------------------------------
@@ -5368,7 +5368,7 @@ def patterns_ways(group, kind, items):
         # Last step of Replace DAP (D-1161): DAP off on the clients it protects.
         # DAP is switched on per network: the whole network only when every
         # client it protects there is in a group that has its own allow list.
-        clients = sorted(items, key=lambda i: str(i["dest"]).lower())
+        clients = sorted(items, key=lambda i: natural_key(i["dest"]))
         by_net = {}
         for i in clients:
             by_net.setdefault(patterns_network_of(i["mac"]), []).append(i)
@@ -5440,7 +5440,7 @@ def patterns_ways(group, kind, items):
                                     "undo": f"Turn DAP on again on {name} (it learns again).", "watch": {"kind": "dap-off", "device": name, "mac": mac_of[name]}} for name in devices]})
         return ways
     # To Be Blocked.
-    users = sorted({d["name"] for i in items for d in i.get("devices") or []})
+    users = sorted({d["name"] for i in items for d in i.get("devices") or []}, key=natural_key)
     allowing = {}
     for i in items:
         for r in i.get("rules") or []:
@@ -5560,7 +5560,7 @@ def patterns_page(gid, view, st):
     groups = (state.get("groups") or {}).get("groups") or []
     listed = [{"id": k, "name": name, "devices": len(patterns_group(k)["members"]), "pseudo": True} for k, name in PATTERNS_PSEUDO.items()] + sorted(
         ({"id": str(g["id"]), "name": g.get("name") or str(g["id"]), "devices": len(g.get("members") or [])}
-         for g in groups if g.get("members")), key=lambda g: g["name"].lower())
+         for g in groups if g.get("members")), key=lambda g: natural_key(g["name"]))
     group = patterns_group(gid)
     out = {"ok": True, "updated_at": now, "period": {"kind": st["period"].get("kind") or "1y", "start": start, "end": end}, "groups": listed, "view": view,
            "group": None, "rows": [], "days": 0, "recorded_since": None, "replace_groups": patterns_replace_list(st, groups),
@@ -5669,7 +5669,7 @@ def patterns_page(gid, view, st):
     for e in found.values():
         parts = sorted(e["parts"].items(), key=lambda kv: (not kv[1]["live"], -kv[1]["flows"]))   # what lets it through now first
         e["by"] = parts[0][0]
-        on = sorted(e["macs"], key=lambda m: name_of[m].lower())
+        on = sorted(e["macs"], key=lambda m: natural_key(name_of[m]))
         makers = {maker_of[m] for m in on}
         maker = next(iter(makers)) if len(makers) == 1 else ""
         if len(macs) > 1 and len(on) >= PATTERNS_MOST * len(macs):
@@ -5696,13 +5696,13 @@ def patterns_page(gid, view, st):
             "missing": [name_of[m] for m in (macs if level == "group" else by_maker.get(maker, []) if level == "maker" else []) if m not in e["macs"]],
             "flows": e["flows"], "days": len(e["days"]), "first": e["first"], "last": e["last"], "by": e["by"],
             "by_parts": [{"by": b, "clients": len(x["macs"]), "flows": x["flows"], "last": x["last"], "past": not x["live"]} for b, x in parts],
-            "rules": [{"pid": pid if str(pid).isdigit() else None, "text": text} for pid, text in sorted(e["rules"].items(), key=lambda kv: str(kv[0]))],
+            "rules": [{"pid": pid if str(pid).isdigit() else None, "text": text} for pid, text in sorted(e["rules"].items(), key=lambda kv: natural_key(kv[0]))],
             "now_allowed": now_allowed,
             "mark": next(((marked.get(f"{view}|{e['dest']}|{b}") or {}).get("mark") for b, _ in parts if marked.get(f"{view}|{e['dest']}|{b}")), None),
             "retain": e["dest"] in retained,
             "doing": ("allow" if view == "blocked" else "block", e["dest"]) in waiting})
     order = {"group": 0, "maker": 1, "set": 2, "device": 3}
-    result.sort(key=lambda r: (order[r["level"]], r["maker"].lower(), -len(r["devices"]), -r["flows"]))
+    result.sort(key=lambda r: (order[r["level"]], natural_key(r["maker"]), -len(r["devices"]), -r["flows"]))
     out.update(rows=result, days=len(days_seen), makers={k: len(v) for k, v in sorted(by_maker.items())})
     if not group.get("pseudo"):
         out["replace"] = patterns_replace_info(group, macs, name_of, maker_of, rows, first, st, now)
@@ -5785,7 +5785,7 @@ def patterns_dap_knew(gid, gname, macs, name_of, retained):
         # never writes "*." on a shared cloud, but one you put there does let it through, and is pointed out as wide).
         on = patterns_line_covers(d, lines) and (not patterns_whole_domain(d) or patterns_line_covers("x." + d, lines))
         some = not on and (d in lines or any(l.lstrip("*.").endswith("." + d) for l in lines))
-        out.append({"dest": d, "devices": sorted({name_of.get(m) or m for m in ms}, key=str.lower), "list": "on" if on else "some" if some else "none",
+        out.append({"dest": d, "devices": sorted({name_of.get(m) or m for m in ms}, key=natural_key), "list": "on" if on else "some" if some else "none",
                     "adding": d in retained})
     out.sort(key=lambda x: ({"none": 0, "some": 1, "on": 2}[x["list"]], x["dest"]))
     return out
@@ -5852,7 +5852,7 @@ def patterns_tried(gid, rows, macs, retained, st, name_of, lines=()):
         else:
             listed, wild, new = patterns_line_covers(e["dest"], lines), "", e["dest"].lower() not in names
         out.append({"dest": e["dest"], "ip": e["ip"], "address": address, "owner": who.get("owner") or "",
-                    "ports": sorted(e["ports"]), "devices": sorted(({"mac": m, "name": name_of.get(m) or m} for m in e["macs"]), key=lambda d: d["name"].lower()),
+                    "ports": sorted(e["ports"]), "devices": sorted(({"mac": m, "name": name_of.get(m) or m} for m in e["macs"]), key=lambda d: natural_key(d["name"])),
                     "tries": e["tries"], "first": e["first"], "last": e["last"], "new": new, "seen_as": seen_as, "wild": wild,
                     "kept": e["dest"] in keep, "adding": e["dest"] in retained, "listed": listed})
     out.sort(key=lambda r: (r["listed"], r["kept"] or r["adding"], not (r["new"] or r["wild"]), -(r["last"] or 0)))
@@ -5975,7 +5975,7 @@ def patterns_replace_list(st, groups):
     """Every group with its DAP cover and its Replace DAP switch, for the
     page before a group is picked."""
     out = []
-    for g in sorted((g for g in groups if g.get("members")), key=lambda g: str(g.get("name") or "").lower()):
+    for g in sorted((g for g in groups if g.get("members")), key=lambda g: natural_key(g.get("name") or "")):
         macs = [str(m).upper() for m in g["members"]]
         covered, _ = patterns_dap_cover(macs)
         sw = patterns_replace_switch(st, g["id"], covered)
@@ -6005,7 +6005,7 @@ def patterns_dap_networks(st, groups):
                                        "name": (g.get("name") or str(g["id"])) if g else PATTERNS_PSEUDO["none"], "clients": [], "listed": mac in locked})
             e["clients"].append(d.get("name") or mac)
     for n in nets.values():
-        n["groups"] = sorted(({**e, "clients": sorted(e["clients"], key=str.lower)} for e in n["groups"].values()), key=lambda e: (e["listed"], e["name"].lower()))
+        n["groups"] = sorted(({**e, "clients": sorted(e["clients"], key=natural_key)} for e in n["groups"].values()), key=lambda e: (e["listed"], natural_key(e["name"])))
     return [{"network": k, **v, "ready": v["listed"] == v["protected"]} for k, v in sorted(nets.items())]
 
 
@@ -6015,7 +6015,7 @@ def patterns_replace_info(group, macs, name_of, maker_of, rows, first, st, now):
     every outcome)."""
     covered, states = patterns_dap_cover(macs)
     sw = patterns_replace_switch(st, group["id"], covered)
-    names = lambda ms: sorted({name_of[m] for m in ms}, key=str.lower)
+    names = lambda ms: sorted({name_of[m] for m in ms}, key=natural_key)
     info = {"on": sw["on"], "na": sw["na"], "default": sw["default"], "since": sw.get("since"), "stage": patterns_stage(st, group["id"], sw["on"], len(covered)),
             "dap": {"covered": len(covered), "of": len(macs), "names": names(covered), "states": dict(states)}}
     if not sw["on"]:

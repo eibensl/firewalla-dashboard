@@ -34,7 +34,7 @@ from collections import Counter
 
 from fastapi import Body
 
-from core import DATA_DIR, Fields, INTERFACE_METADATA, app, msp, policy_read_json, router_ready, state
+from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, msp, policy_read_json, router_ready, state
 from router import feature_settings, internet_interface_name
 from access import (
     ACCESS_HA_PAIRS, access_is_gear, access_rule_text, access_sides, access_target_list_side, howto_addresses, howto_app, howto_id,
@@ -178,7 +178,7 @@ def list_check_build():
         for ip in howto_addresses(s)[0] + list(s.get("ips") or []):
             owner.setdefault(ip, s)
     items = []
-    for tid, tl in sorted(msp["lists"].items(), key=lambda x: str(x[1].get("name") or "").lower()):
+    for tid, tl in sorted(msp["lists"].items(), key=lambda x: natural_key(x[1].get("name") or "")):
         name = tl.get("name") or tid
         users = [r for r in rules if access_target_list_side(r) and str((r.get(access_target_list_side(r)) or {}).get("id")) == str(tid)]
         used_by = [f"#{r.get('pid')} {r.get('action')} On {(r.get('applies_on') or {}).get('name') or ''}".strip() for r in users]
@@ -232,7 +232,7 @@ def list_check_build():
             s = owner.get(ip)
             if s:
                 covered.setdefault(s["mac"], []).append(ending)
-        for gid, g in sorted(groups.items(), key=lambda x: str(x[1].get("name") or "")):
+        for gid, g in sorted(groups.items(), key=lambda x: natural_key(x[1].get("name"))):
             members = [m for m in g.get("members") or [] if m in sides and not access_is_gear(sides[m])]
             inside = [m for m in members if m in covered]
             if len(inside) < 2 or len(inside) * 2 < len(members):
@@ -413,7 +413,7 @@ def api_target_lists_page():
     for item in (state.get("list_check") or {}).get("items") or []:
         findings.setdefault(item["list"], []).append({"kind": item["kind"], "text": item["text"], "declined": bool(item.get("declined"))})
     lists, lines = [], []
-    for tid, tl in sorted(msp["lists"].items(), key=lambda t: str(t[1].get("name") or "").lower()):
+    for tid, tl in sorted(msp["lists"].items(), key=lambda t: natural_key(t[1].get("name") or "")):
         name = tl.get("name") or tid
         users = [r for r in rules if access_target_list_side(r) and str((r.get(access_target_list_side(r)) or {}).get("id")) == str(tid)]
         used_by = [{"pid": str(r.get("pid")), "action": r.get("action"), "direction": r.get("direction"),
