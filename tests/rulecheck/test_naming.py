@@ -23,8 +23,9 @@ groups = {str(i): {"name": n} for i, n in enumerate(
     ["G01 Guests", "G02 NAS .5", "G09 Cameras .10", "G24 Air Conditioners .20", "G29 NAS Recovery .5", "Quarantine"])}
 check("next G number", access.howto_group_number(groups), "G30 ")
 check("Quarantine and unnumbered groups don't stop it", access.howto_group_number({**groups, "x": {"name": "Kids"}}), "G30 ")
-check("mostly unnumbered: no number", access.howto_group_number({"1": {"name": "Kids"}, "2": {"name": "TVs"}, "3": {"name": "G01 Guests"}}), "")
-check("no groups: no number", access.howto_group_number({}), "")
+# D-1237 (2 Dec 2026): a new group is always numbered, even when most of yours aren't.
+check("mostly unnumbered: still numbered", access.howto_group_number({"1": {"name": "Kids"}, "2": {"name": "TVs"}, "3": {"name": "G01 Guests"}}), "G02 ")
+check("no groups: G01", access.howto_group_number({}), "G01 ")
 check("group name with number and network", access.howto_fit([access.howto_short_name("Air Conditioner 2 .20") + " .20"], prefix="G30 "),
       "G30 Air Conditioner 2 .20")
 check("long name fits in 32", len(access.howto_fit([access.howto_short_name("A Very Long Client Name For Testing Fit") + " .20"], prefix="G30 ")) <= 32, True)
