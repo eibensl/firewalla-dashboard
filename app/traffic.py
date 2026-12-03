@@ -42,7 +42,7 @@ from status import (
 from access import (
     access_covers, access_is_gear, access_local_rules, access_paused, access_peer_sides, access_rule_level, access_rule_port_covers,
     access_rule_text, access_sides, howto_app, howto_fit, howto_group_list_prefix, howto_list_number,
-    howto_reserved, howto_seen, howto_short_name, howto_list_owners_map, howto_list_owner, howto_owned_lists,
+    howto_reserved, howto_seen, howto_short_name, howto_unnumbered, howto_list_owners_map, howto_list_owner, howto_owned_lists,
 )
 from connections import connections_details, connections_guess, details_load
 from policy import (
@@ -816,7 +816,7 @@ def internet_page_build(now=None):
         wans.append({
             "key": name, "name": w.get("provider") or name, "uuid": w.get("uuid"), "role": w.get("role"),
             "active": bool(w.get("in_use") or w.get("active")), "ready": w.get("ready"), "public_ip": w.get("public_ip"),
-            "link_mbps": link.get(name), "rx_mbps": r.get("rx_mbps"), "tx_mbps": r.get("tx_mbps"),
+            "link_mbps": link.get(w.get("port") or name), "rx_mbps": r.get("rx_mbps"), "tx_mbps": r.get("tx_mbps"),
             "plan": {"down": w.get("configured_download_mbps"), "up": w.get("configured_upload_mbps")},
             "month": {"down": w.get("monthly_download_bytes"), "up": w.get("monthly_upload_bytes"),
                       "since": w.get("monthly_begin_ts")},
@@ -5253,14 +5253,16 @@ def patterns_list_name(gname, tail, gid=None):
         if pre and name.startswith(pre) and name.endswith(" " + tail):
             return name
     if pre:
-        return howto_fit([howto_short_name(gname)], tail=tail, prefix=pre)
+        # Its network ending is kept when the name fits (owner, 2 Dec 2026,
+        # D-1240: "T20 Amazon .20 Allow List"; howto_fit drops it when it doesn't).
+        return howto_fit([howto_unnumbered(gname)], tail=tail, prefix=pre)
     with patterns_names_lock:
         try:
             given = policy_read_json(PATTERNS_NAMES_FILE) or {}
         except StateFileError:
             given = {}
         mine = given.get(base)
-        number = lambda n: (re.match(r"^([A-Za-z]{1,2}\d{2,3})\s", n) or [None, None])[1]
+        number = lambda n: (re.match(r"^([A-Za-z]{1,2}\d{1,4})\s", n) or [None, None])[1]
         clash = mine and any(number(n) == number(mine) and howto_short_name(n) != base for n in lists)
         if mine and not clash:
             return mine
@@ -5280,8 +5282,9 @@ def patterns_list_name(gname, tail, gid=None):
 def patterns_list_way(group, action, lname, wid, lines, rname=None, left_out=()):
     """A way through one target list of the group's (made, or its missing
     lines added) and that list's rule on the group: {id, list, steps, exists}.
-    The list is T-numbered; the rule keeps the group's name, "G14 TP-Link .20
-    Allow List" (owner, 28 Nov 2026: rules start with their group's G number)."""
+    The list is T-numbered; the rule keeps the group's name (owner, 28 Nov
+    2026: rules start with their group's G number), and an Allow List's rule
+    ends in "Allowed", "G20 Amazon .20 Allowed" (owner, 2 Dec 2026, D-1240)."""
     gid, gname = str(group["id"]), group.get("name") or str(group["id"])
     rname = rname or lname
     on = f"FWG Pro (Router) + {gname}"
@@ -5337,7 +5340,8 @@ def patterns_ways(group, kind, items):
     sites = f"{n} site{'s' if n != 1 else ''}"
     lines, left_out = patterns_list_split(sorted({i["dest"] for i in items}), group.get("members") or [], wide=kind != "block")
     rules = (state.get("policy_rules") or {}).get("rules") or []
-    list_way = lambda action, tail, wid: patterns_list_way(group, action, patterns_list_name(gname, tail, gid), wid, lines, howto_fit([gname], tail=tail), left_out)
+    list_way = lambda action, tail, wid: patterns_list_way(group, action, patterns_list_name(gname, tail, gid), wid, lines,
+                                                         howto_fit([gname], tail="Allowed" if tail == "Allow List" else tail), left_out)
 
     ways = []
     if kind == "lockdown":

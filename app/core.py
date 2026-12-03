@@ -80,8 +80,87 @@ def router_system():
         response = requests.get(SYSTEM_URL, timeout=15, hooks=router_read_hook("host/system"))
         response.raise_for_status()
         data = response.json()
+        name_user_groups(data)
         router_system_cache.update(at=time.time(), data=data)
         return data, router_system_cache["at"]
+
+
+# A User (Firewalla app / MSP: Groups & Users) is kept by the router in
+# userTags, apart from the groups in tags. For each User the router also
+# makes a group in tags that holds the User's clients, and names that group
+# with a random ID (seen 2 Dec 2026: group 89 named 96DD3DCF-FEA9-...), so
+# every page showed the ID where the User's name belongs. Here, where the
+# router's data arrives, such a group gets the User's name and a "user" mark
+# ({"id", "name"}), so everything that reads tags has it.
+USER_GROUP_NAME = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
+USER_SAMPLE_FILE = os.path.join(DATA_DIR, "user_tags_sample.json")
+USER_SAMPLE_HIDE = re.compile(r"pass|psk|secret|key|token|mail|avatar|credential", re.I)
+user_sample_last = {"text": None}
+
+
+def name_user_groups(data):
+    users = data.get("userTags") if isinstance(data, dict) else None
+    groups = data.get("tags") if isinstance(data, dict) else None
+    if not isinstance(users, dict) or not users or not isinstance(groups, dict):
+        return
+    hosts = [h for h in data.get("hosts") or [] if isinstance(h, dict)]
+
+    def ids(host, key):
+        return {str(t) for t in host.get(key) or (host.get("policy") or {}).get(key) or []}
+
+    for key, user in users.items():
+        if not isinstance(user, dict):
+            continue
+        uid, name = str(user.get("uid") or key), str(user.get("name") or "").strip()
+        if not name:
+            continue
+        # The User's own pointer to its group; without one, the randomly
+        # named group its clients are in.
+        own = {str(user.get(k)) for k in ("affiliatedTag", "affiliatedTagId") if user.get(k) not in (None, "")}
+        if not own & set(map(str, groups)):
+            own = {g for h in hosts if uid in ids(h, "userTags") for g in ids(h, "tags")}
+            own = {g for g in own if USER_GROUP_NAME.match(str((groups.get(g) or {}).get("name") or ""))}
+        for gid in own:
+            group = groups.get(gid) if isinstance(groups.get(gid), dict) else None
+            if group is not None:
+                group["name"] = name
+                group["user"] = {"id": uid, "name": name}
+    user_sample_save(data, users, groups, hosts)
+
+
+def user_sample_save(data, users, groups, hosts):
+    """Keeps what the router says about Users in /data/user_tags_sample.json,
+    to see which fields exist (2 Dec 2026: the owner has no Users of his own,
+    so the Users table is built from this). Passwords, keys, e-mail addresses
+    and pictures are left out; written only when something changed."""
+    def clean(value, key=""):
+        if USER_SAMPLE_HIDE.search(str(key)):
+            return "(left out)"
+        if isinstance(value, dict):
+            return {str(k): clean(v, k) for k, v in value.items()}
+        if isinstance(value, list):
+            return [clean(v, key) for v in value[:40]]
+        return value[:200] if isinstance(value, str) else value
+
+    try:
+        sample = {
+            "userTags": clean(users),
+            "user_groups": clean({g: v for g, v in groups.items() if isinstance(v, dict) and v.get("user")}),
+            "hosts": [{"mac": h.get("mac"), "tags": h.get("tags"), "userTags": h.get("userTags"),
+                       "policy_tags": (h.get("policy") or {}).get("tags"), "policy_userTags": (h.get("policy") or {}).get("userTags")}
+                      for h in hosts if h.get("userTags") or (h.get("policy") or {}).get("userTags")][:40],
+            "rules": clean([r for r in data.get("policyRules") or [] if isinstance(r, dict) and "usertag" in json.dumps(r).lower()][:20]),
+        }
+        text = json.dumps(sample, indent=2, sort_keys=True, default=str)
+        if text == user_sample_last["text"]:
+            return
+        temporary = USER_SAMPLE_FILE + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(temporary, USER_SAMPLE_FILE)
+        user_sample_last["text"] = text
+    except (OSError, TypeError, ValueError) as exc:
+        print("User sample save error:", exc)
 
 STATIONS_URL = f"{FWAPC_BASE_URL}/status/station"
 APS_URL = f"{FWAPC_BASE_URL}/status/ap"
@@ -174,6 +253,29 @@ def replace_contents(shared, new):
         del shared[key]
 
 
+def interface_ports(families, name, seen=()):
+    """The router's own sockets an interface runs over (Network Manager's
+    port icons; a WAN's cable): a physical port is itself; a VLAN or a PPPoE
+    connection its parent; a bridge its members, followed down to the
+    sockets. families = networkConfig.interface."""
+    if isinstance(families.get("phy"), dict) and name in families["phy"]:
+        return {name}
+    for family in families.values():
+        config = family.get(name) if isinstance(family, dict) else None
+        if isinstance(config, dict):
+            under = config.get("intf")
+            under = under if isinstance(under, list) else [under] if isinstance(under, str) else []
+            return {port for member in under if member not in seen for port in interface_ports(families, member, seen + (name,))}
+    return set()
+
+
+def wan_ports():
+    """The router sockets its internet connections run over: a WAN's own
+    port, or the port under a PPPoE or VLAN connection (2 Dec 2026, D-1242:
+    the router calls such a port a LAN port, so it was asked about as one)."""
+    return {w["port"] for w in ((state.get("internet") or {}).get("wans") or {}).values() if w.get("port")}
+
+
 def update_interface_metadata(system_data):
     """Rebuild INTERFACE_METADATA from networkConfig.interface: each family
     (phy, bridge, vlan, wireguard, ...) maps interface names to a config
@@ -185,21 +287,7 @@ def update_interface_metadata(system_data):
     for name, config in (families.get("vlan") or {}).items():
         if isinstance(config, dict) and config.get("vid") is not None:
             vlan_ids[name] = config.get("vid")
-    # The router's own sockets a network runs over (Network Manager's port
-    # icons): a physical port is itself; a VLAN its parent; a bridge its
-    # members, followed down to the sockets.
-    physical = set(families.get("phy") or {}) if isinstance(families.get("phy"), dict) else set()
-
-    def ports_of(name, seen=()):
-        if name in physical:
-            return {name}
-        for family in families.values():
-            config = family.get(name) if isinstance(family, dict) else None
-            if isinstance(config, dict):
-                under = config.get("intf")
-                under = under if isinstance(under, list) else [under] if isinstance(under, str) else []
-                return {port for member in under if member not in seen for port in ports_of(member, seen + (name,))}
-        return set()
+    ports_of = lambda name: interface_ports(families, name)
 
     # A network's own settings (Network Manager's detail pop-up, 20 Nov
     # 2026), from where the router keeps each: the interface itself (its

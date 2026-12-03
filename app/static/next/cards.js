@@ -288,8 +288,17 @@
         wanInterfaces(data) {
             return (data.interfaces || []).filter(i => i.network_type === "wan");
         },
+        // A router port by its name, or by the name of the internet connection
+        // that runs over it (PPPoE's pppoe0 over eth0, D-1242).
         port(data, name) {
-            return (data.ports || []).find(p => p.name === name) || {};
+            const socket = (data.internet?.wans || {})[name]?.port || name;
+            return (data.ports || []).find(p => p.name === socket) || {};
+        },
+        // The router's LAN ports: not one an internet connection runs over
+        // (the router calls the port under a PPPoE connection a LAN port).
+        lanPorts(data) {
+            const wan = new Set(Object.values(data.internet?.wans || {}).map(w => w.port).filter(Boolean));
+            return (data.ports || []).filter(p => p.role === "lan" && !wan.has(p.name));
         },
         iface(data, name) {
             return (data.interfaces || []).find(i => i.name === name) || {};
@@ -1668,7 +1677,7 @@
         const apByName = new Map(aps.map(([id, a]) => [a.name, id]));
         const links = [];
         let hit = null;
-        const lanUp = (data.ports || []).filter(p => p.role === "lan" && Number(p.carrier) === 1);
+        const lanUp = D.lanPorts(data).filter(p => Number(p.carrier) === 1);
         let lanIndex = 0;
         const pairs = new Map();
         switches.forEach(([id, s]) => Object.values(s.ports || {}).forEach(p => {
@@ -1817,7 +1826,7 @@
         type: "router-device",
         render(data) {
             const m = data.router_metrics || {};
-            const lan = (data.ports || []).filter(p => p.role === "lan");
+            const lan = D.lanPorts(data);
             const lanRx = lan.reduce((n, p) => n + (F.num(p.rx_mbps) || 0), 0), lanTx = lan.reduce((n, p) => n + (F.num(p.tx_mbps) || 0), 0);
             return {
                 html: `${routerArt(data)}
@@ -2863,7 +2872,7 @@
         // "devices" keeps its id so links and bookmarks (#devices) still work.
         { id: "devices", label: "Clients", icon: "monitor", view: "devices", subtitle: "How many clients are online, wired and on Wi-Fi · what is new and what went offline" },
         { id: "rules", label: "Rules", icon: "ruler", view: "rules", subtitle: "Every Firewalla rule · what each does, how often it is used, Firewalla's own protections · read only" },
-        { id: "groups", label: "Groups", icon: "user-group", view: "groups", subtitle: "Your Firewalla groups · who is in each, what applies to them, which rule wins · read only" },
+        { id: "groups", label: "Groups & Users", icon: "user-group", view: "groups", subtitle: "Your Firewalla groups and Users · who is in each, what applies to them, which rule wins · read only" },
         { id: "targetlists", label: "Target Lists", icon: "list-lines", view: "targetlists", subtitle: "Every one of your target lists and every line: its address, ports, the client that has it, and the rules it feeds · read only" },
         // Network Assessment (owner, 25 Nov 2026, D-1072): part 1, Learn: where every client connects and how far Firewalla can enforce rules for it.
         { id: "assessment", label: "Network Assessment", icon: "net-search", view: "assessment", subtitle: "Where every client connects and how far Firewalla can enforce rules for it · questions about what the dashboard can't see · read only" },

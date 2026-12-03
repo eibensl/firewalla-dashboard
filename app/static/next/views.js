@@ -4963,6 +4963,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
 
     // A read-only check box (the Groups table's VqLAN and Isolation columns).
     const grTick = (on, what) => `<span class="gr-box${on ? " on" : ""}" title="${what} is ${on ? "on" : "off"}">${on ? "✓" : ""}</span>`;
+    // A tag in front of a group, a person in front of a User (owner, 2 Dec
+    // 2026, D-1241: Users are on this page too; Firewalla keeps a User's
+    // clients and rules as a group of its own, so the rest is the same).
+    const grIcon = user => `<svg class="gr-ico${user ? " gr-ico-user" : ""}" viewBox="0 0 24 24" role="img" aria-label="${user ? "User" : "Group"}" data-tip="${user ? "A User" : "A group"}">${user
+        ? '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>'
+        : '<path d="M3.5 3.5h8l9 9-8 8-9-9z"/><circle cx="8" cy="8" r="1.4"/>'}</svg>`;
     views.groups = {
         source: () => "/api/rules-page",
         every: 300,
@@ -5030,7 +5036,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 // Rules and Notes columns removed (owner, 16 Nov 2026): a
                 // contradiction keeps a ⚠ by the group's name.
                 const contraMarks = a.contra.map(c => ` <a href="#" class="gr-warn" data-view-action="gr-why" data-value="${F.esc(`${a.g.id}|contra|${c.id}`)}" title="Two of its rules contradict each other">⚠</a>`).join("");
-                return `<tr class="${open ? "gr-open" : ""}"><td>${F.go(open ? "▾" : "▸", F.target("groups", { ...filter, g: open ? undefined : a.g.id, ih: undefined }), "gr-tog")} <a href="#" data-group="g${F.esc(a.g.id)}" data-hover-name="${F.esc(a.g.name)}">${F.esc(a.g.name)}</a>${contraMarks}</td>
+                return `<tr class="${open ? "gr-open" : ""}"><td>${F.go(open ? "▾" : "▸", F.target("groups", { ...filter, g: open ? undefined : a.g.id, ih: undefined }), "gr-tog")} ${grIcon(a.g.user)}<a href="#" data-group="g${F.esc(a.g.id)}" data-hover-name="${F.esc(a.g.name)}">${F.esc(a.g.name)}</a>${contraMarks}</td>
                     <td data-sort="${a.members.length}" title="${online} online of ${a.members.length} members">${online} / ${a.members.length}</td>
                     <td class="gr-tick" data-sort="${a.g.vqlan ? 1 : 0}">${grTick(a.g.vqlan, "VqLAN")}</td>
                     <td class="gr-tick" data-sort="${a.g.isolation ? 1 : 0}">${grTick(a.g.isolation, "Device Isolation")}</td>
@@ -5052,8 +5058,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <td class="gr-talk"${pin} data-sort="-1">${(() => { const a = alone.find(x => x.members[0] === String(d.mac).toUpperCase()); const talk = a && reach ? reach[a.g.id] || [] : null; return a ? grChips(a, talk, gName) : `<span class="small muted">Working it out…</span>`; })()}</td></tr>`).join("");
             return `<div class="status-view groups-view">
                 <section class="st-verdict ${contra ? "warn" : "info"}"><div class="st-verdict-main">
-                    <div class="st-headline">Groups</div>
-                    <div class="st-summary">Who is in each, what applies to them and which rule wins · ${withSome} with by-client rules · read only: change groups in the Firewalla app</div></div></section>
+                    <div class="st-headline">Groups & Users</div>
+                    <div class="st-summary">Who is in each, what applies to them and which rule wins · ${withSome} with by-client rules · read only: change groups and Users in the Firewalla app</div></div></section>
                 ${(() => {
                     const devs = clients.length, grouped = devs - outside.length;
                     const vq = groups.filter(g => g.vqlan).length, iso = groups.filter(g => g.isolation).length;
@@ -5065,8 +5071,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         ${F.ring("Groups With Rule Contradictions", contra, contra ? 1 : 0, contra ? "warn" : "good", "", contra ? "rules that disagree: see ⚠" : "none")}
                     </div>`;
                 })()}
-                <section class="st-box"><div class="st-head"><h2>Groups</h2><span class="small muted">▸ shows a group's rules · hover a Can Talk To group for its clients, click to pin</span></div>
-                    <div class="cl-scroll" data-keep-scroll="gr-table" data-fit-screen="24"><table class="cl-table gr-table"><thead><tr><th>Group</th><th title="Members online / members in the group">Count</th><th class="gr-tick"><span>VqLAN</span></th><th class="gr-tick"><span>Isolation</span></th><th class="gr-talk">Can Talk To</th></tr></thead><tbody>${clientRows}${rows}</tbody></table></div>
+                <section class="st-box"><div class="st-head"><h2>Groups & Users</h2><span class="small muted">${grIcon(false)}a group · ${grIcon(true)}a User · ▸ shows its rules · hover a Can Talk To group for its clients, click to pin</span></div>
+                    <div class="cl-scroll" data-keep-scroll="gr-table" data-fit-screen="24"><table class="cl-table gr-table"><thead><tr><th>Group / User</th><th title="Members online / members in the group">Count</th><th class="gr-tick"><span>VqLAN</span></th><th class="gr-tick"><span>Isolation</span></th><th class="gr-talk">Can Talk To</th></tr></thead><tbody>${clientRows}${rows}</tbody></table></div>
                     <div class="small muted">Can Talk To: the full ${F.go("Show Me How", "howto")} check for every pair of clients (rules, VqLAN, Isolation, Allowed Devices) · <span class="good">✓</span> every client, both ways · <span class="warn">◐</span> some, or one way only · its own group first (<span class="bad">✕</span> = members can't reach each other) · <span class="bad">≠</span> recorded traffic disagrees.</div></section>
             </div>`;
         }

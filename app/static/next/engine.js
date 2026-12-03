@@ -2190,7 +2190,7 @@
             </div>` : `<div class="small muted">Clients in no Firewalla group are shown under their network.</div>`;
         body.innerHTML = `<div class="rule-summary"><span class="muted">${g.members.length} client${g.members.length === 1 ? "" : "s"}</span></div>
             ${members}${settings}
-            ${g.kind === "group" ? `<div class="small muted">${F.go("Open on Groups", F.target("groups", { g: String(g.id).replace(/^g/, "") }))} · change groups in the Firewalla app: the dashboard only reads.</div>` : ""}`;
+            ${g.kind === "group" ? `<div class="small muted">${F.go("Open on Groups & Users", F.target("groups", { g: String(g.id).replace(/^g/, "") }))} · change groups in the Firewalla app: the dashboard only reads.</div>` : ""}`;
     }
 
     // The rule popup: what a rule does, both its sides with the devices

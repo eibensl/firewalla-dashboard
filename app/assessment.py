@@ -51,7 +51,7 @@ import time
 from fastapi import Body
 from fastapi.responses import FileResponse, Response
 
-from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, state
+from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, state, wan_ports
 from flows import local_history_fetch
 from router import access_device_protect, feature_settings
 
@@ -253,7 +253,8 @@ def assessment_build(st):
                     if p.get("link_up") and {up(m) for m in p.get("connected_macs") or []} & rmacs
                     and not {up(m) for m in p.get("connected_macs") or []} & other_gear)
     to_router += sum(1 for a in aps.values() if a.get("uplink_type") == "router")
-    lan_up = [p["name"] for p in state.get("ports") or [] if p.get("role") == "lan" and p.get("carrier")]
+    # (not a port an internet connection runs over: the router calls the port under PPPoE a LAN port, D-1242)
+    lan_up = [p["name"] for p in state.get("ports") or [] if p.get("role") == "lan" and p.get("carrier") and p["name"] not in wan_ports()]
     for name in lan_up[to_router:] if len(lan_up) > to_router else []:
         choice = ask(f"router-port|{name}", "router_port", f"What Is Plugged Into Router {gold_pro_port(name)}?",
             "This router port has a link, but no Firewalla switch or AP is found on it.")

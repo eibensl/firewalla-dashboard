@@ -2240,34 +2240,42 @@ def howto_list_name(units, dsts, words):
     return howto_fit([b], tail=words)
 
 
+def howto_unnumbered(name):
+    """A name without the number in front: "G20 ", "T120 ", "U20 ", "UT20 "."""
+    return re.sub(r"^[A-Za-z]{1,2}\d{1,4}\s+", "", str(name or "").strip())
+
+
 def howto_short_name(name):
     """A group's or client's name as it goes into a list's name: without a
     number in front ("G03 ") and its network at the end (" .6"), the way the
     owner names his own lists ("T08 NAS PC B")."""
     text = str(name or "").strip()
-    return re.sub(r"\s+\.\d+(\.\d+)*$", "", re.sub(r"^[A-Za-z]\d{1,4}\s+", "", text)).strip() or text
+    return re.sub(r"\s+\.\d+(\.\d+)*$", "", howto_unnumbered(text)).strip() or text
 
 
-def howto_list_rule_name(on_name, list_name):
+def howto_list_rule_name(on_name, list_name, both=False):
     """The name of a list's rule, the owner's way (28 Nov 2026: rules start
-    with what they are on, "G03 PC Stacy to NAS"; two made from Show Me How
-    were named after their list, "T11 NAS Recover PC Julie"): what it is on,
-    then "to" and what the list holds, "G04 PC Julie .6 to NAS Recover"."""
-    what = re.sub(r"^[A-Za-z]{1,2}\d{2,3}\s+", "", str(list_name or "")).strip()
+    with what they are on, "G03 PC A to NAS"; two made from Show Me How
+    were named after their list, "T11 NAS Recover PC B"): what it is on,
+    then "to" and what the list holds, "G04 PC B .6 to NAS Recover". A
+    rule for both directions says "To - From" (owner, 2 Dec 2026, D-1240:
+    "Quarantine To - From All LANs")."""
+    what = howto_unnumbered(list_name)
     who = howto_short_name(on_name).split()
     for k in range(len(who), 0, -1):   # the list's name ends with whose it is: left out
         tail = " ".join(who[:k])
         if what.endswith(" " + tail):
             what = what[: -len(tail) - 1].strip()
             break
-    return howto_fit([on_name], tail=f"to {what}" if what else "")
+    return howto_fit([on_name], tail=f"{'To - From' if both else 'to'} {what}" if what else "")
 
 
 def howto_group_list_prefix(name):
     """"T14 " for a group named "G14 …" (owner, 28 Nov 2026: a list for a
-    group carries its group's number, T## = G##); "" otherwise."""
-    m = re.match(r"^[Gg](\d{1,4})\b", str(name or ""))
-    return f"T{m.group(1)} " if m else ""
+    group carries its group's number, T## = G##) and "UT20 " for a User named
+    "U20 ..." (owner, 2 Dec 2026, D-1240); "" otherwise."""
+    m = re.match(r"^([GgUu])(\d{1,4})\b", str(name or ""))
+    return f"{'T' if m.group(1) in 'Gg' else 'UT'}{m.group(2)} " if m else ""
 
 
 def howto_unit_list_prefix(unit, groups=None):
@@ -2287,12 +2295,14 @@ def howto_next_number(taken=(), groups=None):
     """The next free number for something the dashboard asks you to make
     (owner, 2 Dec 2026, D-1237: a new group, its target list and its rules
     share one number, G## for the group and its rules, T## for the list):
-    one past the highest G or T number in your groups, your lists and the
-    names already given in this plan, so it is free for both."""
+    the next ten past the highest G or T number in your groups, your lists
+    and the names already given in this plan, so it is free for both (owner,
+    2 Dec 2026, D-1240: numbers go in tens, G270 after G260, which leaves
+    room to put one in between; it was one past the highest)."""
     names = [str(tl.get("name") or "") for tl in msp["lists"].values()]
     names += [str(g.get("name") or "") for g in (groups if groups is not None else howto_groups_by_id()).values()]
     marks = [int(m.group(1)) for m in (re.match(r"^[GgTt](\d{1,4})\s", n) for n in names + list(taken)) if m]
-    return max(marks, default=0) + 1
+    return (max(marks, default=0) // 10 + 1) * 10
 
 
 def howto_list_number(taken=()):
@@ -2959,11 +2969,11 @@ def howto_own_group_fix(act, srcs, today, groups, sides, suffix, port, lines=(),
     deciding = set(decided)
     gname = g.get("name") or str(gid)
     # The new group gets the next G number and its lists the same T number
-    # (owner, 28 Nov 2026: T## = G##; it was "G03 PC Stacy .6 - …", a second G03).
+    # (owner, 28 Nov 2026: T## = G##; it was "G03 PC A .6 - …", a second G03).
     gnum = howto_group_number(groups)
     new_name = howto_fit([howto_short_name(gname), srcs[0]["name"] if len(srcs) == 1 else f"{len(srcs)} clients"], joiner=" - ", prefix=gnum)
     tpre = howto_group_list_prefix(new_name)
-    unnumbered = lambda n: re.sub(r"^[A-Za-z]{1,2}\d{2,3}\s+", "", str(n or ""))
+    unnumbered = howto_unnumbered
     given = set()   # the lists this plan names: two copies of "T03 Cams" and "T07 Cams" would both be "T31 Cams - …"
 
     def unique(n):
@@ -3247,7 +3257,7 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
                 "undo": f"Delete the list \"{name}\" (after its rule).",
                 "watch": {"kind": "list", "name": name, "lines": lines, "at": time.time()}})
         taken.append(name)
-        rn = howto_list_rule_name(u["name"], name)
+        rn = howto_list_rule_name(u["name"], name, direction != "outbound")
         steps.append({"title": f"Create the rule \"{rn}\": {rule_action.title()} Target List {name} On {u['name']}", "msp": {"path": ["Rules", "Create Rule"], "fields": [
             ["Name", rn, rn], ["Action", rule_action.title(), None], ["Matching", f"Target List › {name}", None],
             ["On", f"FWG Pro (Router) + {u['name']}", None],
@@ -3276,14 +3286,16 @@ def howto_fixes(act, units, srcs, dsts, dst_picked, pairs, today, rules, groups,
     # Traffic to <network>, covers every device on it, now and later.
     if nets and len(nets) == len(dst_picked):
         steps, add = [], []
+        # "To - From" when the rule is for both directions (owner, 2 Dec 2026, D-1240).
+        net_rule_name = lambda u, n: f"{u['name']} {'to' if direction == 'outbound' else 'To - From'} {n['name']}"[:60]
         for i, u in enumerate(units):
             for j, n in enumerate(nets):
                 nid = n["ref"].partition(":")[2]
                 steps.append({"title": f"Create the rule On {u['name']}: {rule_action.title()} traffic to {n['name']}", "msp": {"path": ["Rules", "Create Rule"], "fields": [
-                    ["Name", f"{u['name']} to {n['name']}"[:60], f"{u['name']} to {n['name']}"[:60]], ["Action", rule_action.title(), None],
+                    ["Name", net_rule_name(u, n), net_rule_name(u, n)], ["Action", rule_action.title(), None],
                     ["Matching", f"Local Network › Traffic to {n['name']}", None], ["On", f"FWG Pro (Router) + {u['name']}", None],
                     ["Direction", "Outbound only" if direction == "outbound" else "Bi-directional", None], ["Schedule", "Always", None]]},
-                    "app": howto_app("rule", name=f"{u['name']} to {n['name']}"[:60], action=rule_action,
+                    "app": howto_app("rule", name=net_rule_name(u, n), action=rule_action,
                                      matching_path=f"Set a target › Local Network › {n['name']} › Traffic to {n['name']}",
                                      matching_label=f"Traffic to {n['name']}", matching_value="", target=f"Network {n['name']}",
                                      on_kind=u["kind"], on=u["name"], direction=direction, line=""),

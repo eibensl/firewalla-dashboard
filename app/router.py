@@ -14,7 +14,7 @@ from core import (
     AWG_PEER_ACTIVE_RATE_MBPS, AWG_PEER_ONLINE_SECONDS, DEFAULT_OFFLINE_IDLE_SECONDS,
     DEVICE_FLOW_RATE_STALE_SECONDS, HOSTS_URL, INTERFACE_METADATA, ROUTER_POLL_SECONDS, router_read_hook, router_system,
     VPN_DISCOVERY_POLL_SECONDS, awg_peer_rate_state, device_flow_counter_state, router_ips,
-    replace_contents, router_macs, safe_number, state, update_interface_metadata,
+    replace_contents, router_macs, safe_number, state, update_interface_metadata, interface_ports,
     StateFileError, policy_read_json,
 )
 
@@ -1620,8 +1620,10 @@ def publish_groups(system_data, now):
             "members": members.get(gid, []),
             "allowed": allowed,
             "rules": rule_count,
+            # A User's own group (core.name_user_groups): named as the User.
+            "user": bool(raw.get("user")),
         })
-    groups.sort(key=lambda g: (g["id"] != "1", natural_key(g["name"])))  # Quarantine first
+    groups.sort(key=lambda g: (g["id"] != "1", g["user"], natural_key(g["name"])))  # Quarantine first, Users last
     state["groups"] = {"groups": groups, "updated_at": now}
 
 
@@ -2376,21 +2378,33 @@ def refresh_hosts():
 
             internet_wans = {}
 
-            # The ports the router has set up as WANs (owner, 21 Nov 2026:
-            # a second router, the cabin's Gold Plus, may have one WAN, or
-            # its eth1 may be a LAN). Before then eth0 and eth1 were always
-            # taken as the two WANs; that stays only if the router's
-            # settings name no WAN at all.
-            wan_interfaces = sorted(
-                name for name, config in phy_interfaces.items()
+            # The connections the router has set up as WANs (owner, 21 Nov
+            # 2026: a second router, the cabin's Gold Plus, may have one WAN,
+            # or its eth1 may be a LAN). A WAN is a port, or a connection
+            # over a port: PPPoE (pppoe0 over eth0) or a VLAN (2 Dec 2026,
+            # D-1242: only ports were looked at, so a router on PPPoE had
+            # no WAN here; eth0 and eth1 were then assumed, the router's
+            # tests are kept under pppoe0, and the internet read as down).
+            # eth0 and eth1 are assumed only if the router's settings name
+            # no WAN at all.
+            interface_families = (system_data.get("networkConfig") or {}).get("interface") or {}
+            wan_configs = {
+                name: config
+                for family in interface_families.values() if isinstance(family, dict)
+                for name, config in family.items()
                 if isinstance(config, dict) and (config.get("meta") or {}).get("type") == "wan"
-            ) or ["eth0", "eth1"]
+            } or {name: phy_interfaces.get(name) or {} for name in ("eth0", "eth1")}
 
-            for interface_name in wan_interfaces:
-                interface_config = (
-                    phy_interfaces.get(interface_name)
-                    or {}
-                )
+            for interface_name in sorted(wan_configs):
+                interface_config = wan_configs[interface_name]
+
+                # The router socket it runs over: itself for a plain port.
+                # What the router keeps by interface is looked up under the
+                # WAN's own name, then under its port's.
+                wan_port = next(iter(sorted(interface_ports(interface_families, interface_name))), None) \
+                    or (interface_name if interface_name in phy_interfaces else None)
+                by_name = lambda records: (records.get(interface_name) or (records.get(wan_port) if wan_port else None)
+                                           if isinstance(records, dict) else None)
 
                 meta = (
                     interface_config.get("meta")
@@ -2410,8 +2424,8 @@ def refresh_hosts():
                 # Fall back to WAN-state UUID if networkConfig
                 # does not expose it at the expected level.
                 status_record = (
-                    detailed_wan_status.get(interface_name)
-                    or wan_status.get(interface_name)
+                    by_name(detailed_wan_status)
+                    or by_name(wan_status)
                     or {}
                 )
 
@@ -2421,7 +2435,7 @@ def refresh_hosts():
                 )
 
                 test = (
-                    wan_tests.get(interface_name)
+                    by_name(wan_tests)
                     or {}
                 )
 
@@ -2452,14 +2466,15 @@ def refresh_hosts():
 
                 internet_wans[interface_name] = {
                     "interface": interface_name,
+                    "port": wan_port,
                     "uuid": interface_uuid,
                     "provider": provider,
                     "role": (
                         "primary"
-                        if interface_name == primary_interface
+                        if primary_interface in (interface_name, wan_port) or len(wan_configs) == 1   # an only WAN isn't a standby
                         else "standby"
                     ),
-                    "public_ip": public_ips.get(interface_name),
+                    "public_ip": by_name(public_ips),
                     "ready": connection_state.get(
                         "ready",
                         status_record.get("ready"),

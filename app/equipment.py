@@ -17,7 +17,7 @@ from core import (
     claude_reply_format,
     APS_URL, CLAUDE_KINDS, FWAPC_BASE_URL, FWAPC_CONFIG_URL, Fields,
     ROUTER_MODEL, STATIONS_URL, SWITCHES_URL, SWITCH_FAST_STALE_SECONDS, app, router_read_hook,
-    claude_load, claude_public, log_safe, normalize_identifier, normalize_link_speed, router_macs,
+    claude_load, claude_public, log_safe, normalize_identifier, normalize_link_speed, router_macs, wan_ports,
     safe_number, state, switch_port_rate_state,
 )
 
@@ -3758,7 +3758,7 @@ def eh_router_checks(c, unit, now):
     if in_use:
         note("in_use", in_use, "failover", lambda was: was, in_use)
     # Its LAN ports in use (remembered a day, so one that goes down still counts).
-    wan_names = set(wans)
+    wan_names = set(wans) | wan_ports()
     # The Gold Pro's own numbering: Port 1 = eth3 ... Port 4 = eth0 (owner, 20 Nov 2026).
     gold = bool((state.get("site") or {}).get("gold_pro"))
     label = lambda n: f"Port {4 - int(n[3:])} ({n})" if gold and re.fullmatch(r"eth[0-3]", n) else n
