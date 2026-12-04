@@ -1517,14 +1517,15 @@ def question_item(kind, ref):
 
 
 def question_items_cleared(threads):
-    """The ids of the item conversations whose item no longer needs you
-    (owner, 3 Dec 2026, D-1261): they leave Asked on Other Pages. An alarm
-    that isn't Needs Review (acknowledged, muted, archived); a blocked
+    """{id: what cleared it} for the item conversations whose item no longer
+    needs you (owner, 3 Dec 2026, D-1261): they leave Asked on Other Pages
+    for its Archived tab (D-1277). An alarm that isn't Needs Review
+    (acknowledged, muted, archived, or one that needs no review); a blocked
     pattern acknowledged, monitoring, resolved or dismissed; an Outbound item
     marked Normal or Handled; an equipment incident that has ended and been
     seen. The other kinds have no cleared state: they stay until the item
     itself leaves the dashboard."""
-    out, alarms = set(), None
+    out, alarms = {}, None
     for t in threads:
         kind, ref = t["item_kind"], t["item_ref"]
         try:
@@ -1533,22 +1534,24 @@ def question_items_cleared(threads):
                     with alarm_lock:
                         alarms = {str(r["aid"]): r for r in alarms_page_build()["alarms"]}
                 row = alarms.get(str(ref))
-                cleared = bool(row) and not row.get("flag")
+                cleared = bool(row) and not row.get("flag") and ("Acknowledged" if row.get("acked") else "Muted" if row.get("state") == "muted"
+                                                                 else "Archived" if row.get("state") == "archived" else "Needs No Review")
             elif kind == "blockpattern":
                 cleared = bp_cleared(ref)
             elif kind == "outbound":
                 item = ((policy_read_json(OUTBOUND_STATE_FILE) or {}).get("items") or {}).get(ref)
-                cleared = bool(item) and item.get("status") not in ("open", "needs_attention")
+                cleared = bool(item) and item.get("status") not in ("open", "needs_attention") and (
+                    "Marked Normal" if item.get("status") == "normal" else str(item.get("status") or "").replace("_", " ").title())
             elif kind == "equipment":
                 with eh_lock, eh_db() as c:
                     r = c.execute("SELECT ended, seen_at FROM incidents WHERE id=?", (int(ref),)).fetchone() if str(ref).isdigit() else None
-                cleared = bool(r) and bool(r["ended"]) and bool(r["seen_at"])
+                cleared = bool(r) and bool(r["ended"]) and bool(r["seen_at"]) and "Incident Ended"
             else:
                 cleared = False
         except Exception:
             cleared = False     # when in doubt it stays listed
         if cleared:
-            out.add(t["id"])
+            out[t["id"]] = cleared
     return out
 
 
@@ -1815,12 +1818,11 @@ def questions_item_answered(key, answer):
         questions_count(c)
 
 
-QUESTIONS_GONE_SECONDS = 86400   # an item gone this long takes its conversations with it
-
-
 def questions_worker():
     """Every 10 minutes: conversations on items that left the dashboard are
-    marked (gone_at), and deleted a day later if the item is still gone."""
+    marked (gone_at). They are kept until you delete them (owner, 4 Dec
+    2026, D-1277: they had been deleted a day later); they show on the
+    Questions page's Archived tab."""
     with questions_lock, questions_db() as c:
         questions_count(c)
     while True:
@@ -1849,8 +1851,6 @@ def questions_worker():
                         c.execute("UPDATE threads SET gone_at=NULL WHERE id=?", (t["id"],))   # back on the dashboard
                     elif gone and not t["gone_at"]:
                         c.execute("UPDATE threads SET gone_at=? WHERE id=?", (time.time(), t["id"]))
-                    elif gone and time.time() - t["gone_at"] >= QUESTIONS_GONE_SECONDS:
-                        questions_remove(c, [t["id"]])
         except Exception as exc:
             print("Questions worker error:", exc)
 
@@ -1992,7 +1992,9 @@ def api_questions(thread: int = None, q: str = None):
     asked on an item of another page, each with where it was asked and the
     link to that item, so questions asked around the dashboard can be found
     again from one place. Only what you asked: the answers Claude writes by
-    itself in the hourly check are never conversations."""
+    itself in the hourly check are never conversations. "archived" (owner,
+    4 Dec 2026, D-1277): those whose item was cleared or has left the
+    dashboard, each with what cleared it, kept until you delete them."""
     thread = thread if thread and 0 < thread < 2 ** 62 else None   # a row number, or none
     with questions_lock, questions_db() as c:
         if thread:
@@ -2002,18 +2004,22 @@ def api_questions(thread: int = None, q: str = None):
         if q and question_fts(q):
             ids = {int(r["thread_id"]) for r in c.execute("SELECT thread_id FROM qsearch WHERE qsearch MATCH ?", (question_fts(q).replace(" OR ", " AND "),))}
         threads = questions_thread_list(c, only=ids)
-        elsewhere = [t for t in questions_thread_list(c, only=ids, kinds=set(QUESTION_PAGES)) if not t["gone_at"]]
+        elsewhere = questions_thread_list(c, only=ids, kinds=set(QUESTION_PAGES))
         messages = [{**dict(m), "answer": json.loads(m["answer"]) if m["answer"] else None}
                     for m in c.execute("SELECT * FROM messages WHERE thread_id=? ORDER BY at", (thread,))] if thread else []
-    # Only items that still need you (D-1261): a cleared or departed item's question isn't listed.
-    cleared = question_items_cleared(elsewhere)
-    elsewhere = [{k: t[k] for k in ("id", "title", "page", "item_kind", "synopsis", "link", "status", "replies", "last_comment", "last_at", "unread", "error")}
-                 for t in elsewhere if t["id"] not in cleared]
+    # Only items that still need you (D-1261); a cleared or departed item's
+    # question goes to Archived (D-1277), saying why.
+    cleared = question_items_cleared([t for t in elsewhere if not t["gone_at"]])
+    keys = ("id", "title", "page", "item_kind", "synopsis", "link", "status", "replies", "last_comment", "last_at", "unread", "error")
+    archived = [{**{k: t[k] for k in keys}, "link": None if t["gone_at"] else t["link"],
+                 "cleared": "No Longer on the Dashboard" if t["gone_at"] else cleared[t["id"]], "cleared_at": t["gone_at"]}
+                for t in elsewhere if t["gone_at"] or t["id"] in cleared]
+    elsewhere = [{k: t[k] for k in keys} for t in elsewhere if not t["gone_at"] and t["id"] not in cleared]
     with claude_lock:
         st = claude_load()
     today = st["usage"].get(claude_today(), {})
     running, off = claude_running(st)
-    return {"threads": threads, "elsewhere": elsewhere, "messages": messages, "asked_today": today.get("asked", 0), "cap": CLAUDE_DAILY_CAP,
+    return {"threads": threads, "elsewhere": elsewhere, "archived": archived, "messages": messages, "asked_today": today.get("asked", 0), "cap": CLAUDE_DAILY_CAP,
             "next_batch": (st.get("batch_at") or time.time()) + CLAUDE_BATCH_EVERY,
             "worker_up": running, "ask_off": off, "source": claude_source(), "new": sum(1 for t in threads if t["unread"]), "now": time.time()}
 
@@ -2040,7 +2046,18 @@ def api_questions_on_items():
 @app.post("/api/questions/delete")
 def api_questions_delete(payload: dict = Body(default={})):
     """Delete conversations for good: {threads: [ids]}, at most 1000 (a
-    question waiting for Claude is withdrawn with it)."""
+    question waiting for Claude is withdrawn with it); {archived: true}
+    deletes every archived one (D-1277: an item conversation whose item was
+    cleared or has left the dashboard)."""
+    if payload.get("archived") is True:
+        with questions_lock, questions_db() as c:
+            items = questions_thread_list(c, kinds=set(QUESTION_PAGES))
+        gone = [t["id"] for t in items if t["gone_at"]]
+        ids = gone + list(question_items_cleared([t for t in items if not t["gone_at"]]))
+        if not ids:
+            return {"ok": True, "deleted": 0}
+        with questions_lock, questions_db() as c:
+            return {"ok": True, "deleted": questions_remove(c, ids)}
     ids = Fields(payload).rows("threads", 1000)
     if ids is None:
         return {"ok": False, "error": "Pick the conversations to delete."}

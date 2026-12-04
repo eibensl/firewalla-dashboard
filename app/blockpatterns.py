@@ -468,11 +468,12 @@ def bp_item(ref):
 
 
 def bp_cleared(ref):
-    """True once a pattern no longer needs you: acknowledged, monitoring,
-    resolved or dismissed (D-1261: its question leaves Asked on Other Pages)."""
+    """Its status in words ("Acknowledged") once a pattern no longer needs
+    you: acknowledged, monitoring, resolved or dismissed (D-1261: its
+    question leaves Asked on Other Pages for Archived, D-1277); else None."""
     with bp_lock:
         p = bp_load()["patterns"].get(ref)
-    return bool(p) and p["status"] not in ("new", "failed")
+    return str(p["status"]).replace("_", " ").title() if p and p["status"] not in ("new", "failed") else None
 
 
 def bp_facts(ref):

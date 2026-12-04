@@ -10026,6 +10026,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         },
     };
 
+    // Archived questions ticked for Delete Selected (D-1277); kept across redraws.
+    const qArchPicked = new Set();
     views.questions = {
         noFilterBar: true,
         source: ctx => {
@@ -10053,6 +10055,25 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 if (!r.ok) { say(r.error || "Couldn't ask Claude."); if (!r.thread) return null; }
                 if (box) box.value = "";
                 if (action === "q-ask") window.FirewallaDashboard.showPage(F.target("questions", { ...f, thread: r.thread }), "push");
+                return r;
+            }
+            // Archived (owner, 4 Dec 2026, D-1277): tick rows, Delete Selected,
+            // Delete All Archived; each asks first.
+            if (action === "q-pick") { qArchPicked.has(String(value)) ? qArchPicked.delete(String(value)) : qArchPicked.add(String(value)); return null; }
+            if (action === "q-pick-all") {
+                const ids = String(value).split(",").filter(Boolean), all = ids.every(id => qArchPicked.has(id));
+                ids.forEach(id => all ? qArchPicked.delete(id) : qArchPicked.add(id));
+                return null;
+            }
+            if (action === "q-delete-picked" || action === "q-delete-archived") {
+                const ids = [...qArchPicked].map(Number), every = action === "q-delete-archived";
+                if (!every && !ids.length) { say("Tick the questions to delete first."); return null; }
+                const n = every ? Number(value) : ids.length;
+                if (!window.confirm(`Delete ${every ? "every archived question" : n === 1 ? "this archived question" : `these ${n} archived questions`} and ${n === 1 ? "its conversation" : "their conversations"} for good? This can't be undone.`)) return null;
+                const r = await post("/api/questions/delete", every ? { archived: true } : { threads: ids });
+                if (!r.ok) { say(r.error || "Couldn't delete them."); return null; }
+                qArchPicked.clear();
+                if (f.thread) window.FirewallaDashboard.showPage(F.target("questions", { ...f, thread: undefined }), "replace");
                 return r;
             }
             if (action === "q-delete") {
@@ -10093,7 +10114,10 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             // questions you asked on an item elsewhere, each with Go to Item.
             // The answer still lives on its item; opening one here shows the
             // conversation to read (follow-ups are asked on the item).
-            const others = s.elsewhere || [], openOther = others.find(t => String(t.id) === String(f.thread));
+            const others = s.elsewhere || [], archived = s.archived || [];
+            const openOther = others.concat(archived).find(t => String(t.id) === String(f.thread));
+            const openArchived = !!openOther && archived.includes(openOther);
+            [...qArchPicked].forEach(id => { if (!archived.some(t => String(t.id) === id)) qArchPicked.delete(id); });
             // Only items that still need you are listed (D-1261): once an item is
             // acknowledged, muted, dismissed, resolved or gone, its question leaves.
             const where = t => t.link ? F.go("Go to Item", t.link) : "";
@@ -10114,10 +10138,30 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                         ${m.status === "queued" || m.status === "working" ? `<div class="small muted"><span class="ai-spin"></span> Claude is answering…</div>` : ""}
                         ${m.status === "error" ? `<div class="small bad">Claude couldn't answer: ${F.esc(m.error || "")}</div>` : ""}</div>`
                     : `<div class="q-msg q-claude"><div class="q-who">Claude · ${F.dateTime(m.at)}</div>${qAnswer(m.answer)}</div>`).join("")}
-                <div class="small muted">To ask more about it, use Go to Item: follow-ups are asked on the item.</div></div>`;
-            const otherBox = `<section class="st-box" id="q-elsewhere"><div class="st-head"><h2>Asked on Other Pages</h2><span class="small muted">${F.count(others.length)} · questions you asked on an item that still needs you · the answer is on the item</span></div>
-                ${otherRows ? `<div class="al-hist-wrap"><table class="cl-table q-table"><thead><tr><th>Status</th><th>Last Comment</th><th>Asked On</th><th>Item</th><th>Question</th><th class="num">Replies</th><th>Where</th></tr></thead><tbody>${otherRows}</tbody></table></div>`
-                    : `<div class="muted lt-empty">${f.q ? "None match the search." : "Nothing here. A question you ask on an item (an alarm, a connection, a client's activity…) is listed here, with a link back to it, until that item is cleared (acknowledged, muted, dismissed, resolved…)."}</div>`}
+                <div class="small muted">${openArchived ? `Archived: ${F.esc(openOther.cleared || "")} · kept until you delete it${openOther.link ? " · to ask more, use Go to Item" : ""} · ${btn("plain", "q-delete", String(openOther.id), "Delete")}` : "To ask more about it, use Go to Item: follow-ups are asked on the item."}</div></div>`;
+            // Archived (owner, 4 Dec 2026, D-1277): a question whose item was
+            // cleared, or has left the dashboard, kept until you delete it.
+            const tab = (id, label, n) => `<a class="lt-tab${(f.qa || "") === id ? " on" : ""}" href="${F.href(F.target("questions", { ...f, qa: id || undefined, thread: undefined }))}">${label} · ${n}</a>`;
+            const otherTabs = `<div class="lt-tabs">${tab("", "Still Needs You", others.length)}${tab("archived", "Archived", archived.length)}</div>`;
+            const archIds = archived.map(t => String(t.id));
+            const archRows = archived.map(t => `<tr class="${String(t.id) === String(f.thread) ? "q-on" : ""}">
+                <td><input type="checkbox" data-view-action="q-pick" data-value="${t.id}"${qArchPicked.has(String(t.id)) ? " checked" : ""} aria-label="Select this question"></td>
+                <td data-sort="${Q_STATUS_ORDER[t.status] ?? 9}">${qStatus(t, s)}</td>
+                <td data-sort="${t.last_comment || t.last_at}">${F.dateTime(t.last_comment || t.last_at)}</td>
+                <td>${F.esc(t.page || "")}</td>
+                <td class="q-wrap">${F.esc(t.synopsis || "")}</td>
+                <td class="q-wrap">${F.go(F.esc(t.title || "Ask Claude"), F.target("questions", { ...f, thread: t.id }))}</td>
+                <td class="num">${t.replies}</td>
+                <td>${F.esc(t.cleared || "")}</td>
+                <td>${t.link ? where(t) : `<span class="muted small">Gone</span>`}</td>
+                <td>${btn("plain", "q-delete", String(t.id), "Delete")}</td></tr>`).join("");
+            const archTools = archived.length ? `<div class="q-ask-row">${btn("plain", "q-delete-picked", "1", `Delete Selected${qArchPicked.size ? " · " + qArchPicked.size : ""}`)}${btn("plain", "q-delete-archived", String(archived.length), "Delete All Archived")}<span class="small muted">a question whose item was cleared or has left the dashboard · kept until you delete it</span></div>` : "";
+            const archTable = archRows ? `${archTools}<div class="al-hist-wrap"><table class="cl-table q-table"><thead><tr><th><input type="checkbox" data-view-action="q-pick-all" data-value="${archIds.join(",")}"${archIds.length && archIds.every(id => qArchPicked.has(id)) ? " checked" : ""} aria-label="Select all"></th><th>Status</th><th>Last Comment</th><th>Asked On</th><th>Item</th><th>Question</th><th class="num">Replies</th><th>Cleared</th><th>Where</th><th></th></tr></thead><tbody>${archRows}</tbody></table></div>`
+                : `<div class="muted lt-empty">${f.q ? "None match the search." : "Nothing archived. When an item you asked about is cleared (acknowledged, muted, dismissed, resolved…) or leaves the dashboard, its question moves here and stays until you delete it."}</div>`;
+            const otherBox = `<section class="st-box" id="q-elsewhere"><div class="st-head"><h2>Asked on Other Pages</h2><span class="small muted">questions you asked on an item · the answer is on the item</span></div>
+                ${otherTabs}
+                ${f.qa === "archived" ? archTable : otherRows ? `<div class="al-hist-wrap"><table class="cl-table q-table"><thead><tr><th>Status</th><th>Last Comment</th><th>Asked On</th><th>Item</th><th>Question</th><th class="num">Replies</th><th>Where</th></tr></thead><tbody>${otherRows}</tbody></table></div>`
+                    : `<div class="muted lt-empty">${f.q ? "None match the search." : "Nothing here. A question you ask on an item (an alarm, a connection, a client's activity…) is listed here, with a link back to it, until that item is cleared (acknowledged, muted, dismissed, resolved…); then it moves to Archived."}</div>`}
                 ${otherPanel}</section>`;
             const panel = open ? `<section class="st-box q-panel" data-busy-scope>
                 <div class="st-head"><h2>${F.esc(open.title || "")}</h2><span>${kbSend({ thread: open.id })} ${btn("plain", "q-delete", String(open.id), "Delete")} ${F.go("✕", F.target("questions", { ...f, thread: undefined }), "small")}</span></div>
