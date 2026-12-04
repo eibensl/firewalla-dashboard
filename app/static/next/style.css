@@ -1544,14 +1544,15 @@ a.at-word { text-decoration: none; }
 .cl-below { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
 @media (max-width: 1100px) { .cl-below { grid-template-columns: minmax(0, 1fr); } }
 /* Decided page (owner, 19 Nov 2026) */
-.decided-view .pl-rings { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.decided-view .pl-rings { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }   /* nine rings (D-1266..D-1273): one row when they fit */
 .dc-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 /* (Its column titles stay in view through the shared .status-view rule:
    the table is no longer inside a sideways-scrolling box, which stopped it.) */
 .dc-table th { padding: 6px 8px; font-weight: 500; color: var(--muted); box-shadow: 0 1px 0 var(--line); }
 .decided-view .kpi-ring.on { outline: 2px solid currentColor; outline-offset: -2px; }
 .dc-table td { padding: 7px 8px; border-top: 1px solid var(--line); vertical-align: top; }
-.dc-table td:nth-child(2), .dc-table td:nth-child(3) { min-width: 120px; }   /* From and To wrap, never squeezed to a word */
+.dc-table td:nth-child(3), .dc-table td:nth-child(5) { min-width: 120px; }   /* From and To wrap, never squeezed to a word (columns 3 and 5 since D-1266) */
+.dc-table .pl-ret { white-space: nowrap; }   /* Unmute, Stop Silencing, Stop Quieting: one line */
 .dc-table .nowrap { white-space: nowrap; }
 .dc-tog { text-decoration: none; margin-right: 4px; }
 .dc-open td { background: color-mix(in srgb, var(--raised) 45%, transparent); }

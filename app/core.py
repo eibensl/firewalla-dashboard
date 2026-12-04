@@ -809,6 +809,14 @@ def normalize_link_speed(value):
 def normalize_identifier(value):
     return str(value or "").upper().replace("-", "").replace(":", "")
 msp = {"at": 0, "error": None, "box": None, "lists": {}, "alarms": [], "alarms_at": 0}
+
+
+def own_list_id(lid):
+    """A target list you made (on the MSP, owned by the MSP or by your box),
+    not one Firewalla keeps (DAP's learned sites, its block lists). By what
+    the MSP says, not by the id's look (4 Dec 2026: a box's own lists were missed)."""
+    lid = str(lid or "")
+    return lid in msp["lists"] or lid.startswith("TL-")
 # Layer 5 (14 Nov 2026): Claude's guess for a base domain none of the lists
 # knows, from the hourly check (answers "dest:<base>" in claude_state.json;
 # claude_load keeps this copy). Comes before the address's network, which

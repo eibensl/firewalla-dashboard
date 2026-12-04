@@ -12,7 +12,7 @@ from datetime import datetime
 from fastapi import Body
 
 from core import (
-    DATA_DIR, natural_key,
+    DATA_DIR, natural_key, own_list_id,
     Fields, INTERFACE_METADATA, app, msp, policy_read_json, public_error, router_ips,
     router_macs, router_ready, state,
 )
@@ -207,11 +207,11 @@ def access_target_list_side(rule):
     camera traffic through both groups' VqLANs, so a target-list allow
     opens VqLAN and Isolation like an allowed list (an ordinary group or
     network allow does not). Only lists you make (ids "TL-…") can name your
-    own devices; the rest are internet lists: Device Active Protect's
+    own devices (own_list_id: the MSP's or your box's); the rest are internet lists: Device Active Protect's
     learned destinations ("dap_…") and Firewalla's blocklists."""
     for side in ("matching", "applies_on"):
         obj = rule.get(side) or {}
-        if obj.get("kind") == "target_list" and str(obj.get("id") or "").startswith("TL-"):
+        if obj.get("kind") == "target_list" and own_list_id(obj.get("id")):
             return side
     return None
 

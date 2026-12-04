@@ -18,7 +18,7 @@ import core
 
 from core import (
     CONFIG_DIR, DATA_DIR, natural_key,
-    FLOW_HISTORY_HOURS, Fields, StateFileError, app, claude_load, claude_lock, claude_public, msp,
+    FLOW_HISTORY_HOURS, Fields, StateFileError, app, claude_load, claude_lock, claude_public, msp, own_list_id,
     policy_read_json, public_error, router_ready, state, wan_networks,
 )
 from router import (
@@ -47,6 +47,7 @@ from access import (
 from connections import connections_details, connections_guess, details_load
 from policy import (
     LOCAL_PORT_SERVICES, local_block_kind, local_no_client, local_port_label, policy_blocked_text,
+    silence_options, silence_side_covers, silence_side_from, silences_load, silences_save,
 )
 
 
@@ -380,6 +381,7 @@ def outbound_build(now=None):
         item["device"] = f["device"]
         dirty = True
     dirty = outbound_apply_hidden(st, traffic_hidden(), now) or dirty
+    dirty = outbound_apply_silences(st, now) or dirty
     st["flagged"][day_key] = flagged_today
     for day in [d for d in st["flagged"] if d < time.strftime("%Y-%m-%d", time.localtime(now - 7 * 86400))]:
         del st["flagged"][day]
@@ -474,6 +476,138 @@ def outbound_apply_hidden(st, hidden, now):
             item["closed_destinations"] = [d["name"] for d in dests]
             changed = True
     return changed
+
+
+# SILENCE… ON OUTBOUND REVIEW (owner, 4 Dec 2026, D-1275): as on New
+# Connections, you pick who (this client, its group, its network or All
+# Devices) and what (this destination, threat list or DNS kind, or every
+# item of this kind). A matching open item, To Triage or To Review, is filed
+# as Normal by itself ("silenced"); like any Normal item it comes back only
+# if it grows 10 times, and is filed again. Kept with the other silences
+# (silences.json, page "outbound"), listed on Decisions & Silences.
+OB_KIND_WORDS = {"threat": "Threat List", "dap": "DAP Block", "dap_spike": "DAP Spike", "score": "New Behaviour", "doh": "Hidden DNS"}
+
+
+def outbound_item_key(item):
+    """The destination part of an item's id: a site (DAP Block, New
+    Behaviour) or a threat list; "" for kinds with none."""
+    parts = str(item.get("id") or "").split("|")
+    return parts[2] if len(parts) >= 3 and item.get("kind") in ("dap", "score", "threat") else ""
+
+
+def outbound_silence_covers(s, item, sides):
+    what = s.get("what") or {}
+    if item.get("kind") != what.get("kind") or (what.get("key") and outbound_item_key(item) != what["key"]):
+        return False
+    return silence_side_covers(s["src"], str((item.get("device") or {}).get("mac") or "").upper(), sides, "")
+
+
+def outbound_silence_words(s):
+    who = "All Devices" if s["src"].get("scope") == "all" else f"{s['src'].get('name')} ({str(s['src'].get('scope')).title()})"
+    what = s.get("what") or {}
+    kind = OB_KIND_WORDS.get(what.get("kind"), what.get("kind"))
+    return f"{who} · {kind}{': ' + what['key'] if what.get('key') else ' (any)'}"
+
+
+def outbound_apply_silences(st, now):
+    """Open items a silence covers are filed as Normal. True if any changed."""
+    silences = [s for s in silences_load() if s.get("page") == "outbound"]
+    if not silences:
+        return False
+    sides = access_sides()[0]
+    changed = False
+    for item in st["items"].values():
+        if item["status"] != "open":
+            continue
+        s = next((x for x in silences if outbound_silence_covers(x, item, sides)), None)
+        if s:
+            item["status"] = "normal"
+            item["outcome"] = {"by": "silence", "at": now, "reason": f"Silenced: {outbound_silence_words(s)}", "silence": s["id"]}
+            item["closed_flows"] = item.get("flows") or 0
+            item["closed_destinations"] = item.get("destination_names") or [d["name"] for d in item.get("destinations") or []]
+            changed = True
+    return changed
+
+
+def outbound_silence_rows(silences):
+    """Outbound silences as Decisions & Silences rows (kind silence)."""
+    with outbound_lock:
+        items = list(outbound_state_load()["items"].values())
+    rows = []
+    for s in silences:
+        filed = [i for i in items if (i.get("outcome") or {}).get("silence") == s["id"]]
+        what = s.get("what") or {}
+        rows.append({
+            "key": s["id"], "kind": "silence", "page": "outbound", "at": s.get("at"), "dir": "to",
+            "src": {"mac": s["src"]["id"] if s["src"]["scope"] == "client" else "", "name": "All Devices" if s["src"]["scope"] == "all" else s["src"].get("name") or s["src"].get("id"), "scope": s["src"]["scope"]},
+            "dst": {"mac": "", "name": f"Outbound: {OB_KIND_WORDS.get(what.get('kind'), what.get('kind'))}{' ' + what['key'] if what.get('key') else ''}"},
+            "port": "--", "intent": "silence", "decision": "Silenced", "why": s.get("why"), "words": outbound_silence_words(s),
+            "covers": [{"scope": s["src"]["scope"], "id": s["src"].get("id") or "", "name": s["src"].get("name") or ""}],
+            "flows": sum(i.get("flows") or 0 for i in filed), "caught": len(filed),
+            "last_seen": max((i.get("last_at") or 0 for i in filed), default=0) or None,
+            "caught_rows": [[i["id"], f"{(i.get('device') or {}).get('name') or ''}: {i.get('title')}", i.get("last_at"), i.get("flows")]
+                            for i in sorted(filed, key=lambda i: -(i.get("last_at") or 0))[:50]]})
+    return rows
+
+
+def outbound_silence_from(payload):
+    """(silence, None) or (None, why not) from the Silence… box."""
+    sides, groups = access_sides()
+    src, error = silence_side_from(payload.get("src"), sides, groups)
+    if error:
+        return None, error
+    what = payload.get("what") if isinstance(payload.get("what"), dict) else {}
+    kind, key = Fields(what).text("kind", 20), Fields(what).text("key", 200)
+    if kind not in OB_KIND_WORDS:
+        return None, "Pick what to silence."
+    if kind == "threat" and src["scope"] == "all" and not key:
+        return None, "Every threat-list hit on All Devices would hide them all: pick one list or narrow who."
+    return {"page": "outbound", "src": src, "what": {"kind": kind, "key": key or None}, "why": Fields(payload).text("why", 300)}, None
+
+
+def outbound_silence_preview(s):
+    sides = access_sides()[0]
+    with outbound_lock:
+        items = [i for i in outbound_state_load()["items"].values() if i["status"] == "open"]
+    return [f"{(i.get('device') or {}).get('name') or ''}: {i.get('title')}" for i in items if outbound_silence_covers(s, i, sides)]
+
+
+@app.get("/api/outbound/silence/choices")
+def api_outbound_silence_choices(id: str = ""):
+    with outbound_lock:
+        item = outbound_state_load()["items"].get(id[:300])
+    if not item:
+        return {"ok": False, "error": "That item is gone."}
+    sides, groups = access_sides()
+    kind, key = item.get("kind"), outbound_item_key(item)
+    word = OB_KIND_WORDS.get(kind, kind)
+    whats = ([{"kind": kind, "key": key, "label": f"{word}: {key}"}] if key else []) + [{"kind": kind, "key": "", "label": f"Every {word} item"}]
+    return {"ok": True, "src": silence_options(str((item.get("device") or {}).get("mac") or "").upper(), sides, groups), "what": whats,
+            "title": item.get("title")}
+
+
+@app.post("/api/outbound/silence/preview")
+def api_outbound_silence_preview(payload: dict = Body(default={})):
+    s, error = outbound_silence_from(payload)
+    if error:
+        return {"ok": False, "error": error}
+    found = outbound_silence_preview(s)
+    return {"ok": True, "words": outbound_silence_words(s), "count": len(found), "rows": found[:20]}
+
+
+@app.post("/api/outbound/silence/add")
+def api_outbound_silence_add(payload: dict = Body(default={})):
+    s, error = outbound_silence_from(payload)
+    if error:
+        return {"ok": False, "error": error}
+    now = time.time()
+    found = outbound_silence_preview(s)
+    s = {"id": f"s{int(now * 1000)}", "at": now, **s}
+    silences = silences_load()
+    silences.append(s)
+    silences_save(silences)
+    outbound_data(fresh=True)
+    return {"ok": True, "message": f"Silenced: {outbound_silence_words(s)}. {len(found)} item{'' if len(found) == 1 else 's'} filed as Normal. Stop Silencing is on Decisions & Silences."}
 
 
 @app.get("/api/outbound")
@@ -1279,11 +1413,19 @@ def msp_cache_save():
 
 
 def msp_lists_read(token):
-    """Your own target lists (ids "TL-..."), read from the MSP now."""
+    """Your own target lists, read from the MSP now: the MSP's own ("global",
+    Managed By MSP) and this router's box's own (Managed By Firewalla on the
+    MSP page; the MSP leaves those out unless asked by owner: an outside
+    user's lists were all missed, 4 Dec 2026). Firewalla's managed lists
+    (owner "firewalla") are not yours and are left out."""
+    found = list(msp_get("/v2/target-lists", token))
+    box = msp.get("box")
+    if box:
+        found += list(msp_get("/v2/target-lists?owner=" + requests.utils.quote(str(box)), token))
     msp["lists"] = {
         str(t["id"]): {"name": t.get("name"), "notes": t.get("notes") or "", "targets": t.get("targets") or [],
-                       "count": t.get("count"), "last_updated": t.get("lastUpdated")}
-        for t in msp_get("/v2/target-lists", token) if str(t.get("id") or "").startswith("TL-")}
+                       "count": t.get("count"), "last_updated": t.get("lastUpdated"), "owner": t.get("owner")}
+        for t in found if t.get("id") and str(t.get("owner") or "") != "firewalla"}
     msp["lists_at"] = time.time()
     # When each list first appeared (D-1237): a list a step asked you to make
     # is found by that, whatever you named it. The lists there at the first
@@ -1937,6 +2079,7 @@ def alarms_page_build(now=None):
     mutes = sorted(st["mutes"].values(), key=lambda m: -(m.get("at") or 0))
     for m in mutes:
         m["silenced"] = sum(1 for r in rows if r.get("muted_by") == m["id"])
+        m["last_at"] = max((r.get("ts") or 0 for r in rows if r.get("muted_by") == m["id"]), default=0) or None   # Decisions & Silences (D-1269)
     return {"at": msp.get("alarms_at"), "error": msp.get("error"), "counts": counts, "alarms": rows, "flagged": [r["aid"] for r in flagged],
             "activity": activity, "protect": protect, "mutes": mutes,
             "per_day": sorted((d, dict(c)) for d, c in per_day.items()),
@@ -2032,7 +2175,7 @@ def rule_side(obj, sides, by_ip):
         if tl:
             out.update({"name": tl["name"], "notes": tl["notes"], "last_updated": tl["last_updated"],
                         "entries": [rule_target_entry(t, by_ip) for t in tl["targets"]]})
-        elif str(obj.get("id") or "").startswith("TL-"):
+        elif own_list_id(obj.get("id")):
             out["entries_error"] = msp["error"] or "list not found in your MSP"
     elif obj.get("kind") in ("device", "group", "network"):
         out["devices"] = sorted(({"mac": s["mac"], "name": s["name"], "ip": s.get("ip")}
@@ -2075,7 +2218,7 @@ def api_hover_names():
     from listcheck import list_line_reader   # here: listcheck loads after this file
     read = list_line_reader()
     for lid, tl in list(msp["lists"].items()):
-        if tl and tl.get("name") and str(lid).startswith("TL-"):
+        if tl and tl.get("name"):
             lines = [str(t).strip() for t in tl.get("targets") or [] if str(t).strip() and not str(t).strip().startswith("#")]
             # missing: the lines (by position) naming a Missing Local Client, drawn red (owner, 1 Dec 2026, D-1230)
             out_lists[tl["name"]] = {"id": lid, "lines": lines, "missing": [i for i, line in enumerate(lines) if read(line)[5] == "none"]}
@@ -3319,7 +3462,7 @@ def site_check_match(rule, site, country):
         if target in OUTBOUND_THREAT_LISTS:
             owner = dest_classify(site)["owner"]
             return "no" if owner and "guess" not in owner else "maybe"
-        if not str(m.get("id") or "").startswith("TL-") or "targets" not in tl:
+        if not own_list_id(m.get("id")) or "targets" not in tl:
             return "maybe"
         lines = [str(t).split(",")[0].strip().lower() for t in tl.get("targets") or [] if str(t).strip() and not str(t).startswith("#")]
         return "yes" if patterns_line_covers(site, lines) else "no"

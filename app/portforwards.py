@@ -25,7 +25,7 @@ import time
 
 from fastapi import Body
 
-from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, policy_read_json, router_ready, state
+from core import DATA_DIR, natural_key, own_list_id, Fields, INTERFACE_METADATA, app, policy_read_json, router_ready, state
 from router import feature_settings
 from flows import flush_internet_traffic, internet_traffic_connection, recent_flow_device_name
 from access import access_covers, access_rule_text, access_sides, open_unused_load
@@ -124,7 +124,7 @@ def pf_blocked_by(m, sides, rules=None):
         full = match.get("kind") in ("device_control", "internet") or r.get("type") == "internet"
         if not full and match.get("kind") in PF_LOCAL_KINDS:
             continue   # a rule between your own clients, not the internet
-        if not full and match.get("kind") == "target_list" and str(match.get("id") or "").startswith("TL-"):
+        if not full and match.get("kind") == "target_list" and own_list_id(match.get("id")):
             continue   # one of your own target lists: your own clients' addresses, not the internet (28 Nov 2026)
         # "All traffic for" one client names it twice; for a group it says TAG (the group itself).
         if not access_covers(r.get("applies_on"), side) or (match.get("kind") == "device_control" and match.get("id") != "TAG"

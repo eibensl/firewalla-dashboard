@@ -476,11 +476,11 @@
     // Policy buttons: what each one does, shown on hover (owner, 18 Nov
     // 2026; not the Claude buttons). Keyed "action|label".
     const PL_TIPS = {
-        "pl-pick|Allow": "Allow this connection, now: to Decisions if your rules already allow it, else to Review. Undo for a minute at the top.",
-        "pl-pick|Block": "Block this connection, now: to Decisions if your rules already block it, else to Review. Undo for a minute at the top.",
-        "pl-pick-all|Allow All": "Allow every row, now: those your rules already allow go to Decisions, the rest to Review. Undo for a minute at the top.",
-        "pl-pick-all|Block All": "Block every row, now: those your rules already block go to Decisions, the rest to Review. Undo for a minute at the top.",
-        "pl-concur|Concur": "You agree with the Router Rule on every row ticked: each is decided as the router does it now and goes to Decisions. Undo for a minute at the top.",
+        "pl-pick|Allow": "Allow this connection, now: to Decisions & Silences if your rules already allow it, else to Review. Undo for a minute at the top.",
+        "pl-pick|Block": "Block this connection, now: to Decisions & Silences if your rules already block it, else to Review. Undo for a minute at the top.",
+        "pl-pick-all|Allow All": "Allow every row, now: those your rules already allow go to Decisions & Silences, the rest to Review. Undo for a minute at the top.",
+        "pl-pick-all|Block All": "Block every row, now: those your rules already block go to Decisions & Silences, the rest to Review. Undo for a minute at the top.",
+        "pl-concur|Concur": "You agree with the Router Rule on every row ticked: each is decided as the router does it now and goes to Decisions & Silences. Undo for a minute at the top.",
         "pl-concur|Non-Concur": "You disagree with the Router Rule on every row ticked: each is decided the opposite way (Allow becomes Block, Block becomes Allow) and goes to Review for Show Me How. Undo for a minute at the top.",
         "pl-return|Return": "Send this row back to New Connections, with its choice.",
         "pl-return|Return to New": "Send every row back to New Connections, with their choices.",
@@ -489,10 +489,11 @@
         "pl-back|Back to Review": "The fix isn't working: back to Review with what was tried.",
         "pl-back|Back to Review|ok": "Back to Review to decide it again. It waits there even though your rules already do what you chose.",
         "pl-delete|Delete": "Take it off the New Connections Review page. It comes back to New Connections only if new traffic is seen.",
+        "pl-silence|Silence…": "Stop New Connections cards and Violations like this without deciding: pick this client, its group, its network or all devices on each side, the direction and the ports. Listed on Decisions & Silences, where Stop Silencing ends it.",
         "pl-delete-rows|Delete": "Take this connection off the New Connections Review page. It comes back to New Connections only if new traffic is seen.",
         "pl-doing|☑ I'm Doing This": "You are making this change now: it moves to Pending Action and the dashboard watches for it in your rules.",
         "pl-viol|Keep My Rule": "Your rule is right: this clears, and comes back only if it happens again.",
-        "pl-viol|Quiet This Pattern": "Harmless and expected to repeat: the same tries are recorded under Quieted Patterns, not listed here; anything different still is. Check-in after 30 days.",
+        "pl-viol|Quiet This Pattern": "Harmless and expected to repeat: the same tries are recorded as a Quieted Pattern on Decisions & Silences, not listed here; anything different still is. Check-in after 30 days.",
         "pl-viol|Make My Rule Work": "Your rule is right but something stops it working: to Review, where Show Me How fixes the likely cause.",
         "pl-viol|Change My Rule": "Your rule should change: to Review with the opposite action, then Show Me How.",
     };
@@ -784,6 +785,7 @@
             <td class="nowrap">${plPortCell(r)}</td><td class="nowrap">${plCounts(r)}</td>
             <td data-sort="${r.pick === "allow" ? 1 : 0}">${pick(r, "allow")}</td><td data-sort="${r.pick === "block" ? 1 : 0}">${pick(r, "block")}</td>
             <td>${sug[r.key] ? `<span class="pl-sug ${sug[r.key]}">${sug[r.key] === "allow" ? "Allow" : "Block"}</span>` : `<span class="small muted">${asked ? "--" : "Ask Claude"}</span>`}</td>
+            <td>${r.src_place ? btn("pl-ret", "pl-silence", JSON.stringify([it.id, r.key]), "Silence…", PL_TIPS["pl-silence|Silence…"]) : ""}</td>
             <td>${btn("pl-ret", "pl-delete-rows", JSON.stringify([it.id, r.key]), "Delete", PL_TIPS["pl-delete-rows|Delete"])}</td></tr>`).join("");
         // Your rules changed after its tries (owner, 27 Nov 2026, D-1119): it needs
         // no decision. It goes to Decided by itself with the next try that goes
@@ -802,9 +804,9 @@
             ${banner}
             ${plWhy(it.why, home)}
             <table class="pl-table"><thead><tr><th class="nowrap">${mine.length ? plTick(mine.every(k => plSel.has(k)), ` data-sel-item="${F.esc(it.id)}"`, "Tick every row of this card.") + " " : ""}Router Rule</th>${many ? "<th>Source</th>" : ""}<th>Source Port</th><th>Dest</th><th>Dest Port</th><th>Connections</th>
-                <th>${all("allow")}</th><th>${all("block")}</th><th>Claude Suggests</th><th>Delete</th></tr></thead><tbody>${body}</tbody></table>
+                <th>${all("allow")}</th><th>${all("block")}</th><th>Claude Suggests</th><th>Silence</th><th>Delete</th></tr></thead><tbody>${body}</tbody></table>
             ${it.rows.length > 2 ? `<a href="#" class="pl-more" data-view-action="pl-toggle" data-value="${F.esc("more|" + home)}">${open ? "▾ Show only the first 2" : `▸ ${it.rows.length - 2} more connection${it.rows.length - 2 === 1 ? "" : "s"}`}</a>` : ""}
-            <div class="pl-acts">${btn("pl-act", "pl-delete-rows", JSON.stringify([it.id]), "Delete", PL_TIPS["pl-delete|Delete"])}${plAskButton(it)}</div>
+            <div class="pl-acts">${it.rows[0]?.src_place ? btn("pl-act", "pl-silence", JSON.stringify([it.id, ""]), "Silence…", PL_TIPS["pl-silence|Silence…"]) : ""}${btn("pl-act", "pl-delete-rows", JSON.stringify([it.id]), "Delete", PL_TIPS["pl-delete|Delete"])}${plAskButton(it)}</div>
             ${plConvoBlock(it)}
         </article>`;
     }
@@ -941,7 +943,7 @@
             ${table ? `<div class="pl-sub">What Happened · 7 Days</div>` : ""}
             ${plWhatTable(v)}
             ${plEarlier(v.earlier)}
-            <div class="pl-acts">${btn("pl-act", "pl-viol", JSON.stringify([v.item, "keep"]), "Keep My Rule", PL_TIPS["pl-viol|Keep My Rule"])}${v.kind === "blocked" && !v.internet ? btn("pl-act", "pl-viol", JSON.stringify([v.item, "quiet"]), "Quiet This Pattern", PL_TIPS["pl-viol|Quiet This Pattern"]) : ""}${v.cause && v.cause.fixable !== false ? btn("pl-act", "pl-viol", JSON.stringify([v.item, "make_work"]), "Make My Rule Work", PL_TIPS["pl-viol|Make My Rule Work"]) : ""}${btn("pl-act", "pl-viol", JSON.stringify([v.item, "change"]), "Change My Rule", PL_TIPS["pl-viol|Change My Rule"])}${!v.internet && /^v\|[0-9A-F:]{17}\|[0-9A-F:]{17}\|/i.test(v.item || "") ? btn("pl-act", "pl-tp", JSON.stringify([v.item.split("|")[1], v.item.split("|")[2], v.title]), "Traffic Path", "Follow this connection gate by gate through every setting and rule, in a popup") : ""}${plAskButton(v)}</div>
+            <div class="pl-acts">${btn("pl-act", "pl-viol", JSON.stringify([v.item, "keep"]), "Keep My Rule", PL_TIPS["pl-viol|Keep My Rule"])}${v.kind === "blocked" && !v.internet ? btn("pl-act", "pl-viol", JSON.stringify([v.item, "quiet"]), "Quiet This Pattern", PL_TIPS["pl-viol|Quiet This Pattern"]) : ""}${v.cause && v.cause.fixable !== false ? btn("pl-act", "pl-viol", JSON.stringify([v.item, "make_work"]), "Make My Rule Work", PL_TIPS["pl-viol|Make My Rule Work"]) : ""}${btn("pl-act", "pl-viol", JSON.stringify([v.item, "change"]), "Change My Rule", PL_TIPS["pl-viol|Change My Rule"])}${v.silence?.src_place ? btn("pl-act", "pl-silence-v", v.item, "Silence…", PL_TIPS["pl-silence|Silence…"]) : ""}${!v.internet && /^v\|[0-9A-F:]{17}\|[0-9A-F:]{17}\|/i.test(v.item || "") ? btn("pl-act", "pl-tp", JSON.stringify([v.item.split("|")[1], v.item.split("|")[2], v.title]), "Traffic Path", "Follow this connection gate by gate through every setting and rule, in a popup") : ""}${plAskButton(v)}</div>
             ${plConvoBlock(v)}
         </article>`;
     }
@@ -1032,6 +1034,62 @@
             };
             box.querySelectorAll("[data-pl-choice]").forEach(b => b.addEventListener("click", () => finish(b.dataset.plChoice)));
             dlg.addEventListener("close", () => finish(null), { once: true });
+            if (!dlg.open) dlg.showModal();
+        });
+    }
+    // Silence… (owner, 4 Dec 2026, D-1266): quiet New Connections like this one without deciding.
+    // You pick the source (this client, its group, its network, all devices), the direction, the
+    // destination and the ports; the box says how many rows it takes off now. Stop Silencing is on Decisions & Silences.
+    function plSilenceAsk(it, r) {
+        return new Promise(async resolve => {
+            const dlg = document.getElementById("infoDialog"), body = document.getElementById("infoBody");
+            const q = new URLSearchParams({ src: r.src.mac || "", dst: r.dst.mac || "", port_key: r.port_key || "", port: r.port || "", src_place: r.src_place || "", dst_place: r.dst_place || "" });
+            const ch = await fetch("/api/silences/choices?" + q, { cache: "no-store" }).then(x => x.json()).catch(() => null);
+            if (!ch) { say("Couldn't reach the dashboard: try again."); return resolve(null); }
+            const side = x => ({ ...x, label: x.scope === "all" ? "All Devices" : `${{ client: "This client", group: "Its group", network: "Its network" }[x.scope]}: ${x.name}` });
+            const srcs = ch.src.map(side), dsts = ch.dst.map(side), ports = ch.ports;
+            const dirs = [{ v: "to", label: "To: the source starts it" }, { v: "from", label: "From: the destination starts it" }, { v: "both", label: "Both Ways" }];
+            const both = String(it.id || "").startsWith("random:");
+            document.getElementById("infoTitle").textContent = "Silence Connections Like This";
+            body.innerHTML = `<div class="al2-dlg">
+                <div class="al2-q">Source</div>${alRadio("slSrc", srcs, 0)}
+                <div class="al2-q">Direction</div>${alRadio("slDir", dirs, both ? 2 : 0)}
+                <div class="al2-q">Destination</div>${alRadio("slDst", dsts, 0)}
+                <div class="al2-q">Ports</div>${alRadio("slPorts", ports, 0)}
+                <div class="al2-q">Why <span class="muted">(optional)</span></div><textarea id="slWhy" rows="2"></textarea>
+                <p class="small" id="slPreview">&nbsp;</p>
+                <p class="small muted">Matching connections get no New Connections card and no Violation, and are not decided: they are still recorded, and the silence is listed on Decisions &amp; Silences with what it caught, where Stop Silencing ends it. Groups and networks are looked up as traffic is seen.</p>
+                <div class="small bad" id="slErr"></div>
+                <div class="dg-buttons"><button type="button" class="card-button pl-btn allow" id="slSave">Silence</button><button type="button" class="card-button pl-btn" id="slCancel">Cancel</button></div></div>`;
+            const picked = () => {
+                const at = name => Number(dlg.querySelector(`input[name="${name}"]:checked`)?.value || 0);
+                const strip = x => ({ scope: x.scope, id: x.id || "" });
+                return { src: strip(srcs[at("slSrc")]), dst: strip(dsts[at("slDst")]), dir: dirs[at("slDir")].v, ports: ports[at("slPorts")], why: document.getElementById("slWhy").value.trim() };
+            };
+            let seq = 0;
+            const preview = async () => {
+                const mine = ++seq, res = await post("/api/silences/preview", picked()).catch(() => null);
+                if (mine !== seq) return;
+                const el = document.getElementById("slPreview");
+                if (!el) return;
+                el.className = "small" + (res?.ok ? "" : " bad");
+                el.textContent = !res ? "Couldn't reach the dashboard." : !res.ok ? res.error
+                    : `${res.words}: takes ${res.count} row${res.count === 1 ? "" : "s"} off New Connections and Violations now${res.count > 1 ? ` (${res.rows.slice(0, 4).join("; ")}${res.count > 4 ? "; …" : ""})` : ""}.`;
+            };
+            body.querySelectorAll('input[type="radio"]').forEach(x => x.addEventListener("change", preview));
+            preview();
+            let done = false;
+            const finish = v => { if (done) return; done = true; dlg.removeEventListener("close", onClose); resolve(v); };
+            const onClose = () => finish(null);
+            dlg.addEventListener("close", onClose);
+            document.getElementById("slCancel").onclick = () => dlg.close();
+            document.getElementById("slSave").onclick = async e => {
+                e.target.disabled = true;
+                const res = await post("/api/silences/add", picked()).catch(() => null);
+                if (!res || res.ok === false) { e.target.disabled = false; document.getElementById("slErr").textContent = res?.error || "Couldn't reach the dashboard: try again."; return; }
+                finish(res);
+                dlg.close();
+            };
             if (!dlg.open) dlg.showModal();
         });
     }
@@ -1141,6 +1199,16 @@
                 if (plSmh?.id === item.id) plSmh = null;
                 return plMsg(await post("/api/policy/flow", { id: item.id, action: "delete" }));
             }
+            if (action === "pl-silence-v") {
+                const v = plItems.get(value);
+                return v?.silence ? plMsg(await plSilenceAsk({ id: value }, v.silence)) : null;
+            }
+            if (action === "pl-silence") {
+                const [id, key] = JSON.parse(value);
+                const it = plItems.get(id), r = it?.rows?.find(x => !key || x.key === key);
+                if (!r) return null;
+                return plMsg(await plSilenceAsk(it, r));
+            }
             if (action === "pl-delete-rows") {
                 // One row, or a New Connections item's every row.
                 const [id, key] = JSON.parse(value);
@@ -1160,7 +1228,7 @@
                     const v = plItems.get(key), r = v?.rows?.[0] || {};
                     const won = (v?.rules?.rows || []).filter(x => x.result === "won").map(x => `#${x.pid} ${x.text}`).join(", ") || "no rule named";
                     const go = await plDialog("Quiet This Pattern?",
-                        `Repeats that match all of this are recorded under Quieted Patterns instead of coming here:\n• ${r.src} and ${r.dst}, either way round\n• ${r.port}, blocked\n• the router naming ${won}\n• no data moved, at most 5 tries in 24 hours\nAnything different is still a violation. You're asked to check it in 30 days.`,
+                        `Repeats that match all of this are recorded as a Quieted Pattern (listed on Decisions & Silences) instead of coming here:\n• ${r.src} and ${r.dst}, either way round\n• ${r.port}, blocked\n• the router naming ${won}\n• no data moved, at most 5 tries in 24 hours\nAnything different is still a violation. You're asked to check it in 30 days.`,
                         [["yes", "Quiet It", true], ["no", "Cancel"]]);
                     if (go !== "yes") return null;
                 }
@@ -1271,7 +1339,7 @@
         return `<div class="pl-monitor">${slider}${banner}</div>`;
     };
     const plTop = (x, on) => `${plMonitor(x, on)}<div class="pl-top">${x.msgs.map(m => `<div class="pl-msg" role="status">${F.esc(m.text)}${m.undo && Date.now() / 1000 - m.at < 60 ? ` <a href="#" class="pl-undo" data-view-action="pl-undo" data-value="${m.at}">Undo</a>` : ""}<a href="#" data-view-action="pl-msg-close" data-value="${m.at}" aria-label="Dismiss">✕</a></div>`).join("")}
-        ${F.go(`Decisions (${F.count(x.page.decided_count || 0)}) →`, "decided", "pl-decided small")}</div>`;
+        ${F.go(`Decisions & Silences (${F.count(x.page.decided_count || 0)}) →`, "decided", "pl-decided small")}</div>`;
     // The five tiles (owner, 22 Nov 2026): on New Connections Review,
     // Violations comes last and opens the Violations page; on Violations it
     // comes first and the other four open their sections on New Connections Review.
@@ -1312,17 +1380,9 @@
                     <div><b>Quiet This Pattern</b> · <span class="muted">you'd just dismiss it</span><br>Harmless and expected to repeat: a client that keeps trying a port it's blocked from, a router quirk you've looked into. Only the same two clients, port, rule and a few tries are quieted; anything else still comes here. Check-in after 30 days.</div>
                     <div><b>Make My Rule Work</b> · <b>Change My Rule</b><br>Your rule is right but something stops it (the likely cause is named): Make My Rule Work. Your rule is wrong: Change My Rule. Both go to Review on ${F.go("New Connections Review", F.target("policy", { at: "pl-review" }))}, where Show Me How walks you through it.</div>
                 </div></section>`;
-            const qrow = q => `<tr${q.due ? ` class="pl-rw-exp"` : ""}><td>${F.esc((q.names || []).join(" ↔ "))}</td><td>${F.esc(q.port || "--")}</td>
-                <td>${(q.rule_text || []).length ? q.rule_text.map((t, i) => ruleLink((q.rules || []).length === q.rule_text.length ? `#${q.rules[i]} ${t}` : t)).join(", ") : (q.rules || []).length ? q.rules.map(p => "#" + F.esc(p)).join(", ") : "No rule named"}</td>
-                <td>${F.count(q.max_day)} a day, no data</td><td>${F.dateTime(q.created)}</td>
-                <td data-sort="${q.match_count || 0}">${F.count(q.match_count || 0)}${(q.matches || []).length ? ` <span class="muted small" title="${F.esc(q.matches.slice().reverse().map(m => `${F.dateTime(m.at)}: ${m.tries} tries`).join("\n"))}">· list</span>` : ""}</td>
-                <td>${q.last_at ? F.dateTime(q.last_at) : "--"}</td>
-                <td>${q.due ? `<span class="bad">Check-in due</span>` : F.dateTime(q.review_at)}</td>
-                <td>${q.due ? btn("pl-act", "pl-quiet", JSON.stringify([q.id, "renew"]), "Keep Quieting", "Still harmless: quiet it 30 more days") : ""}${btn("pl-act", "pl-quiet", JSON.stringify([q.id, "stop"]), "Stop Quieting", "Its next tries come to Violations again")}</td></tr>`;
-            const quietBox = plSection("pl-quiet", "st-confirm", "Quieted Patterns", "harmless repeats you chose to quiet · each match is recorded here, not shown as a violation · anything outside the pattern still is",
-                `${F.count(quiet.length)} pattern${quiet.length === 1 ? "" : "s"}${quiet.some(q => q.due) ? ` · ${quiet.filter(q => q.due).length} check-in due` : ""}`,
-                quiet.length ? `<table class="pl-table"><thead><tr><th>Clients</th><th>Port</th><th>Rule Named</th><th>Limit</th><th>Quieted</th><th>Matches</th><th>Last Match</th><th>Check-In</th><th></th></tr></thead><tbody>${quiet.map(qrow).join("")}</tbody></table>` : "",
-                "Nothing quieted.");
+            // Quieted Patterns are listed on Decisions & Silences (D-1268), with Keep / Stop Quieting there.
+            const due = quiet.filter(q => q.due).length;
+            const quietBox = `<div class="small muted pl-quiet-line">${F.count(quiet.length)} quieted pattern${quiet.length === 1 ? "" : "s"}${due ? ` · <span class="bad">${F.count(due)} check-in due</span>` : ""} · ${F.go("listed on Decisions &amp; Silences →", F.target("decided", { show: "quiet" }))}</div>`;
             return `<div class="status-view policy-view">
                 ${plTop(x, "violations")}
                 <div class="pl-rings">${plRings(x, "violations")}</div>
@@ -1791,6 +1851,76 @@
             ${v ? `<div class="pl-convo">${aiConvoBox(v, "policy", r.key, "Reason:")}</div>` : `<div class="small muted">No conversation with Claude on this one.</div>`}
         </div>`;
     }
+    // A silence's ▸ (D-1266): what it covers, why, and what it caught in the last 7 days.
+    function dcSilenceDetails(r) {
+        const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
+        const caught = (r.caught_rows || []).map(([, label, last, flows]) => `${F.esc(label)} <span class="muted">· ${F.count(flows || 0)} flow${flows === 1 ? "" : "s"} · last ${F.dateTime(last)}</span>`).join("<br>");
+        return `<div class="dc-details">
+            ${line("Silences", F.esc(r.words))}
+            ${line("Silenced", F.dateTime(r.at))}
+            ${line("Why", r.why ? F.esc(r.why) : "")}
+            ${line("Caught, 7 Days", caught || `<span class="muted">nothing yet</span>`)}
+            <div class="small muted">${r.page === "outbound" ? "Matching Outbound items are filed as Normal by themselves. Stop Silencing sends new ones to Outbound Review again; ones it filed stay Normal (Reopen them here)." : "Caught connections get no New Connections card and are not decided. Stop Silencing sends their next traffic to New Connections."}</div>
+        </div>`;
+    }
+    // A quieted pattern's ▸ (D-1268): what it matches and its last matches.
+    function dcQuietDetails(r) {
+        const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
+        return `<div class="dc-details">
+            ${line("Quiets", `${F.esc(r.src.name)} ↔ ${F.esc(r.dst.name)}, ${F.esc(r.port)}, blocked, the router naming ${F.esc(r.rule)}, no data moved, at most ${F.count(r.max_day)} tries a day`)}
+            ${line("Quieted", `${F.dateTime(r.at)} from the Violation ${F.esc(r.title || "")}`)}
+            ${line("Check-In", r.due ? `<span class="bad">due</span>: Keep Quieting or Stop Quieting` : F.dateTime(r.review_at))}
+            ${line("Last Matches", (r.matches || []).slice().reverse().map(m => `${F.dateTime(m.at)}: ${F.count(m.tries)} tries`).join("<br>") || `<span class="muted">none yet</span>`)}
+            <div class="small muted">Anything outside this pattern is still a Violation. Stop Quieting sends its next tries to Violations.</div>
+        </div>`;
+    }
+    // An Alarm Mute's ▸ (D-1269).
+    function dcMuteDetails(r) {
+        const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
+        return `<div class="dc-details">
+            ${line("Mutes", `${r.match === "kind" ? `every alarm of type "${F.esc(r.value)}"` : `alarms about ${F.esc(r.value)} (and names under it)`} on ${r.scope === "all" ? "All Devices" : `the ${{ device: "client", group: "group", network: "network" }[r.scope] || r.scope} ${F.esc(r.src.name)}`}`)}
+            ${line("Muted", `${F.dateTime(r.at)}${r.from === "Mark Normal" ? " · was Mark Normal" : ""}`)}
+            ${line("Your Note", r.why ? F.esc(r.why) : "")}
+            ${line("Muted Now", `${F.count(r.caught || 0)} alarm${r.caught === 1 ? "" : "s"} in Firewalla's list · ${F.go("see them on Alarms →", F.target("alarms", { st: "muted" }))}`)}
+            <div class="small muted">Muted alarms stay in the Alarms table in grey: no *, no Status, no email. Unmute brings the next ones back.</div>
+        </div>`;
+    }
+    // An Outbound Normal / Handled item's ▸ (D-1270).
+    function dcOutboundDetails(r) {
+        const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
+        return `<div class="dc-details">
+            ${line("Item", F.esc(r.title || ""))}
+            ${line("Why It Was Flagged", (r.reasons || []).map(F.esc).join("; "))}
+            ${line(r.decision, `${F.dateTime(r.at)} · ${r.by === "claude" ? "by Claude" : r.by === "hidden" ? "on its own (you hid it on Traffic)" : "by you"}`)}
+            ${line("Your Reason", r.why ? F.esc(r.why) : "")}
+            ${line("Destinations", (r.destinations || []).map(d => `${F.esc(d.name)} <span class="muted">· ${F.esc(d.country || "--")} · ${F.esc(d.port || "--")} · ${F.count(d.flows || 0)} · last ${F.dateTime(d.last_at)}</span>`).join("<br>"))}
+            <div class="small muted">It comes back to Outbound Review by itself if its traffic grows to 10 times what it was when closed (a threat-list item also with a new destination); Reopen puts it back now.</div>
+        </div>`;
+    }
+    // A Blocked Traffic Pattern's ▸ (D-1271).
+    function dcPatternDetails(r) {
+        const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
+        return `<div class="dc-details">
+            ${line("Pattern", `${F.esc(r.kind_word || "")}: ${F.esc(r.title || "")} · ${F.go("open it on Blocked Traffic Patterns →", F.target("blockedpatterns", { pick: r.key }))}`)}
+            ${line("Covers", F.esc(r.covers || ""))}
+            ${line("Tries", `${F.count(r.flows || 0)} · first ${F.dateTime(r.first_seen)} · last ${F.dateTime(r.last_seen)}`)}
+            ${line("History", (r.history || []).slice().reverse().map(h => `${F.dateTime(h.at)}: ${F.esc(h.text)}`).join("<br>"))}
+            <div class="small muted">${r.status === "dismissed" ? "Dismissed: never alerts again; its tries are still collected. Back to Needs You makes it New; Delete drops it, and a later try makes it a new pattern."
+                : "Acknowledged: collected quietly. Back to Needs You makes it New again."} Its tries never come to New Connections.</div>
+        </div>`;
+    }
+    // A dismissed Second Opinion hit's ▸ (D-1273).
+    function dcOpinionDetails(r) {
+        const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
+        return `<div class="dc-details">
+            ${line("Named By", (r.sources || []).map(F.esc).join(", "))}
+            ${line("Also Seen As", (r.names || []).map(F.esc).join(", "))}
+            ${line("Clients", (r.clients || []).map(c => `${F.esc(c.name)} <span class="muted">· ${F.count(c.n)} · last ${F.dateTime(c.last)}</span>`).join("<br>"))}
+            ${line("Connections", `${F.count(r.flows || 0)} · first ${F.dateTime(r.first_seen)} · last ${F.dateTime(r.last_seen)}${(r.directions || []).length ? ` · ${F.esc(r.directions.join(", "))}` : ""}`)}
+            ${line("Dismissed", `${F.dateTime(r.at)} · ${F.go("Second Opinion →", "secondopinion")}`)}
+            <div class="small muted">Dismissed = Continue Allowing: not offered again, its connections still counted. It comes back to To Decide by itself only if a source that didn't name it then starts naming it; Offer Again puts it back now.</div>
+        </div>`;
+    }
     views.decided = {
         source: () => "/api/decided-page",
         get every() { return aiThreads.busy ? 3 : 60; },
@@ -1801,6 +1931,42 @@
                 const [key, label] = JSON.parse(value);
                 const go = await plDialog("Delete This Decision?", `Delete ${label}?\nIt comes back to New Connections only if new traffic is seen.`, [["yes", "Delete", true], ["no", "Cancel"]]);
                 return go === "yes" ? plMsg(await post("/api/policy/delete", { keys: [key] })) : null;
+            }
+            if (action === "dc-offer") {
+                const [id, label] = JSON.parse(value);
+                if (await plDialog("Offer Again?", `Put ${label} back in To Decide on Second Opinion?`, [["yes", "Offer Again", true], ["no", "Cancel"]]) !== "yes") return null;
+                return plMsg(await post("/api/second-opinion/hit", { id, to: "new" }));
+            }
+            if (action === "dc-pattern") {
+                const [id, what, label] = JSON.parse(value);
+                const ask = what === "delete" ? ["Delete This Pattern?", `Delete ${label}?
+The tries seen so far are dropped; if it happens again, it comes back as a new pattern.`, "Delete"]
+                    : ["Back to Needs You?", `Move ${label} back to Needs You?
+It flags the menu and Status again until you act on it.`, "Back to Needs You"];
+                if (await plDialog(ask[0], ask[1], [["yes", ask[2], true], ["no", "Cancel"]]) !== "yes") return null;
+                return plMsg(await post("/api/blocked-patterns/act", { id, action: what }));
+            }
+            if (action === "dc-reopen") {
+                const [id, label] = JSON.parse(value);
+                if (await plDialog("Reopen?", `Reopen ${label}?
+It goes back to Outbound Review to decide again.`, [["yes", "Reopen", true], ["no", "Cancel"]]) !== "yes") return null;
+                return plMsg(await post("/api/outbound/decide", { id, outcome: "reopen" }));
+            }
+            if (action === "dc-unmute") {
+                const [id, label] = JSON.parse(value);
+                if (await plDialog("Unmute?", `Stop muting ${label}?
+Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true], ["no", "Cancel"]]) !== "yes") return null;
+                return plMsg(await post("/api/alarms/act", { action: "unmute", id }));
+            }
+            if (action === "dc-quiet") {
+                const [id, what, label] = JSON.parse(value);
+                if (what === "stop" && await plDialog("Stop Quieting?", `Stop quieting ${label}?\nIts next tries come to Violations again.`, [["yes", "Stop Quieting", true], ["no", "Cancel"]]) !== "yes") return null;
+                return plMsg(await post("/api/policy/quiet", { id, action: what }));
+            }
+            if (action === "dc-unsilence") {
+                const [key, label] = JSON.parse(value);
+                const go = await plDialog("Stop Silencing?", `Stop silencing ${label}?\nIts connections come back to New Connections with their next traffic.`, [["yes", "Stop Silencing", true], ["no", "Cancel"]]);
+                return go === "yes" ? plMsg(await post("/api/silences/remove", { id: key })) : null;
             }
             return null;
         },
@@ -1818,7 +1984,17 @@
             // chosen From goes to. ✕ Clear empties both.
             const from = String((ctx.filter || {}).from || ""), to = String((ctx.filter || {}).to || "");
             const id = side => side.mac || side.name || "";
-            const shown = all.filter(r => !show || r.intent === show);
+            // One table (owner, 4 Dec 2026, D-1266): decisions and silences; the rings are its filters.
+            // Client (owner, 4 Dec 2026, D-1274): every row that covers one client, whatever its kind:
+            // the client itself, a group it is in, its network, or All Devices.
+            const client = String((ctx.filter || {}).client || "");
+            const cl = (s.clients || []).find(c => c.mac === client);
+            const covers = (r, c) => (r.covers || []).some(x => x.scope === "all"
+                || (x.scope === "client" && String(x.id).toUpperCase() === c.mac)
+                || (x.scope === "group" && c.groups.some(g => g.id === String(x.id) || (x.name && g.name === x.name)))
+                || (x.scope === "network" && ((x.id && x.id === c.network.id) || (x.name && x.name === c.network.name))));
+            const forClient = cl ? all.filter(r => covers(r, cl)) : all;
+            const shown = forClient.filter(r => !show || r.intent === show);
             const rows = shown.filter(r => (!from || id(r.src) === from) && (!to || id(r.dst) === to));
             const choices = (list, side, key, label, chosen) => {
                 const seen = new Map();
@@ -1827,44 +2003,70 @@
                 return `<label class="rg-pick"><span class="small muted">${label}</span><select data-view-search="${key}" aria-label="${label}">
                     <option value="">All</option>${opts.map(([v, x]) => `<option value="${F.esc(v)}"${v === chosen ? " selected" : ""}>${F.esc(x.name)} (${F.count(x.n)})</option>`).join("")}</select></label>`;
             };
+            const clientPick = `<label class="rg-pick"><span class="small muted">Client</span><select data-view-search="client" aria-label="Client">
+                    <option value="">All</option>${(s.clients || []).map(c => { const n = all.filter(r => covers(r, c)).length;
+                        return n ? `<option value="${F.esc(c.mac)}"${c.mac === client ? " selected" : ""}>${F.esc(c.name)} (${F.count(n)})</option>` : ""; }).join("")}</select></label>`;
             const search = `<div class="dc-search">
+                ${clientPick}
                 ${choices(shown.filter(r => !to || id(r.dst) === to), "src", "from", "From", from)}
                 ${choices(shown.filter(r => !from || id(r.src) === from), "dst", "to", "To", to)}
-                ${from || to ? F.go("✕ Clear", F.target("decided", show ? { show } : {}), "btn small") : ""}</div>`;
-            const allowed = all.filter(r => r.intent === "allow").length;
+                ${from || to || client ? F.go("✕ Clear", F.target("decided", show ? { show } : {}), "btn small") : ""}</div>
+                ${cl ? `<div class="small muted">${F.esc(cl.name)}: what covers it by itself, through ${cl.groups.length ? `its group${cl.groups.length > 1 ? "s" : ""} ${cl.groups.map(g => F.esc(g.name)).join(", ")}, ` : ""}its network ${F.esc(cl.network.name || "--")}, or All Devices.</div>` : ""}`;
+            const allowed = forClient.filter(r => r.intent === "allow").length, blocked = forClient.filter(r => r.intent === "block").length;
+            const silenced = forClient.filter(r => r.kind === "silence").length, quieted = forClient.filter(r => r.kind === "quiet").length, muted = forClient.filter(r => r.kind === "mute").length, outbound = forClient.filter(r => r.kind === "outbound").length, patterns = forClient.filter(r => r.kind === "pattern").length, opinions = forClient.filter(r => r.kind === "opinion").length;
+            const kinds = { decision: "Decision", silence: "Silence", quiet: "Quieted Pattern", mute: "Alarm Mute", outbound: "Outbound", pattern: "Blocked Pattern", opinion: "Second Opinion" };
+            const arrow = { to: "→", from: "←", both: "↔" };
             const ring = (label, count, share, tone, value) => F.ring(label, count, share, tone + (show === value ? " on" : ""),
-                F.target("decided", show === value || !value ? {} : { show: value }));
+                F.target("decided", { ...(client ? { client } : {}), ...(show === value || !value ? {} : { show: value }) }));
             const body = rows.map(r => {
                 const open = dcOpen.has(r.key);
-                const tone = r.intent === "allow" ? "good" : "bad";
+                const quiet = r.kind === "silence", pattern = r.kind === "quiet", mute = r.kind === "mute", ob = r.kind === "outbound", bp = r.kind === "pattern", so = r.kind === "opinion";
+                const tone = quiet || mute || bp || so ? "muted" : pattern ? "warn" : ob ? (r.decision === "Normal" ? "good" : "muted") : r.intent === "allow" ? "good" : "bad";
+                const label = `${r.src.name} ${arrow[r.dir] || "→"} ${r.dst.name} · ${r.port}`;
                 // data-row-id: the row keeps its place under the mouse when ▸ turns ▾.
-                return `<tr data-row-id="${F.esc(r.key)}"><td class="nowrap" data-sort="${r.at || 0}"><a href="#" class="dc-tog" data-view-action="dc-open" data-value="${F.esc(r.key)}" title="${open ? "Hide" : "Show"} what was kept">${open ? "▾" : "▸"}</a> ${F.dateTime(r.at)}</td>
+                return `<tr data-row-id="${F.esc(r.key)}"><td class="nowrap" data-sort="${r.at || 0}"><a href="#" class="dc-tog" data-view-action="dc-open" data-value="${F.esc(r.key)}" title="${open ? "Hide" : "Show"} ${quiet || pattern || mute ? "what it caught" : ob || bp || so ? "the item" : "what was kept"}">${open ? "▾" : "▸"}</a> ${F.dateTime(r.at)}</td>
+                    <td>${kinds[r.kind] || "Decision"}${r.due ? ` <span class="bad small">check-in due</span>` : ""}</td>
                     <td>${r.src.mac && /:/.test(r.src.mac) ? F.go(F.esc(r.src.name), F.target("devices", { mac: r.src.mac })) : F.esc(r.src.name)}</td>
+                    <td data-sort="${F.esc(r.dir || "to")}">${arrow[r.dir] || "→"}</td>
                     <td>${r.dst.mac && /:/.test(r.dst.mac) ? F.go(F.esc(r.dst.name), F.target("devices", { mac: r.dst.mac })) : F.esc(r.dst.name)}</td>
-                    <td class="nowrap">${F.esc(r.port)}</td>
+                    <td class="nowrap"${bp ? ` data-tip="${F.esc(r.port)}"` : ""}>${F.esc(ob || so ? String(r.port).toUpperCase() : bp && r.port.split(", ").length > 4 ? `${r.port.split(", ").slice(0, 4).join(", ")} +${r.port.split(", ").length - 4} more` : r.port)}</td>
                     <td class="nowrap" data-sort="${F.esc(r.decision)}"><span class="pl-pill ${tone}">${F.esc(r.decision)}</span></td>
                     <td class="num" data-sort="${r.flows || 0}">${F.count(r.flows || 0)}</td>
                     <td class="nowrap" data-sort="${r.last_seen || 0}">${r.last_seen ? F.dateTime(r.last_seen) : `<span class="muted">--</span>`}</td>
-                    <td>${btn("pl-ret", "dc-delete", JSON.stringify([r.key, `${r.src.name} → ${r.dst.name} · ${r.port}`]), "Delete", PL_TIPS["pl-delete-rows|Delete"])}</td></tr>`
+                    <td>${so ? btn("pl-ret", "dc-offer", JSON.stringify([r.key, r.dst.name]), "Offer Again", "Back to To Decide on Second Opinion")
+                        : bp ? btn("pl-ret", "dc-pattern", JSON.stringify([r.key, "needs", r.title]), "Back to Needs You", "Make it New again: it flags until you act on it")
+                        + (r.status === "dismissed" ? btn("pl-ret", "dc-pattern", JSON.stringify([r.key, "delete", r.title]), "Delete", "Drop it: a later try makes it a new pattern") : "")
+                        : ob ? btn("pl-ret", "dc-reopen", JSON.stringify([r.key, `${r.src.name}: ${r.title || r.dst.name}`]), "Reopen", "Back to Outbound Review to decide again")
+                        : mute ? btn("pl-ret", "dc-unmute", JSON.stringify([r.key, `${r.dst.name} on ${r.src.name}`]), "Unmute", "Stop this mute: alarms like it flag again")
+                        : pattern ? (r.due ? btn("pl-ret", "dc-quiet", JSON.stringify([r.key, "renew", label]), "Keep Quieting", "Still harmless: quiet it 30 more days") : "")
+                        + btn("pl-ret", "dc-quiet", JSON.stringify([r.key, "stop", label]), "Stop Quieting", "Its next tries come to Violations again")
+                        : quiet ? btn("pl-ret", "dc-unsilence", JSON.stringify([r.key, label]), "Stop Silencing", "End this silence: its connections come back to New Connections with their next traffic")
+                        : btn("pl-ret", "dc-delete", JSON.stringify([r.key, label]), "Delete", PL_TIPS["pl-delete-rows|Delete"])}</td></tr>`
                     // Always there, hidden when closed: opening one never moves rows around.
-                    + `<tr class="dc-open"${open ? "" : " hidden"}><td colspan="8">${open ? dcDetails(r) : ""}</td></tr>`;
+                    + `<tr class="dc-open"${open ? "" : " hidden"}><td colspan="10">${open ? (so ? dcOpinionDetails(r) : bp ? dcPatternDetails(r) : ob ? dcOutboundDetails(r) : mute ? dcMuteDetails(r) : quiet ? dcSilenceDetails(r) : pattern ? dcQuietDetails(r) : dcDetails(r)) : ""}</td></tr>`;
             }).join("");
             const r = s.decided_review;
             const nightly = r ? `Claude's nightly look at Decisions (03:00), ${F.dateTime(r.at)}: ${r.changed ? `${F.count(r.changed)} changed, ${F.count(r.asked)} looked at${r.answered_at ? ` · ${F.count(r.carried_on)} carried on` : r.asked ? " · waiting for Claude" : r.claude_off ? " · Claude is off (Settings, Ask Claude), so none were looked at" : ""}` : "nothing changed"}${r.to_patterns?.length ? ` · ${F.count(r.to_patterns.length)} at an address no client has, moved to Blocked Traffic Patterns` : ""}` : "Claude's nightly look at Decisions (03:00) hasn't run yet.";
-            const words = { allow: "Allowed only", block: "Blocked only" }[show];
+            const words = { allow: "Allowed only", block: "Blocked only", silence: "Silences only", quiet: "Quieted Patterns only", mute: "Alarm Mutes only", outbound: "Outbound Normal / Handled only", pattern: "Blocked Traffic Patterns only", opinion: "Second Opinion dismissals only" }[show];
             // Decisions quiet for 90 days are dropped at night (owner, 20 Nov 2026): the last ones, named.
             const dropped = s.dropped && s.dropped.labels.length ? ` · Dropped ${F.dateTime(s.dropped.at)} (quiet for 90 days): ${s.dropped.labels.map(F.esc).join(", ")}` : "";
             return `<div class="status-view decided-view">
                 <div class="pl-rings">
-                    ${ring("Decided", all.length, 1, "st-decided", "")}
-                    ${ring("Allowed", allowed, all.length ? allowed / all.length : 0, "good", "allow")}
-                    ${ring("Blocked", all.length - allowed, all.length ? (all.length - allowed) / all.length : 0, "bad", "block")}
+                    ${ring("All", forClient.length, 1, "st-decided", "")}
+                    ${ring("Allowed", allowed, forClient.length ? allowed / forClient.length : 0, "good", "allow")}
+                    ${ring("Blocked", blocked, forClient.length ? blocked / forClient.length : 0, "bad", "block")}
+                    ${ring("Silenced", silenced, forClient.length ? silenced / forClient.length : 0, "acked", "silence")}
+                    ${ring("Quieted", quieted, forClient.length ? quieted / forClient.length : 0, "warn", "quiet")}
+                    ${ring("Muted", muted, forClient.length ? muted / forClient.length : 0, "acked", "mute")}
+                    ${ring("Outbound", outbound, forClient.length ? outbound / forClient.length : 0, "good", "outbound")}
+                    ${ring("Patterns", patterns, forClient.length ? patterns / forClient.length : 0, "acked", "pattern")}
+                    ${ring("Second Opinion", opinions, forClient.length ? opinions / forClient.length : 0, "acked", "opinion")}
                 </div>
                 <section class="st-box">
-                    <div class="st-head"><span class="pl-dot st-decided"></span><h2>Decided</h2><span class="pl-sec-count small muted">${words ? `${F.esc(words)} · ${F.go("× Show All", "decided")} · ` : ""}${F.count(rows.length)} decision${rows.length === 1 ? "" : "s"} · ${F.go("New Connections Review →", "policy")}</span></div>
-                    <div class="small muted pl-sec-sub">Every decision, newest first. ▸ shows why it was decided, what was done in Firewalla, what was tried and the conversation with Claude. A decision isn't reopened here: if something isn't right, look into it with ${F.go("Show Me How", "howto")}, or Delete it so its next traffic comes to New Connections. Flows: the last 7 days.</div>
+                    <div class="st-head"><span class="pl-dot st-decided"></span><h2>Decisions &amp; Silences</h2><span class="pl-sec-count small muted">${words ? `${F.esc(words)} · ${F.go("× Show All", "decided")} · ` : ""}${F.count(rows.length)} row${rows.length === 1 ? "" : "s"} · ${F.go("New Connections Review →", "policy")}</span></div>
+                    <div class="small muted pl-sec-sub">Every decision, every silence (Silence… on New Connections and Violations), every Quieted Pattern (Violations), every Alarm Mute (Alarms) every Outbound Review item marked Normal or Handled every Blocked Traffic Pattern you acknowledged or dismissed and every Second Opinion hit you dismissed, newest first; the rings above filter the table. ▸ shows why it was decided, what was done in Firewalla, what was tried and the conversation with Claude. A decision isn't reopened here: if something isn't right, look into it with ${F.go("Show Me How", "howto")}, or Delete it so its next traffic comes to New Connections. Flows: the last 7 days.</div>
                     ${search}
-                    ${rows.length ? `<div><table class="dc-table"><thead><tr><th>Decided</th><th>From</th><th>To</th><th>Port</th><th>Your Decision</th><th class="num">Flows, 7 Days</th><th>Last Seen</th><th>Delete</th></tr></thead><tbody>${body}</tbody></table></div>`
+                    ${rows.length ? `<div><table class="dc-table"><thead><tr><th>When</th><th>Kind</th><th>From</th><th>Direction</th><th>To</th><th>Port</th><th>Your Choice</th><th class="num">Flows, 7 Days</th><th>Last Seen</th><th>Undo</th></tr></thead><tbody>${body}</tbody></table></div>`
                         : `<div class="muted lt-empty">${show || from || to ? "Nothing here." : "Nothing decided yet."}</div>`}
                     <div class="small muted lt-foot">${nightly} · A decision with no traffic for 90 days is dropped; its next traffic comes to New Connections${dropped}</div>
                 </section>
@@ -2925,7 +3127,8 @@
                 .concat((s.by_kind || []).map(([k, c]) => `<a class="lt-tab${filter.kind === k ? " on" : ""}" href="${F.href(F.target("alarms", { ...filter, kind: filter.kind === k ? undefined : k }))}">${F.esc(k)} · ${c}</a>`)).join("");
             const flagged = s.alarms.filter(r => r.flag && kindOk(r)).map(r => r.aid);
             // Your mutes, under the Muted filter (a mute with no alarm left would otherwise have no Unmute).
-            const mutes = stF === "muted" && (s.mutes || []).length ? `<div class="al2-mutes small"><strong>Your Mutes · ${s.mutes.length}</strong>${s.mutes.map(m => `<div class="al2-mute">${F.esc(alMuteWords(m))}${m.note ? ` <span class="muted">· ${F.esc(m.note)}</span>` : ""} <span class="muted">· ${m.silenced || 0} alarm${m.silenced === 1 ? "" : "s"} now${m.from === "Mark Normal" ? " · was Mark Normal" : ""}</span> ${btn("plain", "al-unmute", m.id, "Unmute")}</div>`).join("")}</div>` : "";
+            // Your mutes are listed on Decisions & Silences (D-1269), with Unmute there; a link under the Muted filter.
+            const mutes = stF === "muted" && (s.mutes || []).length ? `<div class="al2-mutes small"><strong>Your Mutes · ${s.mutes.length}</strong> · ${F.go("listed on Decisions &amp; Silences, with what each muted →", F.target("decided", { show: "mute" }))}</div>` : "";
             const tone = n.critical ? "bad" : n.high ? "warn" : "good";
             const headline = n.critical ? `${n.critical} Critical Alarm${n.critical === 1 ? "" : "s"} to Acknowledge` : n.high ? `${n.high} Serious Alarm${n.high === 1 ? "" : "s"} to Acknowledge` : "No Alarms Need You";
             const read = s.at ? `read from your MSP ${F.ago(now - s.at)}` : "not read from your MSP yet";
@@ -3475,7 +3678,7 @@
                 <section class="st-box" id="so-hits"><div class="st-head"><h2>To Decide</h2></div>
                     ${of("new").length ? hitTable(of("new")) : `<div class="${page.scanned_at ? "small good" : "muted lt-empty"}">${page.scanned_at ? "Nothing To Decide Yet" : "Not checked yet."}</div>`}</section>
                 ${folded("ls", "On Your MSP List", "seen on one of your MSP target lists", of("blocked"))}
-                ${folded("dm", "Dismissed", "not offered again unless a new source names one", of("dismissed"))}
+                ${of("dismissed").length ? `<div class="small muted">${F.count(of("dismissed").length)} dismissed (Continue Allowing): not offered again unless a new source names one · ${F.go("listed on Decisions &amp; Silences, with Offer Again →", F.target("decided", { show: "opinion" }))}</div>` : ""}
                 <section class="st-box" id="so-lists"><div class="st-head"><h2>Pending Upload to MSP</h2></div>
                     ${update}
                     ${!M ? `<div class="small muted">Select an Upload Method to see what is ready to upload.</div>` : `
@@ -3656,11 +3859,7 @@
             const doneRows = done.map(p => `<tr><td>${bpBrief(p)}</td><td data-sort="${p.resolved_at || 0}">${F.dateTime(p.resolved_at)}</td>
                 <td data-sort="${p.last_seen || 0}">${F.dateTime(p.last_seen)}</td><td>${bpBtn("needs", p.id, "Back to Needs You")}</td></tr>`);
             exp("bpDone", ["Pattern", "Resolved", "Pattern Last Seen"], done.map(p => [p.title, F.dateTime(p.resolved_at), F.dateTime(p.last_seen)]));
-            // 6. Dismissed, at the very bottom.
-            exp("bpDis", ["Pattern", "Kind", "Dismissed", "Pattern Last Seen", "Tries"], dis.map(p => [p.title, p.kind_word, F.dateTime(p.dismissed_at), F.dateTime(p.last_seen), p.tries]));
-            const disRows = dis.map(p => `<tr><td>${bpBrief(p)}</td><td>${F.esc(p.kind_word)}</td><td data-sort="${p.dismissed_at || 0}">${F.dateTime(p.dismissed_at)}</td>
-                <td data-sort="${p.last_seen || 0}">${F.dateTime(p.last_seen)}</td><td data-sort="${p.tries}">${F.count(p.tries)}</td>
-                <td>${bpBtn("needs", p.id, "Back to Needs You")}${bpBtn("delete", p.id, "Delete")}</td></tr>`);
+            // 6. Dismissed: listed on Decisions & Silences (owner, 4 Dec 2026, D-1272), with Back to Needs You and Delete there.
             const nf = of("failed").length, nn = of("new").length;
             const head = (title, n, note) => `<div class="st-head"><h2>${title}</h2><span class="small muted">${F.count(n)}${note ? " · " + note : ""}</span></div>`;
             return `<div class="status-view rules-view">
@@ -3669,21 +3868,20 @@
                     ${F.ring("New", nn, nn ? 1 : 0, nn ? "warn" : "good", "", "to look at")}
                     ${F.ring("Acknowledged", ack.length, ack.length / Math.max(1, ps.length), "", "", "collected quietly")}
                     ${F.ring("Monitoring", mon.length, mon.length / Math.max(1, ps.length), "", "", "waiting to see if your fix holds")}
-                    ${F.ring("Dismissed", dis.length, dis.length / Math.max(1, ps.length), "", "", "never alert")}
+                    ${F.ring("Dismissed", dis.length, dis.length / Math.max(1, ps.length), "", F.target("decided", { show: "pattern" }), "never alert · on Decisions & Silences")}
                 </div>
                 <section class="st-box">${head("Every Pattern", needs.length, "the ones that need you, Fix Failed first · click one to see it in Patterns")}
                     <div class="small muted">Blocked tries that say nothing about your rules collect here instead of in New Connections: the router blocked them, nothing was sent, and no client has the address (or it is Firewalla's own gear, or your rules block it too). Anything allowed, anything your rules allow, anything that sent data, or the same client on a new port still comes to New Connections.</div>
                     ${table("bpNeeds", ["Status", "Kind", "Pattern", "Sources", "Port", "Addresses", "Tries", "First Try", "Last Try"], needRows, "Nothing needs you: no new patterns and no failed fixes.")}</section>
                 <section class="st-box">${head("Patterns", picked ? 1 : 0, picked ? "the one you opened" : "Needs You")}
                     ${picked ? box(picked) : `<div class="small muted">Click a pattern in Every Pattern to see it here.</div>`}</section>
-                <section class="st-box">${head("Acknowledged", ack.length, "collected quietly · click one to see its connections")}
+                <section class="st-box">${head("Acknowledged", ack.length, "collected quietly · click one to see its connections · also listed on Decisions & Silences")}
                     ${table("bpAck", ["Pattern", "Kind", "Tries", "Last Try", ""], ackRows, "None acknowledged.")}</section>
                 <section class="st-box">${head("Monitoring", mon.length, `after Resolved - Monitor · a new try brings it back to Every Pattern as Fix Failed · resolved by itself after ${page.resolve_days} days with no try`)}
                     ${table("bpMon", ["Pattern", "Monitoring Started", "Pattern Last Seen", ""], monRows, "Nothing being monitored.")}</section>
                 ${done.length ? `<section class="st-box">${head("Resolved", done.length, `no try in ${page.resolve_days} days of monitoring · kept ${page.keep_days} days`)}
                     ${table("bpDone", ["Pattern", "Resolved", "Pattern Last Seen", ""], doneRows, "")}</section>` : ""}
-                <section class="st-box">${head("Dismissed", dis.length, "never alert; their tries are still collected · Delete: it comes back as a new pattern if it happens again")}
-                    ${table("bpDis", ["Pattern", "Kind", "Dismissed", "Pattern Last Seen", "Tries", ""], disRows, "None dismissed.")}</section>
+                <div class="small muted">${F.count(dis.length)} dismissed pattern${dis.length === 1 ? "" : "s"}: they never alert, their tries are still collected · ${F.go("listed on Decisions &amp; Silences, with Back to Needs You and Delete →", F.target("decided", { show: "pattern" }))}</div>
             </div>`;
         }
     };
@@ -6382,8 +6580,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             : i.firewalla.length ? `<span class="pl-tag warn">FIREWALLA ALSO FLAGGED: ${F.esc([...new Set(i.firewalla.map(a => a.kind))].join(", "))}</span>`
             : `<span class="pl-tag">FIREWALLA DIDN'T FLAG</span>`;
         const done = { normal: "Normal", handled: "Handled", needs_attention: "Needs Attention" }[i.status];
-        const outcome = i.outcome ? `<div class="small"><span class="muted">${done} · ${i.outcome.by === "claude" ? "by Claude" : i.outcome.by === "hidden" ? "on its own (you hid it on Traffic)" : "by you"} · ${F.dateTime(i.outcome.at)}</span>${i.outcome.reason ? " · " + F.esc(i.outcome.reason) : ""}</div>` : "";
-        const buttons = i.status === "open" ? btn("block", "needs_attention", i.id, "Needs Attention") + btn("allow", "normal", i.id, "Normal") + aiAsk(obPage?.claude, i.id)
+        const outcome = i.outcome ? `<div class="small"><span class="muted">${done} · ${i.outcome.by === "claude" ? "by Claude" : i.outcome.by === "hidden" ? "on its own (you hid it on Traffic)" : i.outcome.by === "silence" ? "on its own (silenced)" : "by you"} · ${F.dateTime(i.outcome.at)}</span>${i.outcome.reason ? " · " + F.esc(i.outcome.reason) : ""}</div>` : "";
+        const buttons = i.status === "open" ? btn("block", "needs_attention", i.id, "Needs Attention") + btn("allow", "normal", i.id, "Normal") + btn("plain", "ob-silence", i.id, "Silence…", "Stop items like this coming here: pick who and what") + aiAsk(obPage?.claude, i.id)
             : i.status === "needs_attention" ? btn("plain", "handled", i.id, "Mark Handled") + btn("allow", "normal", i.id, "Normal")
             : btn("plain", "reopen", i.id, "Reopen");
         const sev = i.status === "needs_attention" ? "critical" : i.status === "open" && i.tab === "review" ? "high" : "";
@@ -6430,12 +6628,67 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         },
     };
 
+    // Silence… on an Outbound item (D-1275): who (this client, its group,
+    // its network, All Devices) and what (this site or list, or every item of
+    // this kind). Matching open items are filed as Normal by themselves.
+    function obSilenceAsk(id) {
+        return new Promise(async resolve => {
+            const dlg = document.getElementById("infoDialog"), body = document.getElementById("infoBody");
+            const ch = await fetch("/api/outbound/silence/choices?id=" + encodeURIComponent(id), { cache: "no-store" }).then(x => x.json()).catch(() => null);
+            if (!ch) { say("Couldn't reach the dashboard: try again."); return resolve(null); }
+            if (!ch.ok) return resolve(ch);
+            const srcs = ch.src.map(x => ({ ...x, label: x.scope === "all" ? "All Devices" : `${{ client: "This client", group: "Its group", network: "Its network" }[x.scope]}: ${x.name}` }));
+            const whats = ch.what;
+            document.getElementById("infoTitle").textContent = "Silence Outbound Items Like This";
+            body.innerHTML = `<div class="al2-dlg">
+                <div class="small muted">${F.esc(ch.title || "")}</div>
+                <div class="al2-q">Who</div>${alRadio("obSlSrc", srcs, 0)}
+                <div class="al2-q">What</div>${alRadio("obSlWhat", whats, 0)}
+                <div class="al2-q">Why <span class="muted">(optional)</span></div><textarea id="obSlWhy" rows="2"></textarea>
+                <p class="small" id="obSlPreview">&nbsp;</p>
+                <p class="small muted">Matching items, now and later, are filed as Normal by themselves instead of waiting in To Triage or To Review; like any Normal item one comes back only if it grows 10 times. The silence is listed on Decisions &amp; Silences with what it filed, where Stop Silencing ends it.</p>
+                <div class="small bad" id="obSlErr"></div>
+                <div class="dg-buttons"><button type="button" class="card-button pl-btn allow" id="obSlSave">Silence</button><button type="button" class="card-button pl-btn" id="obSlCancel">Cancel</button></div></div>`;
+            const picked = () => {
+                const at = name => Number(dlg.querySelector(`input[name="${name}"]:checked`)?.value || 0);
+                const src = srcs[at("obSlSrc")], what = whats[at("obSlWhat")];
+                return { src: { scope: src.scope, id: src.id || "" }, what: { kind: what.kind, key: what.key || "" }, why: document.getElementById("obSlWhy").value.trim() };
+            };
+            let seq = 0;
+            const preview = async () => {
+                const mine = ++seq, res = await post("/api/outbound/silence/preview", picked()).catch(() => null);
+                if (mine !== seq) return;
+                const el = document.getElementById("obSlPreview");
+                if (!el) return;
+                el.className = "small" + (res?.ok ? "" : " bad");
+                el.textContent = !res ? "Couldn't reach the dashboard." : !res.ok ? res.error
+                    : `${res.words}: files ${res.count} open item${res.count === 1 ? "" : "s"} as Normal now${res.count > 1 ? ` (${res.rows.slice(0, 4).join("; ")}${res.count > 4 ? "; …" : ""})` : ""}.`;
+            };
+            body.querySelectorAll('input[type="radio"]').forEach(x => x.addEventListener("change", preview));
+            preview();
+            let done = false;
+            const finish = v => { if (done) return; done = true; dlg.removeEventListener("close", onClose); resolve(v); };
+            const onClose = () => finish(null);
+            dlg.addEventListener("close", onClose);
+            document.getElementById("obSlCancel").onclick = () => dlg.close();
+            document.getElementById("obSlSave").onclick = async e => {
+                e.target.disabled = true;
+                const res = await post("/api/outbound/silence/add", picked()).catch(() => null);
+                if (!res || res.ok === false) { e.target.disabled = false; document.getElementById("obSlErr").textContent = res?.error || "Couldn't reach the dashboard: try again."; return; }
+                finish(res);
+                dlg.close();
+            };
+            if (!dlg.open) dlg.showModal();
+        });
+    }
+
     views.outbound = {
         source: () => "/api/outbound",
         // Every 3 seconds while Claude is working on an item, else 60.
         get every() { return aiBusy(obPage?.claude) ? 3 : 60; },
         async onAction(action, value) {
             if (action === "ask-claude") return askAbout("outbound", value, "this Outbound item");
+            if (action === "ob-silence") return plMsg(await obSilenceAsk(value));
             let reason = "";
             if (action === "normal") {
                 reason = window.prompt("Normal: why is this expected? (It's learned and won't come back unless it grows 10x.)",
@@ -6454,7 +6707,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const size = { triage: n.triage, review: n.review, needs_attention: n.needs_attention,
                 normal: (s.normal || []).length, watched: (s.watched || []).length };
             const tabs = OB_TABS.map(([id, label, list]) => `<a class="lt-tab${tab[0] === id ? " on" : ""}" href="${F.href(F.target("outbound", { t: id || undefined }))}">${label} · ${size[list]}</a>`).join("");
-            const list = tab[2] === "watched" ? obWatched(s) : (s[tab[2]] || []).map(outboundRow).join("");
+            // Normal and Handled are listed on Decisions & Silences (D-1270), with Reopen there.
+            const list = tab[2] === "watched" ? obWatched(s)
+                : tab[2] === "normal" ? ((s.normal || []).length ? `<div class="small muted">${F.count((s.normal || []).length)} item${(s.normal || []).length === 1 ? "" : "s"} marked Normal or Handled · ${F.go("listed on Decisions &amp; Silences, with Reopen →", F.target("decided", { show: "outbound" }))}</div>` : "")
+                : (s[tab[2]] || []).map(outboundRow).join("");
             const empty = { triage: "Nothing to triage.", review: "No threat-list hits over the threshold.", needs_attention: "Nothing needs your attention.",
                 normal: "Nothing marked Normal yet.", watched: "Nothing in the Watched log." }[tab[2]];
             const tone = n.needs_attention ? "bad" : n.review ? "warn" : n.triage ? "info" : "good";

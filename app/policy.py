@@ -468,6 +468,85 @@ def policy_random_siblings(key):
     return [k for k in (f"{s}|{d}|{p} high" for s, d in ((src, dst), (dst, src)) for p in ("tcp", "udp")) if k != key]
 
 
+# SILENCES (owner, 4 Dec 2026, D-1266): quiet New Connections without
+# deciding. You pick the source (this client, its group, its network or all
+# devices), the direction (to: the source starts it; from: the destination
+# starts it; both), the destination (the same four) and the ports (this port,
+# or for a random-ports card every random TCP or UDP port; or any port).
+# A matching connection gets no New Connections card, no Violation (D-1268:
+# one listed and not yet chosen goes) and is not settled by default either: it stays undecided and recorded, and the Decisions page
+# lists the silence with what it caught. Groups and networks are looked up
+# when a connection is seen, so a client that joins a silenced group is
+# silenced too. Permanent until Stop Silencing.
+SILENCES_FILE = os.environ.get("FIREWALLA_SILENCES_FILE", os.path.join(DATA_DIR, "silences.json"))
+SILENCE_SCOPES = ("client", "group", "network", "all")
+SILENCE_DIRS = ("to", "from", "both")
+SILENCE_CAUGHT_DAYS = 7   # the hourly recording Policy reads holds 7 days
+silences_lock = threading.Lock()
+silence_hits = {}   # silence id -> {connection key: [label, last seen, flows]}, from the last build
+
+
+def silences_load():
+    with silences_lock:
+        found = policy_read_json(SILENCES_FILE)
+    return [s for s in (found or {}).get("silences") or [] if isinstance(s, dict) and s.get("id")]
+
+
+def silences_save(silences):
+    with silences_lock:
+        temporary = SILENCES_FILE + ".tmp"
+        with open(temporary, "w", encoding="utf-8") as handle:
+            json.dump({"silences": silences}, handle, indent=1)
+        os.replace(temporary, SILENCES_FILE)
+
+
+def silence_side_covers(side, mac, sides, place):
+    """side: a silence's {scope, id}; mac: one end of a connection; place:
+    that end's group-or-network id as Policy shows it ("g12" / "n<uuid>")."""
+    scope, sid = side.get("scope"), str(side.get("id") or "")
+    if scope == "all":
+        return True
+    if scope == "client":
+        return mac.upper() == sid.upper()
+    known = sides.get(mac) or {}
+    if scope == "group":
+        return sid in {str(g) for g in known.get("groups") or []} or place == "g" + sid
+    if scope == "network":
+        return known.get("network") == sid or place == "n" + sid
+    return False
+
+
+def silence_port_covers(ports, port_key):
+    key = (ports or {}).get("key")
+    if not key:
+        return True
+    if key == "random":
+        return str(port_key).endswith(" high")
+    return key == port_key
+
+
+def silence_covers(s, src, dst, port_key, sides, src_place="", dst_place=""):
+    """Does silence s cover the connection src -> dst on port_key?"""
+    if not silence_port_covers(s.get("ports"), port_key):
+        return False
+    to = silence_side_covers(s["src"], src, sides, src_place) and silence_side_covers(s["dst"], dst, sides, dst_place)
+    back = silence_side_covers(s["src"], dst, sides, dst_place) and silence_side_covers(s["dst"], src, sides, src_place)
+    return {"to": to, "from": back}.get(s.get("dir"), to or back)
+
+
+def silence_for(silences, c, sides):
+    """The first silence covering Policy connection c, or None."""
+    return next((s for s in silences if silence_covers(s, c["src"]["mac"], c["dst"]["mac"], c["port_key"], sides,
+                                                       c["src_group"]["id"], c["dst_group"]["id"])), None)
+
+
+def silence_words(s):
+    """'PC Sam (Client) → Cameras (Group) · Random Ports'"""
+    arrow = {"to": "→", "from": "←", "both": "↔"}.get(s.get("dir"), "↔")
+    side = lambda x: "All Devices" if x.get("scope") == "all" else f"{x.get('name') or x.get('id')} ({str(x.get('scope')).title()})"
+    return f"{side(s['src'])} {arrow} {side(s['dst'])} · {(s.get('ports') or {}).get('label') or 'Any Port'}"
+
+
 def policy_summary_only(pair):
     """A pair whose "allowed" records are only the router's summary of
     blocked tries: blocked tries, and allowed records under 2 KB each (per
@@ -659,6 +738,7 @@ def policy_build(now=None):
     with policy_lock:
         st = policy_state_load()
     dirty = policy_peer_names(st, {key: p["name"] for key, p in peers.items()})
+    silences, hits = [s for s in silences_load() if s.get("page", "policy") == "policy"], {}
     # Removed connections older than the recording itself are gone anyway.
     for key, at in list(st["removed"].items()):
         if now - at > LOCAL_TRAFFIC_RETENTION_SECONDS + 86400:
@@ -928,7 +1008,12 @@ def policy_build(now=None):
         """A connection with no decision: settled by default after a week,
         else a New Connections card while it is recent."""
         nonlocal dirty
-        if settles(c):
+        quiet = silence_for(silences, c, sides)
+        if quiet:
+            # Silenced (D-1266): no card, not settled; kept for the Decisions page.
+            if now - (c["last_seen"] or 0) <= SILENCE_CAUGHT_DAYS * 86400:
+                hits.setdefault(quiet["id"], {})[c["key"]] = [label(c), c["last_seen"], c["flows"]]
+        elif settles(c):
             intent = "allow" if c["rules"] == "allowed" else "block"
             decision = decisions[c["key"]] = {"intent": intent, "at": now, "label": label(c), "kind": "default", "status": "decided"}
             st["settled"].append({"at": now, "label": label(c)})
@@ -1011,6 +1096,7 @@ def policy_build(now=None):
         # summary records (tiny "allowed" records after blocked tries).
         violation_open = held = False
         working = bool(decision and decision.get("flow") and decision.get("status") != "decided")
+        silenced = silence_for(silences, c, sides)   # silences cover Violations too (D-1268)
         for kind, test in () if contradicted or working else (
                 # (not where a scheduled Block decides: allowed traffic is expected outside its hours, D-1154)
                 ("through", lambda p: p["rules"] == "blocked" and p["allowed_flows"] and not policy_summary_only(p)
@@ -1025,6 +1111,14 @@ def policy_build(now=None):
                 if (st["items"].get(item_key) or {}).get("status") == "review":
                     del st["items"][item_key]
                     dirty = True
+                continue
+            # Silenced (D-1268): not listed; one listed and not yet chosen goes.
+            if silenced:
+                if (st["items"].get(item_key) or {}).get("status") == "review":
+                    del st["items"][item_key]
+                    dirty = True
+                if any(test(p) for p in c["pair_list"]):
+                    hits.setdefault(silenced["id"], {})[c["key"]] = [label(c), c["last_seen"], c["flows"]]
                 continue
             pairs = [p for p in c["pair_list"] if test(p)]
             # Not judged until Missing Devices has had its first pass after a
@@ -1173,6 +1267,8 @@ def policy_build(now=None):
                 r["pattern"] = "decided:any:" + x["id"]
         patterns.append(dict(x, id="decided:any:" + x["id"], stage="decided", why=policy_why([r for r in decided if r["key"] in x["keys"]]),
                              items=[None] * len(x["keys"]), kinds=["decided"]))
+    silence_hits.clear()
+    silence_hits.update(hits)
     page = policy_page(st, conns, triage, patterns, review, decided, now)
     if dirty:
         with policy_lock:
@@ -1192,6 +1288,8 @@ def policy_build(now=None):
         "to_review": stage_n("review"), "rule_changes": stage_n("action") + stage_n("confirm"),
         "new_violations": len(page["violations"]), "review": len(page["flow"]) + len(page["violations"]),
         "quiet_due": sum(1 for q in page.get("quiet") or [] if q["due"]),
+        # Connections a silence kept off New Connections (D-1266), and the silences.
+        "silenced": sum(len(x) for x in hits.values()), "silences": len(silences),
         # The one count of blocked tries between clients (D-913), as on Blocked Between Clients.
         "blocked_24h": blocked_now["real"], "unanswered_24h": blocked_now["unanswered"],
     }
@@ -1850,7 +1948,7 @@ def policy_flow_step(st, conns, now):
                                 "how": "make_work" if f["kind"] == "make_work" else "changed", "watch": note,
                                 "refs": f["refs"] + ["flow:" + fid], "tried": f["tried"]}
             del st["flow"][fid]
-            policy_message(st, now, f"{f['title']}: {note}. Moved to Decisions.")
+            policy_message(st, now, f"{f['title']}: {note}. Moved to Decisions & Silences.")
             changed = True
     return changed
 
@@ -1936,10 +2034,133 @@ def policy_quiet_rows(st, now):
     """The Violations page's Quieted Patterns, newest first."""
     rows = []
     for q in (st.get("quiet_patterns") or {}).values():
-        rows.append({**{k: q.get(k) for k in ("id", "title", "names", "port", "rules", "rule_text", "max_day", "created",
+        rows.append({**{k: q.get(k) for k in ("id", "title", "names", "pair", "port", "rules", "rule_text", "max_day", "created",
                                                "review_at", "match_count", "last_at")},
                      "matches": (q.get("matches") or [])[-10:], "due": now >= (q.get("review_at") or 0)})
     rows.sort(key=lambda x: -(x["created"] or 0))
+    return rows
+
+
+def policy_quiet_table_rows(st, now):
+    """Quieted Patterns as Decisions & Silences rows (kind quiet, D-1268)."""
+    rows = []
+    for q in policy_quiet_rows(st, now):
+        names = q.get("names") or ["--"]
+        rule = ", ".join(f"#{p} {t}" for p, t in zip(q.get("rules") or [], q.get("rule_text") or [])) if len(q.get("rules") or []) == len(q.get("rule_text") or [])             else ", ".join(q.get("rule_text") or []) or ", ".join("#" + p for p in q.get("rules") or []) or "No rule named"
+        rows.append({
+            "key": q["id"], "kind": "quiet", "at": q.get("created"), "dir": "both",
+            "src": {"mac": "", "name": names[0]}, "dst": {"mac": "", "name": names[-1] if len(names) > 1 else "--"},
+            "port": q.get("port") or "--", "intent": "quiet", "decision": "Quieted", "title": q.get("title"),
+            "rule": rule, "max_day": q.get("max_day"), "review_at": q.get("review_at"), "due": q.get("due"),
+            "flows": q.get("match_count") or 0, "caught": q.get("match_count") or 0, "last_seen": q.get("last_at"),
+            "matches": q.get("matches") or [], "covers": [{"scope": "client", "id": m} for m in q.get("pair") or []]})
+    return rows
+
+
+def outbound_table_rows():
+    """Outbound Review items you marked Normal or Handled, as Decisions &
+    Silences rows (kind outbound, D-1270). Reopen puts one back."""
+    from traffic import outbound_lock, outbound_state_load   # traffic.py loads after this file
+    try:
+        with outbound_lock:
+            items = list(outbound_state_load()["items"].values())
+    except Exception:
+        traceback.print_exc()
+        return []
+    rows = []
+    for i in items:
+        if i.get("status") not in ("normal", "handled"):
+            continue
+        dev, out = i.get("device") or {}, i.get("outcome") or {}
+        dests = [d.get("name") for d in i.get("destinations") or [] if d.get("name")]
+        rows.append({
+            "key": i["id"], "kind": "outbound", "at": out.get("at") or i.get("created_at"), "dir": "to",
+            "src": {"mac": dev.get("mac") or "", "name": dev.get("name") or dev.get("mac") or "--"},
+            "dst": {"mac": "", "name": (", ".join(dests[:2]) + (f" +{len(dests) - 2}" if len(dests) > 2 else "")) or i.get("title") or "--"},
+            "port": ", ".join(dict.fromkeys(str(d.get("port")) for d in (i.get("destinations") or [])[:3] if d.get("port"))) or "--",
+            "intent": "outbound", "decision": "Normal" if i["status"] == "normal" else "Handled",
+            "by": out.get("by"), "why": out.get("reason") or "", "title": i.get("title"), "reasons": i.get("reasons") or [],
+            "destinations": [{k: d.get(k) for k in ("name", "country", "port", "flows", "last_at")} for d in (i.get("destinations") or [])[:12]],
+            "closed_flows": i.get("closed_flows") or 0, "flows": i.get("flows") or 0, "last_seen": i.get("last_at")})
+    return rows
+
+
+def blocked_pattern_rows():
+    """Blocked Traffic Patterns you acknowledged or dismissed, as Decisions &
+    Silences rows (kind pattern, D-1271). Monitoring and Resolved stay on
+    their own page, which tracks a fix."""
+    from blockpatterns import bp_load, bp_lock, bp_view   # loads after this file
+    try:
+        with bp_lock:
+            raw = [p for p in bp_load()["patterns"].values() if p.get("status") in ("watching", "dismissed")]
+            pats = [bp_view(p) for p in raw]
+            # The clients it tried too (a port scan's target), not only its sources (D-1274).
+            targets = {p["id"]: sorted({str(r.get("dst") or "").upper() for r in p["cards"].values() if not r.get("nobody") and ":" in str(r.get("dst") or "")}) for p in raw}
+    except Exception:
+        traceback.print_exc()
+        return []
+    rows = []
+    for p in pats:
+        srcs = p.get("sources") or []
+        dests = p.get("destinations") or []
+        rows.append({
+            "key": p["id"], "kind": "pattern", "at": p.get("status_at"), "dir": "to",
+            "src": {"mac": srcs[0]["mac"] if len(srcs) == 1 else "", "name": ", ".join(s["name"] for s in srcs[:3]) + (f" +{len(srcs) - 3}" if len(srcs) > 3 else "") or "--"},
+            "dst": {"mac": "", "name": (", ".join(dests[:2]) + (f" +{len(dests) - 2}" if len(dests) > 2 else "")) or "--"},
+            "port": p.get("port") or "--", "intent": "pattern", "decision": "Acknowledged" if p["status"] == "watching" else "Dismissed",
+            "status": p["status"], "title": p.get("title"), "kind_word": p.get("kind_word"), "covers": p.get("covers"), "hint": p.get("hint"),
+            "history": p.get("history") or [], "flows": p.get("tries") or 0, "last_seen": p.get("last_seen"),
+            "covers": [{"scope": "client", "id": m} for m in dict.fromkeys([x["mac"] for x in srcs] + targets.get(p["id"], []))],
+            "first_seen": p.get("first_seen")})
+    return rows
+
+
+def second_opinion_rows():
+    """Second Opinion hits you dismissed (Continue Allowing), as Decisions &
+    Silences rows (kind opinion, D-1273). Offer Again puts one back in To Decide."""
+    from secondopinion import api_second_opinion_page   # loads after this file
+    try:
+        hits = [h for h in api_second_opinion_page().get("hits") or [] if h.get("state") == "dismissed"]
+    except Exception:
+        traceback.print_exc()
+        return []
+    listed = lambda x, most: [str(v) for v in (x if isinstance(x, list) else list(x or {}))][:most]
+    rows = []
+    for h in hits:
+        clients = h.get("clients") or []
+        ports = listed(h.get("ports"), 4)
+        rows.append({
+            "key": h["id"], "kind": "opinion", "at": h.get("state_at"), "dir": "to",
+            "src": {"mac": clients[0]["mac"] if len(clients) == 1 else "", "name": ", ".join(c["name"] for c in clients[:2]) + (f" +{len(clients) - 2}" if len(clients) > 2 else "") or "--"},
+            "dst": {"mac": "", "name": h.get("target") or "--"}, "port": ", ".join(ports) or "--",
+            "intent": "opinion", "decision": "Dismissed", "sources": h.get("sources") or [], "names": listed(h.get("names"), 6),
+            "directions": listed(h.get("directions"), 2), "clients": [{"name": c["name"], "n": c["n"], "last": c["last"]} for c in clients[:10]],
+            "flows": h.get("n") or 0, "last_seen": h.get("last_seen"), "first_seen": h.get("first_seen"),
+            "covers": [{"scope": "client", "id": c["mac"]} for c in clients]})
+    return rows
+
+
+def alarm_mute_rows():
+    """Alarm Mutes as Decisions & Silences rows (kind mute, D-1269): who
+    (client, group, network, all) -> what (a remote, or an alarm type)."""
+    from traffic import api_alarms_page   # traffic.py loads after this file
+    try:
+        mutes = api_alarms_page().get("mutes") or []
+    except Exception:
+        traceback.print_exc()
+        return []
+    rows = []
+    for m in mutes:
+        scope = m.get("scope")
+        who = "All Devices" if scope == "all" else m.get("scope_name") or m.get("scope_id") or "--"
+        what = f'Alarm Type "{m.get("value")}"' if m.get("match") == "kind" else str(m.get("value") or "--")
+        rows.append({
+            "key": m["id"], "kind": "mute", "at": m.get("at"), "dir": "to",
+            "src": {"mac": m.get("scope_id") if scope == "device" else "", "name": who, "scope": scope},
+            "dst": {"mac": "", "name": what}, "port": "--", "intent": "mute", "decision": "Muted",
+            "why": m.get("note") or "", "from": m.get("from") or "", "match": m.get("match"), "value": m.get("value"),
+            "scope": scope, "covers": [{"scope": "client" if scope == "device" else scope, "id": m.get("scope_id") or "", "name": m.get("scope_name") or ""}],
+            "flows": m.get("silenced") or 0, "caught": m.get("silenced") or 0, "last_seen": m.get("last_at")})
     return rows
 
 
@@ -2097,6 +2318,7 @@ def policy_page(st, conns, triage, patterns, review, decided, now):
 
     def row_of(c, **extra):
         return {"key": c["key"], "src": c["src"], "dst": c["dst"], "port": c["port"], "port_key": c["port_key"],
+                "src_place": c["src_group"]["id"], "dst_place": c["dst_group"]["id"],   # for Silence… (D-1266)
                 "ports_seen": c.get("ports_seen") or [], "rule": word.get(c["rules"], "Unclear"), "blocked": c["blocked_flows"], "allowed": c["allowed_flows"],
                 "last_seen": c["last_seen"], "rule_change": c.get("rule_change"), **extra}
 
@@ -2222,6 +2444,10 @@ def policy_page(st, conns, triage, patterns, review, decided, now):
                          if r["kind"] == "through" else policy_blocked_what(r)),
                 "overridden_by": r.get("overridden_by") or [], "cause": r.get("cause"), "refs": [r["item"], r["key"]],
                 "rules": r.get("violation_rules"), "earlier": r.get("earlier") or [],
+                # For Silence… (D-1268): the pair, its port and each end's group or network.
+                "silence": {"src": {"mac": r["src"]["mac"], "name": r["src"]["name"]}, "dst": {"mac": r["dst"]["mac"], "name": r["dst"]["name"]},
+                            "port_key": r.get("port_key"), "port": r.get("port"),
+                            "src_place": (r.get("src_group") or {}).get("id") or "", "dst_place": (r.get("dst_group") or {}).get("id") or ""},
                 "rows": [{"rule": "Block" if r["kind"] == "through" else "Allow", "src": p["src"]["name"], "dst": p["dst"]["name"], "port": r["port"],
                           "ports_seen": r.get("ports_seen") or [],
                           "allowed": p["allowed_flows"], "blocked": p["blocked_flows"], "last": p["last_seen"],
@@ -2297,7 +2523,7 @@ def api_policy_decide(payload: dict = Body(default={})):
             return {"ok": False, "error": "That connection is gone (decided or quiet for 7 days)." if len(parts) == 1
                     else "Those connections are gone (decided or quiet for 7 days)."}
         name = names[0] if len(names) == 1 else f"{len(undo)} connections"
-        text = name + ": " + ", ".join(x for x in (f"{decided} to Decisions" if decided else "", f"{to_review} to Review" if to_review else "") if x) + "."
+        text = name + ": " + ", ".join(x for x in (f"{decided} to Decisions & Silences" if decided else "", f"{to_review} to Review" if to_review else "") if x) + "."
         policy_message(st, now, text, undo=undo)
         policy_state_save(st)
         policy_data(fresh=True)
@@ -2393,7 +2619,7 @@ def api_policy_undo(payload: dict = Body(default={})):
         now = time.time()
         m = next((x for x in st["messages"] if x["at"] == at and x.get("undo")), None)
         if not m or now - at > POLICY_UNDO_SECONDS:
-            return {"ok": False, "error": "Too late to undo: Delete it from Decisions, or Return it from Review."}
+            return {"ok": False, "error": "Too late to undo: Delete it from Decisions & Silences, or Return it from Review."}
         back = 0
         for k, refs in m["undo"].items():
             d = st["decisions"].get(k) or {}
@@ -2633,6 +2859,178 @@ def api_policy_delete(payload: dict = Body(default={})):
     return {"ok": True, "message": msg}
 
 
+def silence_options(mac, sides, groups, place=""):
+    """The four ways to name one end of a connection in a silence: this
+    client, each of its groups, its network, all devices."""
+    known = sides.get(mac) or {}
+    out = [{"scope": "client", "id": mac, "name": known.get("name") or recent_flow_device_name(mac, mac) or mac}]
+    gids = [str(g) for g in known.get("groups") or [] if str(g) in groups]
+    if not gids and place.startswith("g") and place[1:] in groups:
+        gids = [place[1:]]
+    out += [{"scope": "group", "id": g, "name": groups[g].get("name") or g} for g in gids]
+    network = known.get("network") or (place[1:] if place.startswith("n") and place != "nnone" else "")
+    if network:
+        out.append({"scope": "network", "id": network, "name": internet_interface_name(network) or network})
+    out.append({"scope": "all", "id": "", "name": "All Devices"})
+    return out
+
+
+def silence_port_options(port_key, port_label):
+    if str(port_key).endswith(" high"):
+        first = {"key": "random", "label": "Random Ports (TCP + UDP)"}
+    else:
+        first = {"key": port_key, "label": port_label or port_key}
+    return [first, {"key": "", "label": "Any Port"}]
+
+
+@app.get("/api/silences/choices")
+def api_silence_choices(src: str = "", dst: str = "", port_key: str = "", port: str = "", src_place: str = "", dst_place: str = ""):
+    """What the Silence… dialog offers for one New Connections row."""
+    sides, groups = access_sides()
+    return {"src": silence_options(src.upper()[:40], sides, groups, src_place[:80]),
+            "dst": silence_options(dst.upper()[:40], sides, groups, dst_place[:80]),
+            "ports": silence_port_options(port_key[:40], port[:80])}
+
+
+def silence_side_from(x, sides, groups):
+    """One end of a silence from the dialog ({scope, id}), its name looked
+    up here: (side, None) or (None, why not). Also used by Outbound Review's
+    Silence… (D-1275)."""
+    x = x if isinstance(x, dict) else {}
+    scope, sid = Fields(x).text("scope", 20), Fields(x).text("id", 80)
+    if scope not in SILENCE_SCOPES:
+        return None, "Pick who this is for."
+    if scope == "client":
+        sid = sid.upper()
+        if not Fields.MAC.match(sid):
+            return None, "That client is not known."
+        name = (sides.get(sid) or {}).get("name") or recent_flow_device_name(sid, sid) or sid
+    elif scope == "group":
+        if sid not in groups:
+            return None, "That group is not known."
+        name = groups[sid].get("name") or sid
+    elif scope == "network":
+        if not sid or not any(s.get("network") == sid for s in sides.values()):
+            return None, "That network is not known."
+        name = internet_interface_name(sid) or sid
+    else:
+        sid, name = "", "All Devices"
+    return {"scope": scope, "id": sid, "name": name}, None
+
+
+def silence_from_payload(payload):
+    """A silence from the dialog's choices, every name looked up here; or
+    (None, why not)."""
+    sides, groups = access_sides()
+    f = Fields(payload)
+    picked = {}
+    for end in ("src", "dst"):
+        side, error = silence_side_from(payload.get(end), sides, groups)
+        if error:
+            return None, error
+        picked[end] = side
+    direction = f.text("dir", 10)
+    if direction not in SILENCE_DIRS:
+        return None, "Pick a direction."
+    ports = payload.get("ports") if isinstance(payload.get("ports"), dict) else {}
+    key, label = Fields(ports).text("key", 40), Fields(ports).text("label", 80)
+    if key and key != "random" and not re.match(r"^(tcp|udp|icmp|same)( \S+)?$", key):
+        return None, "Those ports are not known."
+    if not key and picked["src"]["scope"] == "all" and picked["dst"]["scope"] == "all":
+        return None, "All Devices to All Devices on any port would silence everything: narrow one side or the ports."
+    return {"src": picked["src"], "dst": picked["dst"], "dir": direction,
+            "ports": {"key": key or None, "label": label or ("Random Ports (TCP + UDP)" if key == "random" else key or "Any Port")},
+            "why": f.text("why", 300)}, None
+
+
+def silence_preview(s):
+    """The New Connections rows silence s would take off now."""
+    sides = access_sides()[0]
+    data = policy_data()
+    rows = [r for item in (data.get("page") or {}).get("new") or [] for r in item.get("rows") or []]
+    rows += [v["silence"] for v in (data.get("page") or {}).get("violations") or [] if v.get("silence")]
+    return [f"{r['src']['name']} → {r['dst']['name']} · {r['port']}" for r in rows
+            if r.get("src_place") and silence_covers(s, r["src"]["mac"], r["dst"]["mac"], r.get("port_key") or "", sides,
+                                                     r["src_place"], r["dst_place"])]
+
+
+@app.post("/api/silences/preview")
+def api_silence_preview(payload: dict = Body(default={})):
+    s, error = silence_from_payload(payload)
+    if error:
+        return {"ok": False, "error": error}
+    found = silence_preview(s)
+    return {"ok": True, "words": silence_words(s), "count": len(found), "rows": found[:20]}
+
+
+@app.post("/api/silences/add")
+def api_silence_add(payload: dict = Body(default={})):
+    s, error = silence_from_payload(payload)
+    if error:
+        return {"ok": False, "error": error}
+    now = time.time()
+    found = silence_preview(s)
+    s = {"id": f"s{int(now * 1000)}", "at": now, "page": "policy", **s}
+    silences = silences_load()
+    silences.append(s)
+    silences_save(silences)
+    msg = f"Silenced: {silence_words(s)}. {len(found)} row{'' if len(found) == 1 else 's'} left New Connections and Violations. Stop Silencing is on Decisions & Silences."
+    with policy_lock:
+        st = policy_state_load()
+        policy_message(st, now, msg)
+        policy_state_save(st)
+        policy_data(fresh=True)
+    return {"ok": True, "message": msg}
+
+
+@app.post("/api/silences/remove")
+def api_silence_remove(payload: dict = Body(default={})):
+    sid = Fields(payload).text("id", 40)
+    silences = silences_load()
+    gone = [s for s in silences if s["id"] == sid]
+    if not gone:
+        return {"ok": False, "error": "That silence is gone."}
+    silences_save([s for s in silences if s["id"] != sid])
+    if gone[0].get("page") == "outbound":
+        from traffic import outbound_data, outbound_silence_words   # traffic.py loads after this file
+        outbound_data(fresh=True)
+        return {"ok": True, "message": f"Stopped silencing: {outbound_silence_words(gone[0])}. New items like it come to Outbound Review again; ones it filed stay Normal (Reopen on Decisions & Silences)."}
+    msg = f"Stopped silencing: {silence_words(gone[0])}. Its connections come back to New Connections and Violations."
+    with policy_lock:
+        st = policy_state_load()
+        policy_message(st, time.time(), msg)
+        policy_state_save(st)
+        policy_data(fresh=True)
+    return {"ok": True, "message": msg}
+
+
+def silence_rows():
+    """Silences as Decisions page rows (kind silence)."""
+    rows = []
+    side = lambda x: "All Devices" if x.get("scope") == "all" else x.get("name") or x.get("id")
+    outbound = None
+    for s in silences_load():
+        if s.get("page") == "outbound":
+            if outbound is None:
+                from traffic import outbound_silence_rows   # traffic.py loads after this file
+                outbound = True
+                rows += outbound_silence_rows([x for x in silences_load() if x.get("page") == "outbound"])
+            continue
+        caught = silence_hits.get(s["id"]) or {}
+        rows.append({
+            "key": s["id"], "kind": "silence", "at": s.get("at"), "dir": s.get("dir"),
+            "src": {"mac": s["src"]["id"] if s["src"]["scope"] == "client" else "", "name": side(s["src"]), "scope": s["src"]["scope"]},
+            "dst": {"mac": s["dst"]["id"] if s["dst"]["scope"] == "client" else "", "name": side(s["dst"]), "scope": s["dst"]["scope"]},
+            "port": (s.get("ports") or {}).get("label") or "Any Port", "intent": "silence", "decision": "Silenced",
+            "why": s.get("why"), "words": silence_words(s),
+            "covers": [{"scope": x["scope"], "id": x.get("id") or "", "name": x.get("name") or ""} for x in (s["src"], s["dst"])],
+            "flows": sum(x[2] or 0 for x in caught.values()), "caught": len(caught),
+            "last_seen": max((x[1] or 0 for x in caught.values()), default=0) or None,
+            "caught_rows": sorted(([k, *v] for k, v in caught.items()), key=lambda x: -(x[2] or 0))[:50],
+        })
+    return rows
+
+
 @app.post("/api/policy/violation")
 def api_policy_violation(payload: dict = Body(default={})):
     """A violation ({item, action}): keep (Keep My Rule: it clears and comes
@@ -2677,7 +3075,7 @@ def api_policy_violation(payload: dict = Body(default={})):
                 "intent": "allow", "at": now, "label": r["label"], "kind": "false_alarm", "status": "decided",
                 "how": "quieted", "refs": v["refs"], "why": r.get("why"), "fp": {"at": now, "kind": r["kind"]}, "quiet": q["id"]}
             del st["items"][key]
-            msg = f"{v['title']}: quieted. The same tries are recorded under Quieted Patterns; anything different still comes here."
+            msg = f"{v['title']}: quieted. The same tries are recorded as a Quieted Pattern on Decisions & Silences; anything different still comes here."
         elif action == "make_work":
             if internet or not v.get("cause"):
                 return {"ok": False, "error": "The dashboard can't name a likely cause for this one: Ask Claude, or use the Access Test."}
@@ -2968,7 +3366,23 @@ def api_decided_page():
     data = policy_data()
     with policy_lock:
         st = policy_state_load()
-    return {"loading": data.get("loading"), "updated_at": data.get("updated_at"), "rows": policy_decided_rows(data, st),
+    # One table (owner, 4 Dec 2026, D-1266): your decisions and your silences.
+    # Quieted Patterns from Violations too (D-1268): their one list is here now.
+    # And the Alarm Mutes from Alarms (D-1269).
+    rows = [{**r, "kind": "decision"} for r in policy_decided_rows(data, st)] + silence_rows() + policy_quiet_table_rows(st, time.time()) + alarm_mute_rows() + outbound_table_rows() + blocked_pattern_rows() + second_opinion_rows()
+    rows.sort(key=lambda r: -(r["at"] or 0))
+    # The Client picker (owner, 4 Dec 2026, D-1274): what each row covers
+    # (clients by MAC; a group, a network, or All Devices), and every client
+    # with its groups and network, so one client's rows are found whatever
+    # kind they are.
+    for r in rows:
+        r.setdefault("covers", [{"scope": "client", "id": x["mac"]} for x in (r["src"], r["dst"]) if ":" in str(x.get("mac") or "")])
+    sides, groups = access_sides()
+    clients = sorted(({"mac": mac, "name": x.get("name") or mac,
+                       "groups": [{"id": str(g), "name": (groups.get(str(g)) or {}).get("name") or str(g)} for g in x.get("groups") or []],
+                       "network": {"id": x.get("network") or "", "name": x.get("network_name") or (internet_interface_name(x["network"]) if x.get("network") else "")}}
+                      for mac, x in sides.items() if ":" in str(mac)), key=lambda c: natural_key(c["name"]))
+    return {"loading": data.get("loading"), "updated_at": data.get("updated_at"), "rows": rows, "clients": clients,
             "decided_review": st.get("decided_review"), "dropped": st.get("dropped"), "claude": claude,
             "rule_pids": data.get("rule_pids") or {}}
 
