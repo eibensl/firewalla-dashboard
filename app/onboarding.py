@@ -28,7 +28,7 @@ import time
 from fastapi import Body
 
 from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, msp, policy_read_json, state
-from router import access_device_protect, feature_settings, internet_interface_name
+from router import access_device_protect, feature_settings, internet_interface_name, quarantine_gid
 from access import (
     HOWTO_GROUP_SWITCHES, HOWTO_STEP_KEYS, HOWTO_UNTRIED_INTERNET, access_allowed_owner, access_is_gear, access_isolated, access_local_rules, access_paused, access_rule_text,
     access_list_entries, access_local_rows, access_sides, access_target_list_side, check_local_access, howto_addresses, howto_app, howto_direction, howto_expect, howto_fit,
@@ -39,7 +39,6 @@ from access import (
 from listcheck import api_quarantine_settings, list_check_lines
 from connections import connections_changed, details_load, details_lock, details_save, need_swap_side
 
-QUARANTINE = "1"   # Firewalla's Quarantine group id
 # Rule purposes Firewalla makes and keeps itself: never copied by hand.
 OB_FIREWALLA_PURPOSES = {"dap", "region_blocking", "advanced_threat_filtering", "family", "firewall"}
 OB_NEW = "new-ob"  # the new group a from-scratch client goes into, until Firewalla gives it an id
@@ -299,14 +298,27 @@ def ob_quarantine_check():
     read late after a restart, or a rename, brought the problem back)."""
     q = api_quarantine_settings()
     found = []   # (key, note)
+    # Where it is on (owner, 3 Dec 2026, D-1257). Firewalla applies New Device
+    # Quarantine to all devices (the box's switch on) or to the networks you
+    # pick (the box's off, each picked network's on). On for the box: nothing
+    # to say about a network. On for some networks: that is a choice, said
+    # once, naming the local networks left out (a WAN or a VPN is no place a
+    # new client joins). On nowhere: the box is off.
     box = (q.get("box") or {}).get("newDeviceTag") or {}
     if not box.get("state"):
-        found.append(("box-off", "New Device Quarantine is off for the box: new clients don't start in Quarantine. Turn it on in the Firewalla app (main page › + › New Device Quarantine)."))
-    for uuid, setting in sorted((feature_settings.get("networks") or {}).items()):
-        tag = ((setting or {}).get("new_device") or {}).get("newDeviceTag")
-        if isinstance(tag, dict) and tag.get("state") is False:
-            name = internet_interface_name(uuid) or uuid
-            found.append((f"net-off|{uuid}", f"New Device Quarantine is off on {name}: new clients there skip Quarantine. Turn it on for {name} in the Firewalla app (main page › + › New Device Quarantine)."))
+        on, off = [], []
+        for uuid, setting in sorted((feature_settings.get("networks") or {}).items()):
+            tag = ((setting or {}).get("new_device") or {}).get("newDeviceTag")
+            meta = INTERFACE_METADATA.get(uuid) or {}
+            if not isinstance(tag, dict) or meta.get("network_type") == "wan" or re.match(r"(wg|tun|vpn|ovpn)", str(meta.get("interface") or "")):
+                continue
+            (on if tag.get("state") else off).append(uuid)
+        name = lambda uuid: internet_interface_name(uuid) or uuid
+        if not on:
+            found.append(("box-off", "New Device Quarantine is off: new clients don't start in Quarantine. Turn it on in the Firewalla app (main page › + › New Device Quarantine)."))
+        elif off:
+            found.append(("nets-off|" + "|".join(off), f"New Device Quarantine is on for {', '.join(sorted(map(name, on), key=natural_key))} only: new clients on {', '.join(sorted(map(name, off), key=natural_key))} skip Quarantine. "
+                          "If that is meant, acknowledge this; if not, add the network in the Firewalla app (main page › + › New Device Quarantine)."))
     g = q.get("group") or {}
     texts = " ".join(str(r.get("matching") or "") for r in g.get("rules") or [] if r.get("action") == "block" and not r.get("disabled"))
     if "Local Networks" not in texts:
@@ -320,7 +332,7 @@ def ob_quarantine_check():
     names = {str(x.get("id")): x.get("name") for x in (state.get("groups") or {}).get("groups") or []}
     ssids = state.get("wifi_profiles") or {}
     for gid, gset in sorted((feature_settings.get("groups") or {}).items()):
-        if gid == QUARANTINE:
+        if gid == quarantine_gid():
             continue
         for uid in gset.get("wifi_networks") or []:
             into = f"the User {gset['user']}" if gset.get("user") else f"the group {names.get(gid) or gid}"
@@ -415,7 +427,7 @@ def ob_choices(x, sides, groups):
     groups (not Quarantine, not empty) and clients in no group (not Firewalla
     equipment, not itself). [{ref, name, kind, count}]"""
     out = [{"ref": f"g:{gid}", "name": g.get("name") or gid, "kind": "group", "count": len([m for m in g.get("members") or [] if m in sides])}
-           for gid, g in groups.items() if gid != QUARANTINE and any(m in sides for m in g.get("members") or [])]
+           for gid, g in groups.items() if gid != quarantine_gid() and any(m in sides for m in g.get("members") or [])]
     out += [{"ref": f"d:{m}", "name": s["name"], "kind": "client", "count": 1}
             for m, s in sides.items() if not s["groups"] and m != x["mac"] and not access_is_gear(s)]
     return sorted(out, key=lambda c: (c["kind"] != "group", natural_key(c["name"])))
@@ -676,7 +688,7 @@ def ob_features(groups):
     box = feature_settings.get("box") or {}
     running = box.get("running") or {}
     gset = feature_settings.get("groups") or {}
-    mine = [gid for gid in groups if gid != QUARANTINE]
+    mine = [gid for gid in groups if gid != quarantine_gid()]
     out = []
     for key, name in OB_GROUP_FEATURES:
         on = sum(1 for gid in mine if (gset.get(str(gid)) or {}).get(key))
@@ -809,7 +821,7 @@ def ob_changes(x, name, dest_gid, m_side):
     engine = {"doh": "doh", "adblock": "adblock", "family": "family_protect", "safe_search": "safe_search"}
     box_on = lambda k: bool(box.get(k)) and running.get(engine.get(k, k), True)
     gset = feature_settings.get("groups") or {}
-    q = gset.get(QUARANTINE) or {}
+    q = gset.get(quarantine_gid()) or {}
     dest = (gset.get(str(dest_gid)) or {}) if dest_gid else {}
     out = []
     lost = [n for k, n in HOWTO_GROUP_SWITCHES.items() if q.get(k) and not dest.get(k) and not box_on(k)]
@@ -890,7 +902,7 @@ def ob_not_covered(scope, groups, sides):
                 out.setdefault(f"{OB_RULE_ACTIONS[r['action']]}: #{r.get('pid')} {access_rule_text(r)}", set()).add(rule_where(r))
     else:
         for gid, g in gset.items():
-            if gid == QUARANTINE or gid not in groups:
+            if gid == quarantine_gid() or gid not in groups:
                 continue
             for k in g.get("on") or []:
                 add(k, f"group {(groups.get(gid) or {}).get('name') or gid}")
@@ -965,7 +977,7 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
            "client": {"name": x["name"], "ip": x.get("ip"), "online": x.get("online"), "network": x.get("network_name"), "private": ob_private(x["mac"])},
            "choices": choices,
            "clients": sorted(({"mac": m, "name": s["name"], "group": (groups.get(s["groups"][0]) or {}).get("name") if s["groups"] else None}
-                              for m, s in sides.items() if m != x["mac"] and not access_is_gear(s) and QUARANTINE not in s["groups"]),
+                              for m, s in sides.items() if m != x["mac"] and not access_is_gear(s) and quarantine_gid() not in s["groups"]),
                              key=lambda c: (natural_key(c["name"]), str(c["group"] or "~")))}   # A to Z by name (owner, 27 Nov 2026, D-1085)
     # A private Wi-Fi address isn't supported (owner, 23 Nov 2026, D-936): the
     # phone must have private addressing turned off, and then it rejoins under
@@ -980,7 +992,7 @@ def ob_plan(mac, mode=None, like=None, to=None, frm=None, name=None, conn=None, 
         twins = [{"mac": m, "name": s_["name"], "online": s_.get("online"), "ip": s_.get("ip"),
                   "ssid": ((state.get("wifi_stations") or {}).get(m) or {}).get("ssid"), "same_name": str(s_["name"]).strip().lower() == key}
                  for m, s_ in sides.items() if m != x["mac"] and not ob_private(m)
-                 and (str(s_["name"]).strip().lower() == key or (QUARANTINE in s_["groups"] and ((devices.get(m) or {}).get("first_found") or 0) >= recent))]
+                 and (str(s_["name"]).strip().lower() == key or (quarantine_gid() in s_["groups"] and ((devices.get(m) or {}).get("first_found") or 0) >= recent))]
         twins.sort(key=lambda t: (not t["same_name"], natural_key(t["name"])))
         out["gate"] = {"confirmed": pmac == "1", "twins": twins[:6], "ssid": ((state.get("wifi_stations") or {}).get(x["mac"]) or {}).get("ssid")}
         out["mode"] = None
@@ -1200,7 +1212,7 @@ def ob_mirror(x, shown, m_side, sides, groups, steps):
                       "msp": {"path": ["Groups & Users", "Quarantine", "Devices"], "fields": [["Untick", howto_id(shown), None]]},
                       "app": {"path": ["Devices", "Groups", "Quarantine"], "note": "Swipe left on it in the list, then tap Leave Group (Firewalla's New Device Quarantine help)."},
                       "note": f"Then Save. {m_side['name']} is in no group, so neither is {name}: it then has only what the steps below give it.",
-                      "undo": f"Move {name} back into Quarantine.", "watch": {"kind": "not_in_group", "mac": x["mac"], "group": QUARANTINE}})
+                      "undo": f"Move {name} back into Quarantine.", "watch": {"kind": "not_in_group", "mac": x["mac"], "group": quarantine_gid()}})
         fix["groups"] = {"move": {x["mac"]: None}, "new": {}}
     rules = [r for r in (state.get("policy_rules") or {}).get("rules") or [] if r.get("disabled") is not True]
     m_ips = set(howto_addresses(m_side)[0]) | set(m_side.get("ips") or [])
@@ -1297,7 +1309,7 @@ def api_onboarding_page(mac: str = None, mode: str = None, like: str = None, to:
     row = lambda s: {"mac": s["mac"], "name": s["name"], "ip": s.get("ip"), "online": s.get("online"), "network": s.get("network_name"),
                      "private": ob_private(s["mac"]), "ssid": (wifi.get(s["mac"]) or {}).get("ssid"), "first_found": (devices.get(s["mac"]) or {}).get("first_found"),
                      "twin": twin(s)}
-    quarantined = [row(sides[m]) for m in (groups.get(QUARANTINE) or {}).get("members") or [] if m in sides]
+    quarantined = [row(sides[m]) for m in (groups.get(quarantine_gid()) or {}).get("members") or [] if m in sides]
     loose = [row(s) for s in sides.values() if not s["groups"] and not access_is_gear(s) and s.get("online")]
     plan = ob_plan(mac, mode, like, to, frm, name, conn, want, wport, pmac, feat, net, how, pre) if mac else None
     if plan:
@@ -1570,7 +1582,7 @@ def off_plan(mac, keep=False):
     # Its group's last member (D-1109): deleting the group is offered after it
     # (its rules, Allowed Devices entries and lists that go with it), unless kept.
     gid = x["groups"][0] if x["groups"] else None
-    last = bool(gid) and gid != QUARANTINE and set(str(m).upper() for m in (groups.get(gid) or {}).get("members") or []) <= {x["mac"]}
+    last = bool(gid) and gid != quarantine_gid() and set(str(m).upper() for m in (groups.get(gid) or {}).get("members") or []) <= {x["mac"]}
     if last and not keep:
         more, pids = off_group_steps(gid, groups, rules_all)
         for one in more:
@@ -1613,7 +1625,7 @@ def api_offboarding_page(mac: str = None, keep: str = None):
     with off_empty_lock:
         kept = off_empty_load()["kept"]
     empty = [{"id": gid, "name": g.get("name") or gid, "kept": kept.get(str(gid)), "steps": off_group_steps(gid, groups, rules_all)[0]}
-             for gid, g in groups.items() if gid != QUARANTINE and not g.get("members")]
+             for gid, g in groups.items() if gid != quarantine_gid() and not g.get("members")]
     return {"candidates": sorted(rows, key=lambda r: natural_key(r["name"])), "plan": plan, "changes": changes,
             "empty_groups": sorted(empty, key=lambda e: natural_key(e["name"])), "updated_at": now}
 

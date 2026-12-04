@@ -519,7 +519,7 @@
                 // a Quarantine rule gone, VqLAN / Isolation off, each until fixed or acknowledged; counted
                 // here first, so the row and the * name it (and needsAll makes the row red).
                 onboarding: (() => {
-                    const members = ((d.groups?.groups || []).find(g => String(g.id) === "1") || {}).members || [];
+                    const members = ((d.groups?.groups || []).find(g => g.quarantine) || {}).members || [];
                     const found = new Map((d.devices || []).map(x => [String(x.mac || "").toUpperCase(), x.first_found || 0]));
                     const r = d.mac_rotation?.open || 0, q = members.length, p = d.quarantine_check?.open || 0;
                     const clients = q && r ? `client${q + r === 1 ? "" : "s"} to onboard (${q} in Quarantine, ${r} with a changed Wi-Fi address)`

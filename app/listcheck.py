@@ -35,7 +35,7 @@ from collections import Counter
 from fastapi import Body
 
 from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, msp, policy_read_json, router_ready, state
-from router import feature_settings, internet_interface_name
+from router import feature_settings, internet_interface_name, quarantine_gid
 from access import (
     ACCESS_HA_PAIRS, access_is_gear, access_rule_text, access_sides, access_target_list_side, howto_addresses, howto_app, howto_id,
     howto_list_owners, howto_own_list_name, howto_reserve_step, howto_reserved,
@@ -348,17 +348,18 @@ def api_list_check_decline(payload: dict = Body(default={})):
 def api_quarantine_settings():
     """New Device Quarantine as the router has it (23 Nov 2026, for Add a
     Client): the box's and each network's setting, and the Quarantine
-    group (id 1): its switches, members and the rules on it."""
+    group (router.quarantine_gid): its switches, members and the rules on it."""
     groups = {str(g.get("id")): g for g in (state.get("groups") or {}).get("groups") or []}
-    q = groups.get("1") or {}
+    gid = quarantine_gid()
+    q = groups.get(gid) or {}
     rules = [{"pid": r.get("pid"), "action": r.get("action"), "matching": (r.get("matching") or {}).get("label"), "direction": r.get("direction"),
               "disabled": r.get("disabled")}
              for r in (state.get("policy_rules") or {}).get("rules") or []
-             if any((r.get(x) or {}).get("kind") == "group" and str((r.get(x) or {}).get("id")) == "1" for x in ("applies_on", "matching"))]
+             if any((r.get(x) or {}).get("kind") == "group" and str((r.get(x) or {}).get("id")) == gid for x in ("applies_on", "matching"))]
     return {"box": (feature_settings.get("box") or {}).get("new_device"),
             "networks": {internet_interface_name(n) or n: v.get("new_device") for n, v in (feature_settings.get("networks") or {}).items()},
-            "group": {"name": q.get("name"), "vqlan": q.get("vqlan"), "isolation": q.get("isolation"), "members": q.get("members"),
-                      "settings": (feature_settings.get("groups") or {}).get("1"), "rules": rules}}
+            "group": {"id": gid, "name": q.get("name"), "vqlan": q.get("vqlan"), "isolation": q.get("isolation"), "members": q.get("members"),
+                      "settings": (feature_settings.get("groups") or {}).get(gid), "rules": rules}}
 
 
 # ============================================================

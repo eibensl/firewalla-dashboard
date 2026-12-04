@@ -1623,7 +1623,10 @@ def publish_groups(system_data, now):
             # A User's own group (core.name_user_groups): named as the User.
             "user": bool(raw.get("user")),
         })
-    groups.sort(key=lambda g: (g["id"] != "1", g["user"], natural_key(g["name"])))  # Quarantine first, Users last
+    quarantine = quarantine_gid()
+    for g in groups:
+        g["quarantine"] = g["id"] == quarantine   # pages find Quarantine by this, never by an id of their own
+    groups.sort(key=lambda g: (not g["quarantine"], g["user"], natural_key(g["name"])))  # Quarantine first, Users last
     state["groups"] = {"groups": groups, "updated_at": now}
 
 
@@ -1719,6 +1722,26 @@ def settings_on(policy):
 
 
 feature_settings = {}   # filled by publish_settings (kept out of /api/status: only Show Me How needs it)
+
+
+def quarantine_gid():
+    """The id of Firewalla's Quarantine group (owner, 3 Dec 2026, D-1257: it
+    was taken to be 1, and a user's box has it as 16, so every Quarantine
+    check there looked at no group at all). Read from where the box keeps
+    New Device Quarantine: policy.newDeviceTag = {state, tag} on the box and
+    on each network, the tag being the group new devices are put in. One
+    that is switched on is believed first; then any; then the group named
+    Quarantine; then 1."""
+    kept = [(feature_settings.get("box") or {}).get("new_device")] + [
+        (v or {}).get("new_device") for v in (feature_settings.get("networks") or {}).values()]
+    tags = [k["newDeviceTag"] for k in kept if isinstance(k, dict) and isinstance(k.get("newDeviceTag"), dict)]
+    for on in (True, False):
+        for tag in tags:
+            if bool(tag.get("state")) is on and str(tag.get("tag") or "").strip() not in ("", "0"):
+                return str(tag["tag"]).strip()
+    named = next((str(g.get("id")) for g in (state.get("groups") or {}).get("groups") or []
+                  if str(g.get("name") or "").strip().lower() == "quarantine"), None)
+    return named or "1"
 
 
 # Routes (owner, 27 Nov 2026, D-1110; to-do #18), read from the system data
