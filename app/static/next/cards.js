@@ -502,6 +502,9 @@
                 knowledge: w(d.knowledge?.waiting, "note from Claude", "to look at (a suggested entry, or one it disagrees with)", d.knowledge?.newest_at || 0),
                 // List Check (23 Nov 2026): target lists out of step with your clients, on the Target Lists page (24 Nov 2026, D-1062).
                 targetlists: w(d.list_check?.open, "target list item", "to check (List Check)", d.list_check?.newest_at || 0),
+                // Second Opinion (owner, 3 Dec 2026, D-1246): hits to decide and blocks waiting to be sent. Marked on its
+                // own page and its menu heading only: needsAll leaves it out of Status's Needs You.
+                secondopinion: w(d.second_opinion?.open, "Second Opinion item", "to decide or send (a hit a threat list names, or a block not in Firewalla yet)", d.second_opinion?.newest_at || 0),
                 // Blocked Traffic Patterns (owner, 27 Nov 2026, D-1104): new patterns and failed fixes.
                 // Port Forwards (owner, 27 Nov 2026, D-1108): forward and UPnP changes to acknowledge.
                 // Routes (owner, 27 Nov 2026, D-1110): routing changes to acknowledge.
@@ -567,6 +570,8 @@
             const toneOf = (page, at) => (at || 0) > (seen[page] || 0) ? "new" : "open";
             Object.entries(D.waiting(data)).forEach(([page, x]) => {
                 if (!x.n || !shows(page) || F.easyTopic(page)) return;
+                // Second Opinion flags on its own page and menu heading only (owner, 3 Dec 2026).
+                if (page === "secondopinion") return;
                 // Alarms: only Critical ones come to Status (D-1232).
                 if (page === "alarms") {
                     if (x.status) rows.push({ tone: "bad", text: `${x.status} Critical alarm${x.status === 1 ? "" : "s"} to acknowledge`, link: x.link, page, area: area(page), at: x.at || null });
@@ -2863,6 +2868,8 @@
         { id: "allowed", label: "Allowed Connections", icon: "exchange", view: "allowed", subtitle: "Which of your clients really talk to each other, and the router lets through · each pair with its ports and who starts each · from traffic seen, kept a year · for what the rules would allow, see Show Me How" },
         { id: "planned", label: "Planned Changes", icon: "clipboard", view: "planned", subtitle: "What should change · your Needs in your own words, and the changes waiting for your Firewalla rules" },
         { id: "alarms", label: "Alarms", icon: "bell", view: "alarms", subtitle: "Firewalla alarms from your MSP · last 30 days · read only" },
+        // Second Opinion (owner, 3 Dec 2026, D-1246): allowed internet traffic checked against threat lists Firewalla doesn't use.
+        { id: "secondopinion", label: "Second Opinion", icon: "eye-check", view: "secondopinion", subtitle: "The internet traffic Firewalla allowed, checked here against public threat lists it doesn't use · what it let through that a source names: add it to Pending Upload or dismiss it · the lists that go to your MSP, by the upload method you pick · add a list of your own to see what it would block" },
         { id: "outbound", label: "Outbound Review", icon: "upload-cloud", view: "outbound", subtitle: "Your clients' internet traffic · threat lists, Device Active Protect blocks, new behaviour · assessed for you" },
         { id: "internet", label: "Internet", icon: "cloud", view: "internet", subtitle: "Both WANs, and what the internet does to you · uptime 7 days, speed tests, inbound traffic 24 hours" },
         // Routes (owner, 27 Nov 2026, D-1110): how traffic leaves your network (after Internet in the menu).
@@ -2957,7 +2964,7 @@
         // happened, ask Claude. A heading's pages show in the order given here.
         { id: "s-equipment", label: "Network", icon: "router-signal", pages: ["internet", "routes", "network", "equipment", "radios", "netmanager", "vpn"] },
         { id: "s-devices", label: "Clients", icon: "devices", pages: ["devices", "wifi", "wired", "activity", "onboarding", "offboarding"] },
-        { id: "s-review", label: "Review", icon: "scale", pages: ["policy", "violations", "outbound", "alarms", "blockedpatterns", "openunused", "decided"] },   // Unused Openings is work to go through (D-1196)
+        { id: "s-review", label: "Review", icon: "scale", pages: ["policy", "violations", "outbound", "alarms", "secondopinion", "blockedpatterns", "openunused", "decided"] },   // Unused Openings is work to go through (D-1196)
         { id: "s-local", label: "Rules & Access", icon: "two-way", pages: ["assessment", "groups", "rules", "targetlists", "patterns", "portforwards", "planned", "allowed"] },
         { id: "s-tools", label: "Troubleshoot", icon: "lightbulb", pages: ["howto", "trafficpath", "sitetest", "rulepriority"] },
         { id: "s-traffic", label: "Traffic", icon: "globe", pages: ["flows", "internal", "localblocked", "inbound", "inallowed"] },

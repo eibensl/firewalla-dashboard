@@ -3324,6 +3324,176 @@
         }
     };
 
+    // Second Opinion (owner, 3 Dec 2026, D-1246..D-1249): the internet
+    // traffic Firewalla allowed, checked on the dashboard against public
+    // threat lists Firewalla doesn't use. Top to bottom: To Decide (owner,
+    // 3 Dec 2026, D-1250: only what Firewalla did NOT block comes here; Add
+    // to MSP List: onto the Seen list at the next update; Dismiss: not
+    // offered again unless a new source names it), what waits to be sent,
+    // what is on your MSP list and what you dismissed (both folded: address
+    // keys ls and dm open them), Pending Upload to MSP (D-1251: what you added
+    // from To Decide, the target lists it goes to, each list's name yours to
+    // change; D-1252: the Upload Method, Manual / Assisted / Automatic, and
+    // only that method's own controls; D-1253: nothing to upload shows until a
+    // method is picked, and only lists with something to upload are listed),
+    // New Rule Needed for Target List (D-1254: one row per list of ours that is
+    // in MSP with no Block rule yet; a row clears itself once a rule uses it),
+    // and the sources, where you add a
+    // list of your own by its address. Its * shows here and on its menu
+    // heading only, never on Status (D.needsAll leaves it out).
+    let soNewList = false;   // the "New Target List required" notice was shown: the next Upload Now makes the list
+    const SO_WAY = { out: "Out", in: "In" };
+    views.secondopinion = {
+        noFilterBar: true,
+        source: () => "/api/second-opinion-page",
+        every: 20,
+        async onAction(action, value) {
+            if (action === "so-hit") { const [to, id] = String(value).split(/\|(.*)/s); return post("/api/second-opinion/hit", { id, to }); }
+            if (action === "so-refresh") { const r = await post("/api/second-opinion/refresh", {}); say("Downloading every source again. The page shows the result in a minute or two."); return r; }
+            if (action === "so-source") { const [key, on] = String(value).split("|"); return post("/api/second-opinion/settings", { source: key, on: on === "on" }); }
+            if (action === "so-method") return post("/api/second-opinion/settings", { mode: value });
+            if (action === "so-upload") {
+                const el = document.getElementById("soToken"), token = (el?.value || "").trim();
+                const r = await post("/api/second-opinion/update", { token, new_list: soNewList });
+                // The list is full: say so once; the token stays in its box for the next Upload Now.
+                if (r.new_list) { soNewList = true; say(r.error); return r; }
+                soNewList = false;
+                if (el) el.value = "";
+                say(r.ok ? `Uploaded: ${r.created} list${r.created === 1 ? "" : "s"} created, ${r.updated} changed, ${r.same} already up to date.` : (r.error || "Not uploaded."));
+                return r;
+            }
+            if (action === "so-add-source") {
+                const url = document.getElementById("soSrcUrl"), name = document.getElementById("soSrcName");
+                const r = await post("/api/second-opinion/source", { url: (url?.value || "").trim(), name: (name?.value || "").trim() });
+                if (r.ok) { url.value = ""; name.value = ""; }
+                say(r.ok ? "Downloading it now. What it names in your last 7 days of allowed traffic shows under To Decide in a minute or two." : r.error || "Not added.");
+                return r;
+            }
+            if (action === "so-remove-source") {
+                if (!window.confirm("Remove this source?\n\nWhat only it named, and you haven't decided, leaves To Decide.")) return null;
+                return post("/api/second-opinion/source", { remove: value });
+            }
+            if (action === "so-name") {
+                const r = await post("/api/second-opinion/settings", { list: value, name: (document.getElementById("soName-" + value)?.value || "").trim() });
+                say(r.ok ? r.note : r.error || "Not changed.");
+                return r;
+            }
+            return null;
+        },
+        render(data, ctx) {
+            const page = ctx.source?.hits ? ctx.source : null;
+            if (!page) return `<div class="status-view"><section class="st-box">${F.empty("Loading…")}</section></div>`;
+            const s = page.settings, hits = page.hits, f = ctx.filter || {};
+            const of = st => hits.filter(h => h.state === st).sort((a, b) => b.last_seen - a.last_seen);
+            const client = c => `<a href="#" data-client="${F.esc(c.mac)}">${F.esc(c.name)}</a> <span class="small muted">× ${F.count(c.n)}</span>`;
+            const acts = h => h.state === "new"
+                ? btn("block", "so-hit", "queued|" + h.id, "Add to Pending Upload", h.up_front ? "The Hostile list already holds it: it is blocked once that list is uploaded and has its Block rule. This also adds it to Pending Upload."
+                    : "Moves it to Pending Upload to MSP, below: Firewalla blocks it once it is uploaded to your MSP target list")
+                  + btn("plain", "so-hit", "dismissed|" + h.id, "Dismiss", "Continue allowing it: it is not offered again, and later connections to it stay quiet. It comes back only if a source that doesn't name it today starts naming it")
+                : h.state === "dismissed" ? btn("plain", "so-hit", "new|" + h.id, "Offer Again", "Back to To Decide")
+                : btn("plain", "so-hit", "new|" + h.id, h.state === "queued" ? "Undo" : "Take Off the List", h.state === "queued" ? "Back to To Decide: it isn't uploaded" : "Back to To Decide: it leaves the Seen list at the next upload unless you add it again");
+            // Why a row is back in To Decide (D-1250).
+            const why = h => h.back ? `<div class="small warn">Dismissed ${F.dateTime(h.back.dismissed_at)}; now also named by ${h.back.sources.map(F.esc).join(", ")}</div>`
+                : h.was_listed ? `<div class="small warn" data-tip="Firewalla allowed it again after it went on your list: the list or its Block rule may be gone or switched off">Was on your MSP list (sent ${F.dateTime(h.was_listed)})</div>` : "";
+            const newSources = h => new Set(h.back?.sources || []);
+            const hitRow = h => `<tr>
+                <td><b>${F.esc(h.target)}</b>${h.entry && h.entry !== h.target ? `<div class="small muted">in ${F.esc(h.entry)}</div>` : ""}${h.names.length ? `<div class="small muted">${h.names.map(F.esc).join(", ")}</div>` : ""}${why(h)}</td>
+                <td>${h.kind === "ip" ? "Address" : "Site"}</td>
+                <td data-sort="${h.sources.length}">${h.sources.map(x => newSources(h).has(x) ? `<b class="warn">${F.esc(x)} (new)</b>` : F.esc(x)).join("<br>")}${h.up_front ? `<div class="small muted" data-tip="Enough sources agree on it: it is in the Hostile list">in the Hostile list</div>` : ""}${h.elsewhere ? `<div class="small muted">on your list ${F.esc(h.elsewhere)}</div>` : ""}</td>
+                <td data-sort="${h.clients.length}">${h.clients.slice(0, 4).map(client).join("<br>")}${h.clients.length > 4 ? `<div class="small muted">and ${h.clients.length - 4} more</div>` : ""}</td>
+                <td>${h.directions.map(d => SO_WAY[d] || d).join(", ") || "--"}</td>
+                <td>${h.ports.map(F.esc).join(", ") || "--"}</td>
+                <td class="num" data-sort="${h.n}">${F.count(h.n)}</td>
+                <td data-sort="${h.first_seen}">${F.dateTime(h.first_seen)}</td>
+                <td data-sort="${h.last_seen}">${F.dateTime(h.last_seen)}</td>
+                <td>${acts(h)}</td></tr>`;
+            const HIT_HEAD = `<thead><tr><th>Destination</th><th>Kind</th><th data-tip="Every source that names it">Named By</th><th>Clients</th><th data-tip="Out: one of your clients started it. In: the internet started it">Direction</th><th>Ports</th><th class="num">Connections</th><th>First Seen</th><th>Last Seen</th><th>Action</th></tr></thead>`;
+            const hitTable = rows => `<div class="al-hist-wrap"><table class="cl-table">${HIT_HEAD}<tbody>${rows.map(hitRow).join("")}</tbody></table></div>`;
+            // A folded part: its title line opens and closes it (kept in the page's address, so a refresh leaves it as it is).
+            const folded = (key, title, words, rows) => !rows.length ? "" : `<section class="st-box"><div class="st-head"><h2>${title} <span class="small muted">· ${F.count(rows.length)} · ${words}</span></h2>
+                ${F.go(f[key] ? "Hide" : "Show", F.target("secondopinion", { ...f, [key]: f[key] ? undefined : "1" }))}</div>${f[key] ? hitTable(rows) : ""}</section>`;
+            const plan = page.plan, live = p => p.lines || p.in_msp, waiting = plan.filter(p => live(p) && (!p.in_msp || p.add || p.remove || p.rename));
+            const seenName = (plan.find(p => p.role === "seen") || {}).name || "";
+            const total = page.own_lists + plan.filter(p => live(p) && !p.in_msp).length;
+            const summary = plan.filter(live).map(p => `${p.name}: ${p.in_msp ? `${p.add} line${p.add === 1 ? "" : "s"} added, ${p.remove} removed${p.rename ? `, renamed from "${p.msp_name}"` : ""}` : `created with ${p.lines} lines`}`).join("\n");
+            // A list's name is yours to choose (D-1251): typed here, kept on the dashboard, and given to the list in MSP at the next upload.
+            const nameBox = p => p.index !== 1 ? `<b>${hn(p.name)}</b>` : `<span class="dg-to"><textarea id="soName-${p.role}" rows="1" data-keep-text="soName-${p.role}" aria-label="Name of the ${p.role === "hostile" ? "Hostile" : "Seen"} list in MSP" spellcheck="false" onkeydown="if (event.key === 'Enter') event.preventDefault()">${F.esc((s.names || {})[p.role] || p.name.replace(/ 1$/, ""))}</textarea>${btn("plain", "so-name", p.role, "Save Name", "Keep this name. A list already in your MSP is renamed at the next upload")}</span>${p.role === "hostile" ? `<div class="small muted">shown in MSP as "${F.esc(p.name)}"</div>` : ""}`;
+            const planRows = waiting.map(p => `<tr><td>${nameBox(p)}${p.rename ? `<div class="small warn">in MSP as "${F.esc(p.msp_name)}" until the next upload</div>` : ""}<div class="small muted">${p.role === "hostile" ? "Spamhaus DROP, and addresses " + s.agree + " or more sources name" : "what you added from To Decide"}</div></td>
+                <td class="num" data-sort="${p.lines}" data-tip="The whole list as it should be now, of the 2,000 a list holds">${F.count(p.lines)} <span class="small muted">of ${F.count(page.list_lines)}</span></td>
+                <td>${p.in_msp ? `<span class="good">Yes</span>` : `<span class="warn">Not Yet</span>`}</td>
+                <td data-sort="${p.add + p.remove}">${!p.in_msp ? `<span class="${p.lines ? "warn" : "muted"}">${p.new_list ? "new list: Upload Now makes it" : p.lines ? "to create" : "created with its first item"}</span>` : p.add || p.remove || p.rename ? `<span class="warn">${F.count(p.add)} to add<br>${F.count(p.remove)} to remove${p.rename ? "<br>rename" : ""}</span>` : `<span class="muted">none</span>`}</td>
+                <td>${p.rules.length ? p.rules.map(pid => `<a class="rule-link bad" href="#" data-rule="${F.esc(pid)}">#${F.esc(pid)} block</a>${(p.domain_only || []).includes(pid) ? ` <span class="warn">Domain-only</span>` : ""}`).join(" ")
+                    : `<span class="warn" data-tip="Until a Block rule uses the list, nothing on it is blocked">None Yet</span>`}</td>
+                <td data-sort="${p.pushed_at || 0}">${p.pushed_at ? F.dateTime(p.pushed_at) : "--"}</td>
+                <td><a href="/api/second-opinion/lines?role=${F.esc(p.role)}&index=${p.index}" data-tip="The list's lines as a text file, to paste into the list in MSP by hand">Download Lines</a></td></tr>`).join("");
+            // A list in MSP still needs its rule while no Block rule in Block Mode Default uses it (D-1256: a Domain-only rule blocks no address).
+            const noRule = plan.filter(p => p.in_msp && !p.rules.some(pid => !(p.domain_only || []).includes(pid)));
+            const note = s.push_note;
+            // The Upload Method (owner, 3 Dec 2026, D-1252): one of three, and only that one's controls show.
+            const M = s.mode, kept = s.token_kept, needsList = plan.find(p => p.new_list);
+            const mBtn = (key, label, tip) => btn(!M ? "plain" : M !== key ? "plain so-off" : key === "keep" && !kept ? "block so-on" : "blue so-on", "so-method", key, label, tip);
+            const uploadNow = btn("plain", "so-upload", "", "Upload Now", "Uploads the lists below to your MSP: creates the ones not there yet, rewrites the ones that changed");
+            const noMsp = `<div class="small warn">Firewalla MSP isn't set up (${F.go("Settings", "settings")}): only Manual works until it is.</div>`;
+            const red = text => `<div class="small" style="color: var(--bad)">${text}</div>`;
+            const update = `<div class="st-list dg-set"><div class="st-line"><span>Upload Method:</span><span class="dg-to">
+                    ${mBtn("manual", "Manual", "You copy the new lines and paste them into the target list in MSP yourself")}
+                    ${mBtn("ask", "Assisted", "You paste your Full Access token and press Upload Now. The token is not kept")}
+                    ${mBtn("keep", "Automatic", M === "keep" && !kept ? "Not uploading: add your Full Access token on Settings › Second Opinion" : "Uploads by itself, with the Full Access token kept on Settings")}</span></div>
+                ${M === "ask" && s.msp ? `<div class="st-line"><span>Full Access Token</span><span class="dg-to">
+                    <textarea id="soToken" rows="1" data-keep-text="soToken" placeholder="Paste Full Access Token Here" data-tip="This token is not retained by the dashboard" aria-label="MSP Full Access token" spellcheck="false" autocomplete="off" onkeydown="if (event.key === 'Enter') event.preventDefault()"></textarea>
+                    ${uploadNow}</span></div>` : ""}
+                ${M === "manual" ? `<div class="st-line"><span>New Additions</span><span>${F.go(f.ad ? "Hide New Additions" : "Display New Additions for Copying", F.target("secondopinion", { ...f, ad: f.ad ? undefined : "1" }))}</span></div>` : ""}
+                </div>
+                ${M === "manual" && f.ad ? (page.additions.length ? `<div class="small">Copy these lines into the target list <b>${F.esc(seenName)}</b> in MSP:</div><textarea class="so-copy" readonly rows="${Math.min(12, page.additions.length + 1)}" aria-label="New lines to copy" onfocus="this.select()">${F.esc(page.additions.join("\n"))}</textarea>`
+                    : `<div class="small muted">No new additions to copy.</div>`) : ""}
+                ${M !== "manual" && !s.msp ? noMsp : ""}
+                ${M === "keep" && s.msp && !kept ? red(`Automatic is not uploading: add your Full Access token on ${F.go("Settings", "settings")} (Second Opinion).`) : ""}
+                ${M === "keep" && s.msp && kept && needsList ? red(`New Target List required (<b>${F.esc(needsList.name)}</b>); verify name and then click ${uploadNow}`) : ""}
+                ${M !== "manual" && s.pushed_at ? `<div class="small muted">Last upload ${F.dateTime(s.pushed_at)}.</div>` : ""}
+                ${note?.errors?.length ? `<div class="small warn">At the last upload: ${note.errors.map(F.esc).join(" ")}</div>` : ""}`;
+            const srcRows = page.sources.map(x => `<tr><td><b>${F.esc(x.name)}</b></td><td>${F.esc(x.what)}${x.own ? `<div class="small muted">${F.esc(x.url)}</div>` : ""}</td><td>${x.kind === "ip" ? "Addresses" : x.kind === "name" ? "Sites" : "Addresses and Sites"}</td>
+                <td class="num" data-sort="${x.entries || 0}">${x.entries == null ? "--" : F.count(x.entries)}</td>
+                <td data-sort="${x.fetched_at || 0}">${x.fetched_at ? F.dateTime(x.fetched_at) : "not yet"}</td>
+                <td>${!x.on ? `<span class="muted">Off</span>` : x.error ? `<span class="warn" data-tip="${F.esc(x.error)}">Download Failed</span>` : x.entries == null ? `<span class="muted">Waiting</span>` : `<span class="good">In Use</span>`}</td>
+                <td>${btn("plain", "so-source", `${x.key}|${x.on ? "off" : "on"}`, x.on ? "Turn Off" : "Turn On", x.on ? "Stop checking against this source" : "Check against this source again")}${x.own ? btn("plain", "so-remove-source", x.key, "Remove", "Take this source off the dashboard") : ""}</td></tr>`).join("");
+            return `<div class="status-view rules-view">
+                <div class="ring-row">
+                    ${F.ring("To Decide", of("new").length, of("new").length ? 1 : 0, of("new").length ? "warn" : "good", "", "Block or Continue Allowing")}
+                    ${F.ring("Pending Upload To MSP Target List", of("queued").length, of("queued").length ? 1 : 0, of("queued").length ? "warn" : "good", "", "")}
+                    ${F.ring("Watched", page.watched.addresses + page.watched.names, 1, "", "", `${F.count(page.watched.addresses)} addresses, ${F.count(page.watched.names)} sites`)}
+                    ${F.ring("Your Lists", total, total / 100, total >= 90 ? "warn" : "", "", "of the 100 Firewalla allows, with these")}
+                </div>
+                <section class="st-box" id="so-hits"><div class="st-head"><h2>To Decide</h2></div>
+                    ${of("new").length ? hitTable(of("new")) : `<div class="${page.scanned_at ? "small good" : "muted lt-empty"}">${page.scanned_at ? "Nothing To Decide Yet" : "Not checked yet."}</div>`}</section>
+                ${folded("ls", "On Your MSP List", "seen on one of your MSP target lists", of("blocked"))}
+                ${folded("dm", "Dismissed", "not offered again unless a new source names one", of("dismissed"))}
+                <section class="st-box" id="so-lists"><div class="st-head"><h2>Pending Upload to MSP</h2></div>
+                    ${update}
+                    ${!M ? `<div class="small muted">Select an Upload Method to see what is ready to upload.</div>` : `
+                    ${of("queued").length ? `<div class="small">${F.count(of("queued").length)} item${of("queued").length === 1 ? "" : "s"} from To Decide, for the MSP target list <b>${F.esc(seenName)}</b>. An item leaves here once your MSP has it on a target list, however it got there.</div>${hitTable(of("queued"))}`
+                        : `<div class="small muted">Nothing from To Decide is waiting. What you add there goes to the MSP target list <b>${F.esc(seenName)}</b>.</div>`}
+                    ${!(page.watched.addresses + page.watched.names) ? `<div class="small muted">The sources are still loading (a few minutes after a restart): what is ready to upload shows then.</div>`
+                        : !waiting.length ? `<div class="small ${plan.some(p => p.in_msp) ? "good" : "muted"}">${plan.some(p => p.in_msp) ? "Nothing to upload: your MSP has every list as it should be." : "Nothing to upload."}</div>` : `
+                    <div class="small muted"><b>Hostile</b> lists are addresses the sources agree on, blocked up front once uploaded. <b>Seen</b> holds what you add from To Decide.</div>
+                    <div class="al-hist-wrap"><table class="cl-table"><thead><tr><th>List</th><th class="num">Lines</th><th>In MSP</th><th data-tip="What the sources added and dropped since the last upload. An address stays in the list it is in, so none of these is a move between lists">Changes Waiting</th><th>Block Rule</th><th>Last Sent</th><th>By Hand</th></tr></thead>
+                    <tbody>${planRows}</tbody></table></div>`}
+`}</section>
+                ${!noRule.length ? "" : `<section class="st-box" id="so-rules"><div class="st-head"><h2>New Rule Needed for Target List</h2><span class="small muted">${F.count(noRule.length)} Block rule${noRule.length === 1 ? "" : "s"} to make or fix in MSP: Rules › Create Rule</span></div>
+                    <div class="al-hist-wrap"><table class="cl-table"><thead><tr><th>Target List</th><th>Action</th><th>Matching</th><th>On</th><th>Block Mode</th><th>What to Do</th></tr></thead>
+                    <tbody>${noRule.map(p => `<tr><td><b>${F.esc(p.msp_name || p.name)}</b></td><td><span class="bad-text" style="color: var(--bad)">Block</span></td><td>Target List › ${F.esc(p.msp_name || p.name)}</td><td>All Devices</td><td>Default</td><td>${p.rules.length ? `<span class="warn">Rule ${p.rules.map(pid => `<a class="rule-link" href="#" data-rule="${F.esc(pid)}">#${F.esc(pid)}</a>`).join(", ")} is Domain-only: change its Block Mode to Default</span>` : "Create the rule"}</td></tr>`).join("")}</tbody></table></div>
+                    <div class="small muted">Nothing on a list is blocked until its rule exists. A row clears by itself once the dashboard sees a Block rule in Block Mode Default using the list.</div></section>`}
+                <section class="st-box" id="so-sources"><div class="st-head"><h2>Sources</h2><span class="small muted">public threat lists Firewalla doesn't use · downloaded once a day and checked on the dashboard
+                    ${btn("plain", "so-refresh", "", "Download Now", "Fetch every source again now, then check the traffic")}</span></div>
+                    <div class="al-hist-wrap"><table class="cl-table"><thead><tr><th>Source</th><th>What It Lists</th><th>Kind</th><th class="num">Entries</th><th>Downloaded</th><th>Status</th><th>Switch</th></tr></thead>
+                    <tbody>${srcRows}</tbody></table></div>
+                    <div class="st-list dg-set"><div class="st-line"><span>Add a Source</span><span class="dg-to">
+                        <textarea id="soSrcUrl" rows="1" data-keep-text="soSrcUrl" placeholder="https://… the list's address" aria-label="A block list's address" spellcheck="false" onkeydown="if (event.key === 'Enter') event.preventDefault()"></textarea>
+                        <textarea id="soSrcName" rows="1" data-keep-text="soSrcName" placeholder="name (optional)" aria-label="A name for the source" spellcheck="false" onkeydown="if (event.key === 'Enter') event.preventDefault()"></textarea>
+                        ${btn("plain", "so-add-source", "", "Add Source", "Downloads the list and checks it against your last 7 days of allowed traffic: what it names shows under To Decide. Download Now fetches it again with the rest")}</span></div></div></section>
+            </div>`;
+        }
+    };
+
     // Blocked Traffic Patterns (owner, 27 Nov 2026, D-1104): blocked
     // tries between your clients that say nothing about your rules, collected
     // as patterns instead of New Connections rows: software searching the
@@ -6567,6 +6737,16 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 say(r.ok ? "Test alert sent" + (r.time ? " at " + r.time : "") + ". Check your inbox (and spam folder)." : "The test alert failed: " + (r.error || "unknown error"));
                 return r;
             }
+            // Second Opinion (owner, 3 Dec 2026, D-1249, D-1252): the MSP Full Access token kept here for the Automatic upload method; what is blocked.
+            if (action === "so-keep" || action === "so-forget" || action === "so-auto" || action === "so-agree") {
+                if (action === "so-forget" && !window.confirm("Delete the kept Full Access token?\n\nThe Automatic upload method stops uploading until a token is kept again. Nothing changes in your MSP.")) return null;
+                const el = document.getElementById("soKeepToken");
+                const r = await post("/api/second-opinion/settings", action === "so-keep" ? { token: (el?.value || "").trim() } : action === "so-forget" ? { forget: true }
+                    : action === "so-auto" ? { auto: value === "1" } : { agree: Number(String(value).split("|")[1]) });
+                if (r && r.ok && el) el.value = "";
+                if (!r.ok || r.note) say(r.ok ? r.note : r.error || "Not changed.");
+                return r;
+            }
             if (action.startsWith("menu-")) return settingsMenuAction(action, value);
             if (action === "pagesize") return window.FirewallaDashboard.pageSize.set(Number(value));
             if (action === "theme") return window.FirewallaDashboard.theme.set(String(value));
@@ -6716,6 +6896,18 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     </div>
                     <div class="small muted">${m.set ? "Used only to read your target lists and alarms. Removing it empties those pages; nothing changes in your MSP."
                         : "Optional. In MSP: Settings › API Tokens › Create, read-only. Without it the Alarms page and the target lists in rule popups stay empty."}</div></section>`)(s.msp)}
+                ${(o => !o ? "" : `<section class="st-box"><div class="st-head"><h2>Second Opinion</h2>${F.pill(o.token_kept ? "TOKEN KEPT" : "NO TOKEN KEPT", o.token_kept ? "good" : o.mode === "keep" ? "bad" : "muted")}</div>
+                    <!-- Second Opinion (owner, 3 Dec 2026, D-1249, D-1252): the MSP Full Access token for the Automatic upload method, and what is blocked. The method itself is picked on the page. -->
+                    <div class="st-list dg-set">
+                        <div class="st-line"><span>Upload Method</span><span>${{ manual: "Manual", ask: "Assisted", keep: "Automatic" }[o.mode] || "Not Picked Yet"} <span class="muted">· picked on ${F.go("Second Opinion", "secondopinion")}</span></span></div>
+                        ${o.token_kept
+                            ? `<div class="st-line"><span>Full Access Token</span><span>Kept on This Dashboard <span class="muted">· ${o.mode === "keep" ? "the lists upload by themselves" : "used once you pick Automatic"}</span> ${btn("plain", "so-forget", "", "Delete Token", "Delete the kept token now")}</span></div>`
+                            : `<div class="st-line"><span>Full Access Token</span><span class="dg-to"><textarea id="soKeepToken" rows="1" data-keep-text="soKeepToken" placeholder="paste the Full Access token, for Automatic" aria-label="MSP Full Access token to keep" spellcheck="false" autocomplete="off" onkeydown="if (event.key === 'Enter') event.preventDefault()"></textarea>${btn("plain", "so-keep", "", "Check and Keep", "The token is checked with your MSP and saved here, for the Automatic upload method")}</span></div>`}
+                        <div class="st-line"><span>Block a Hit</span>${btn("plain", "so-auto", o.auto ? "0" : "1", o.auto ? "By Itself" : "When I Say", o.auto ? "Every new hit goes on the Seen list without asking. Click for: only when you click Block" : "A hit is blocked only when you click Block. Click for: every new hit by itself")}</div>
+                        <div class="st-line"><span>Block Up Front</span><select data-view-action="so-agree" data-value="agree" aria-label="How many sources must name an address">
+                            <option value="3"${o.agree === 3 ? " selected" : ""}>Addresses 3 or more sources name</option><option value="2"${o.agree === 2 ? " selected" : ""}>Addresses 2 or more sources name (about 4 more lists)</option></select></div>
+                    </div>
+                    <div class="small muted">${o.msp ? "" : "Needs Firewalla MSP set up above. "}The lists are your MSP's target lists made by the dashboard, the one thing it writes to Firewalla; your own lists and your rules are never touched. A Full Access token can change anything in your MSP, so it is only kept here if you say so. The Upload Method, hits, lists and sources are on ${F.go("Second Opinion", "secondopinion")}.</div></section>`)(s.second_opinion)}
                 ${settingsClaudeBox(s.ask_claude)}
                 ${settingsAwakeBox(s.keep_awake)}
                 <section class="st-box"><div class="st-head"><h2>Credits and Licences</h2></div>

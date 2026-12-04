@@ -2372,6 +2372,14 @@ details.tf-group > summary::-webkit-details-marker { display: none; }
 .lc-facts dd { margin: 0; overflow-wrap: anywhere; }
 .lc-steps { margin: 0; padding-left: 20px; }
 .lc-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* Second Opinion: the picked Upload Method glows (D-1253) */
+.pl-btn.so-on { color: #fff; font-weight: 700; border: 2px solid var(--accent); background: color-mix(in srgb, var(--accent) 60%, transparent); text-shadow: 0 0 8px #fff; box-shadow: 0 0 6px #fff, 0 0 18px var(--accent), 0 0 36px var(--accent), inset 0 0 14px color-mix(in srgb, #fff 45%, transparent); }
+.pl-btn.so-on.block { border-color: var(--bad); background: color-mix(in srgb, var(--bad) 60%, transparent); box-shadow: 0 0 6px #fff, 0 0 18px var(--bad), 0 0 36px var(--bad), inset 0 0 14px color-mix(in srgb, #fff 45%, transparent); }
+/* the methods not picked are greyed out */
+.pl-btn.so-off { opacity: .4; filter: grayscale(1); background: transparent; border-color: var(--line-strong); color: var(--muted); box-shadow: none; text-shadow: none; }
+.pl-btn.so-off:hover { opacity: .75; }
+/* Second Opinion: the new lines to copy into MSP by hand (D-1252) */
+.so-copy { width: min(520px, 100%); font-family: var(--mono, monospace); margin: 4px 0 8px; }
 .lc-declined { margin-top: 10px; } .lc-declined > summary { cursor: pointer; }
 .lc-no { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 4px 0; }
 /* Target Lists › Lines: a line, an address and a list of ports have nowhere to break, so the table couldn't narrow and ran

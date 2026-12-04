@@ -12,6 +12,7 @@
 #   traffic.py    Outbound, Internet, Alarms, Destinations, Traffic pages
 #   portforwards.py Port Forwards page and its change watch
 #   routes.py     Routes page and its change watch
+#   secondopinion.py Second Opinion: threat lists checked against allowed traffic, list preview, MSP list updates
 #   assistant.py  Claude, Questions, daily digest, email alerts
 #   setup.py      the guided first-run setup (setup code, router access, checks)
 # A file imports only from files above it in this list. The few places
@@ -82,6 +83,9 @@ from portforwards import (   # Port Forwards (D-1108; its addresses register whe
 from routes import (   # Routes (D-1110; its addresses register when it loads)
     routes_worker,
 )
+from secondopinion import (   # Second Opinion (D-1246; its addresses register when it loads)
+    second_opinion_worker, so_settings_public,
+)
 from assistant import (
     CLAUDE_MODEL, alert_worker, alerts_public, button_wait, digest_settings, claude_batch_worker, claude_link_worker, claude_settings_public,
     digest_mail_settings, digest_public, digest_worker, initialize_questions, questions_worker,
@@ -143,6 +147,7 @@ def api_settings_page():
         "missing": missing_settings_view(),
         "msp": msp_settings_public(),
         "ask_claude": claude_settings_public(),
+        "second_opinion": so_settings_public(),
         "setup": setup_summary(),
         "keep_awake": keep_awake_public(),
     }
@@ -294,6 +299,7 @@ def startup():
         pf_worker,
         routes_worker,
         patterns_needs_worker,
+        second_opinion_worker,
     ):
         start_worker(work)
     if ON_WINDOWS:   # Keep This PC Awake (D-1228): its request belongs to its own thread
