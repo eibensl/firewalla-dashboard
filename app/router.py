@@ -543,7 +543,65 @@ def build_rule_identity_lookup(
         "vpn_peers_by_id": (
             vpn_peers_by_id
         ),
+        # For a network the places above don't name (find_rule_network).
+        "system_data": system_data,
     }
+
+
+# A rule's network that isn't in the router's network list (a user's report,
+# 3 Dec 2026, D-1258: such a rule showed the network's long id, a hex string,
+# as its name). uuid -> {"name", "where": [places in the router's data that
+# mention the id], "at"}; shown at /api/network-names, to see what the
+# router does say about it.
+rule_networks_unlisted = {}
+NETWORK_NAME_KEYS = ("name", "desc", "displayName", "display_name", "label", "intf")
+
+
+def find_rule_network(uuid, system_data):
+    """Look through all the router sent for a network id the network list
+    doesn't have: a part kept under that id, or one carrying it as its uuid
+    or id, that has a name. -> its name or None. Rules themselves are left
+    out (they only point at it). Looked for again every 10 minutes."""
+    kept = rule_networks_unlisted.get(uuid)
+    if kept and time.time() - kept["at"] < 600:
+        return kept["name"]
+    where, names = [], []
+
+    def name_of(part):
+        if not isinstance(part, dict):
+            return None
+        meta = part.get("meta") if isinstance(part.get("meta"), dict) else {}
+        for source in (part, meta):
+            for key in NETWORK_NAME_KEYS:
+                value = rule_identity_text(source.get(key))
+                if value and value != uuid:
+                    return value
+        return None
+
+    def walk(value, path, depth):
+        if depth > 8 or len(where) >= 20:
+            return
+        if isinstance(value, dict):
+            if any(rule_identity_text(value.get(key)) == uuid for key in ("uuid", "id")):
+                where.append(path)
+                names.append(name_of(value))
+            for key, child in value.items():
+                if str(key) == uuid:
+                    where.append(f"{path}.{key}" if path else str(key))
+                    names.append(name_of(child))
+                elif isinstance(child, str) and child == uuid and key not in ("uuid", "id"):
+                    where.append(f"{path}.{key}" if path else str(key))
+                walk(child, f"{path}.{key}" if path else str(key), depth + 1)
+        elif isinstance(value, list):
+            for i, child in enumerate(value[:5000]):
+                walk(child, f"{path}[{i}]", depth + 1)
+
+    for key, value in (system_data or {}).items():
+        if key not in ("policyRules", "policies", "rules"):
+            walk(value, str(key), 0)
+    name = next((n for n in names if n), None)
+    rule_networks_unlisted[uuid] = {"name": name, "where": where, "at": time.time()}
+    return name
 
 
 def unresolved_rule_identity(
@@ -656,10 +714,16 @@ def resolve_rule_network(
             resolved
         )
 
+    # Not in the network list: named from wherever else the router mentions
+    # it, else said plainly, with the start of its id to tell two apart
+    # (D-1258: never the whole hex id as a name).
+    name = find_rule_network(uuid, identities.get("system_data")) if uuid else None
+    if name:
+        return resolved_rule_identity({"kind": "network", "id": uuid, "name": name, "label": f"Network: {name}"})
     return unresolved_rule_identity(
         "network",
         uuid,
-        f"Network: {uuid}",
+        f"Network: not in the router's network list ({uuid[:8]}…)",
     )
 
 

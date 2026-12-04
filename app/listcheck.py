@@ -35,7 +35,7 @@ from collections import Counter
 from fastapi import Body
 
 from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, msp, policy_read_json, router_ready, state
-from router import feature_settings, internet_interface_name, quarantine_gid
+from router import feature_settings, internet_interface_name, quarantine_gid, rule_networks_unlisted
 from access import (
     ACCESS_HA_PAIRS, access_is_gear, access_rule_text, access_sides, access_target_list_side, howto_addresses, howto_app, howto_id,
     howto_list_owners, howto_own_list_name, howto_reserve_step, howto_reserved,
@@ -360,6 +360,23 @@ def api_quarantine_settings():
             "networks": {internet_interface_name(n) or n: v.get("new_device") for n, v in (feature_settings.get("networks") or {}).items()},
             "group": {"id": gid, "name": q.get("name"), "vqlan": q.get("vqlan"), "isolation": q.get("isolation"), "members": q.get("members"),
                       "settings": (feature_settings.get("groups") or {}).get(gid), "rules": rules}}
+
+
+@app.get("/api/network-names")
+def api_network_names():
+    """The networks the router lists, and each network a rule names that
+    isn't among them, with every place in the router's data that mentions
+    its id (D-1258: to see why a rule's network has no name)."""
+    rules = {}
+    for r in (state.get("policy_rules") or {}).get("rules") or []:
+        for side in ("applies_on", "matching"):
+            x = r.get(side) or {}
+            if x.get("kind") == "network" and str(x.get("id")) in rule_networks_unlisted:
+                rules.setdefault(str(x.get("id")), []).append({"pid": r.get("pid"), "side": side, "action": r.get("action"), "type": r.get("type"),
+                                                               "direction": r.get("direction"), "disabled": r.get("disabled"), "hits": r.get("hit_count"),
+                                                               "last_hit": r.get("last_hit_ts")})
+    return {"listed": {uuid: {"name": m.get("display_name"), "type": m.get("network_type"), "interface": m.get("interface")} for uuid, m in INTERFACE_METADATA.items()},
+            "not_listed": {uuid: {"name_found": v["name"], "mentioned_in": v["where"], "rules": rules.get(uuid) or []} for uuid, v in rule_networks_unlisted.items()}}
 
 
 # ============================================================
