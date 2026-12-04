@@ -96,6 +96,20 @@ Downloaded by your own dashboard every 30 days and kept on your NAS; not include
 | [Disconnect tracking protection list](https://github.com/disconnectme/disconnect-tracking-protection) | -- | CC BY-NC-SA 4.0 (Disconnect, Inc.) | trackers and ad networks |
 | [IPtoASN database (Frank Denis)](https://iptoasn.com/) | -- | Public domain (PDDL 1.0) | which network owns an internet address |
 
+## Lists Second Opinion Downloads
+
+Downloaded by your own dashboard once a day, straight from each source, and kept on your NAS; not included in this copy and never passed on. For your own personal, non-commercial use: some of these sources allow nothing else. Each one can be turned off on the Second Opinion page. A list you add there yourself is yours to check.
+
+| Name | Version | Licence | What for |
+| --- | --- | --- | --- |
+| [Spamhaus DROP](https://www.spamhaus.org/blocklists/do-not-route-or-peer/) | -- | (c) The Spamhaus Project; free of charge under its DROP terms, with credit given | networks run by criminals or hijacked |
+| [Emerging Threats compromised IPs (Proofpoint)](https://rules.emergingthreats.net/) | -- | No licence stated; a free public list | compromised machines |
+| [CINS Army list (Sentinel IPS)](https://cinsarmy.com/list-download/) | -- | No licence stated for the list; all rights reserved by Sentinel IPS | addresses seen attacking |
+| [blocklist.de](https://www.blocklist.de/en/export.html) | -- | No named licence; free, to be used at your own risk | attackers reported in the last 48 hours |
+| [IPsum (Miroslav Stampar)](https://github.com/stamparm/ipsum) | -- | The Unlicense (public domain) | addresses on three or more public lists |
+| [Phishing Army](https://phishing.army/) | -- | Free for a person's own protection (a non-commercial community project) | phishing sites |
+| [OpenPhish Community Feed](https://openphish.com/) | -- | OpenPhish Terms of Use: personal use only | live phishing pages |
+
 ## Services It Contacts
 
 Nothing about your network leaves your NAS except the emails you turn on (to your own address) and, once Claude is set up, the facts about an item Claude is given: when you ask, and in the hourly check, daily digest and nightly review.

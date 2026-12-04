@@ -1,5 +1,5 @@
 {
- "updated": "2026-11-30",
+ "updated": "2026-12-03",
  "sections": [
   {
    "title": "This Dashboard",
@@ -391,6 +391,61 @@
      "licence": "Public domain (PDDL 1.0)",
      "url": "https://iptoasn.com/",
      "use": "which network owns an internet address"
+    }
+   ]
+  },
+  {
+   "title": "Lists Second Opinion Downloads",
+   "note": "Downloaded by your own dashboard once a day, straight from each source, and kept on your NAS; not included in this copy and never passed on. For your own personal, non-commercial use: some of these sources allow nothing else. Each one can be turned off on the Second Opinion page. A list you add there yourself is yours to check.",
+   "items": [
+    {
+     "name": "Spamhaus DROP",
+     "version": "",
+     "licence": "(c) The Spamhaus Project; free of charge under its DROP terms, with credit given",
+     "url": "https://www.spamhaus.org/blocklists/do-not-route-or-peer/",
+     "use": "networks run by criminals or hijacked"
+    },
+    {
+     "name": "Emerging Threats compromised IPs (Proofpoint)",
+     "version": "",
+     "licence": "No licence stated; a free public list",
+     "url": "https://rules.emergingthreats.net/",
+     "use": "compromised machines"
+    },
+    {
+     "name": "CINS Army list (Sentinel IPS)",
+     "version": "",
+     "licence": "No licence stated for the list; all rights reserved by Sentinel IPS",
+     "url": "https://cinsarmy.com/list-download/",
+     "use": "addresses seen attacking"
+    },
+    {
+     "name": "blocklist.de",
+     "version": "",
+     "licence": "No named licence; free, to be used at your own risk",
+     "url": "https://www.blocklist.de/en/export.html",
+     "use": "attackers reported in the last 48 hours"
+    },
+    {
+     "name": "IPsum (Miroslav Stampar)",
+     "version": "",
+     "licence": "The Unlicense (public domain)",
+     "url": "https://github.com/stamparm/ipsum",
+     "use": "addresses on three or more public lists"
+    },
+    {
+     "name": "Phishing Army",
+     "version": "",
+     "licence": "Free for a person's own protection (a non-commercial community project)",
+     "url": "https://phishing.army/",
+     "use": "phishing sites"
+    },
+    {
+     "name": "OpenPhish Community Feed",
+     "version": "",
+     "licence": "OpenPhish Terms of Use: personal use only",
+     "url": "https://openphish.com/",
+     "use": "live phishing pages"
     }
    ]
   },
