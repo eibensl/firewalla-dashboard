@@ -1349,6 +1349,8 @@ button.st-verdict:hover { filter: brightness(1.15); }
 button.st-verdict:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @keyframes jump-flash { 0%, 60% { box-shadow: 0 0 0 2px var(--warn); } 100% { box-shadow: 0 0 0 2px transparent; } }
 .jump-flash { animation: jump-flash 1.8s ease-out; }
+/* The item a Go to Item link opened (D-1260): outlined while the link is open */
+.focus-item { outline: 2px solid var(--warn); outline-offset: -2px; box-shadow: 0 0 14px color-mix(in srgb, var(--warn) 55%, transparent); }
 
 /* Status: one row per WAN in Last 24 Hours */
 .st-wans { width: 100%; border-collapse: collapse; margin: 2px 0 6px; font-variant-numeric: tabular-nums; }

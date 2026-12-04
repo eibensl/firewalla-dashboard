@@ -43,7 +43,7 @@ from policy import (
 from connections import (
     details_load, details_lock, need_answer_text, need_clean, need_facts, need_message, need_store_assessment,
 )
-from blockpatterns import bp_facts, bp_item
+from blockpatterns import bp_cleared, bp_facts, bp_item
 from portforwards import pf_facts, pf_item
 from routes import route_facts, route_item
 from traffic import (
@@ -1516,6 +1516,42 @@ def question_item(kind, ref):
     return None
 
 
+def question_items_cleared(threads):
+    """The ids of the item conversations whose item no longer needs you
+    (owner, 3 Dec 2026, D-1261): they leave Asked on Other Pages. An alarm
+    that isn't Needs Review (acknowledged, muted, archived); a blocked
+    pattern acknowledged, monitoring, resolved or dismissed; an Outbound item
+    marked Normal or Handled; an equipment incident that has ended and been
+    seen. The other kinds have no cleared state: they stay until the item
+    itself leaves the dashboard."""
+    out, alarms = set(), None
+    for t in threads:
+        kind, ref = t["item_kind"], t["item_ref"]
+        try:
+            if kind == "alarm":
+                if alarms is None:
+                    with alarm_lock:
+                        alarms = {str(r["aid"]): r for r in alarms_page_build()["alarms"]}
+                row = alarms.get(str(ref))
+                cleared = bool(row) and not row.get("flag")
+            elif kind == "blockpattern":
+                cleared = bp_cleared(ref)
+            elif kind == "outbound":
+                item = ((policy_read_json(OUTBOUND_STATE_FILE) or {}).get("items") or {}).get(ref)
+                cleared = bool(item) and item.get("status") not in ("open", "needs_attention")
+            elif kind == "equipment":
+                with eh_lock, eh_db() as c:
+                    r = c.execute("SELECT ended, seen_at FROM incidents WHERE id=?", (int(ref),)).fetchone() if str(ref).isdigit() else None
+                cleared = bool(r) and bool(r["ended"]) and bool(r["seen_at"])
+            else:
+                cleared = False
+        except Exception:
+            cleared = False     # when in doubt it stays listed
+        if cleared:
+            out.add(t["id"])
+    return out
+
+
 def F_target(page, **filter):
     """A dashboard link like the pages' F.target: page?key=value&..."""
     query = "&".join(f"{requests.utils.quote(str(k))}={requests.utils.quote(str(v))}" for k, v in filter.items() if v not in (None, ""))
@@ -1951,7 +1987,12 @@ def questions_thread_list(c, only=None, kinds=None):
 @app.get("/api/questions")
 def api_questions(thread: int = None, q: str = None):
     """The Questions page: its own conversations (newest activity first), the
-    open one's messages (opening it marks it read), search, today's use."""
+    open one's messages (opening it marks it read), search, today's use.
+    "elsewhere" (a user's request, 3 Dec 2026, D-1259): the conversations
+    asked on an item of another page, each with where it was asked and the
+    link to that item, so questions asked around the dashboard can be found
+    again from one place. Only what you asked: the answers Claude writes by
+    itself in the hourly check are never conversations."""
     thread = thread if thread and 0 < thread < 2 ** 62 else None   # a row number, or none
     with questions_lock, questions_db() as c:
         if thread:
@@ -1961,13 +2002,18 @@ def api_questions(thread: int = None, q: str = None):
         if q and question_fts(q):
             ids = {int(r["thread_id"]) for r in c.execute("SELECT thread_id FROM qsearch WHERE qsearch MATCH ?", (question_fts(q).replace(" OR ", " AND "),))}
         threads = questions_thread_list(c, only=ids)
+        elsewhere = [t for t in questions_thread_list(c, only=ids, kinds=set(QUESTION_PAGES)) if not t["gone_at"]]
         messages = [{**dict(m), "answer": json.loads(m["answer"]) if m["answer"] else None}
                     for m in c.execute("SELECT * FROM messages WHERE thread_id=? ORDER BY at", (thread,))] if thread else []
+    # Only items that still need you (D-1261): a cleared or departed item's question isn't listed.
+    cleared = question_items_cleared(elsewhere)
+    elsewhere = [{k: t[k] for k in ("id", "title", "page", "item_kind", "synopsis", "link", "status", "replies", "last_comment", "last_at", "unread", "error")}
+                 for t in elsewhere if t["id"] not in cleared]
     with claude_lock:
         st = claude_load()
     today = st["usage"].get(claude_today(), {})
     running, off = claude_running(st)
-    return {"threads": threads, "messages": messages, "asked_today": today.get("asked", 0), "cap": CLAUDE_DAILY_CAP,
+    return {"threads": threads, "elsewhere": elsewhere, "messages": messages, "asked_today": today.get("asked", 0), "cap": CLAUDE_DAILY_CAP,
             "next_batch": (st.get("batch_at") or time.time()) + CLAUDE_BATCH_EVERY,
             "worker_up": running, "ask_off": off, "source": claude_source(), "new": sum(1 for t in threads if t["unread"]), "now": time.time()}
 

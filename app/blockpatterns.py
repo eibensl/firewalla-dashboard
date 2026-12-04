@@ -464,7 +464,15 @@ def bp_item(ref):
     if not p:
         return None
     # The page with it picked (shown in its Patterns section).
-    return f"{BP_KIND_WORDS[p['kind']]}: {bp_title(p)}", "blockedpatterns?pick=" + requests.utils.quote(ref, safe="")
+    return f"{BP_KIND_WORDS[p['kind']]}: {bp_title(p)}", "blockedpatterns?focus=" + requests.utils.quote(ref, safe="")
+
+
+def bp_cleared(ref):
+    """True once a pattern no longer needs you: acknowledged, monitoring,
+    resolved or dismissed (D-1261: its question leaves Asked on Other Pages)."""
+    with bp_lock:
+        p = bp_load()["patterns"].get(ref)
+    return bool(p) and p["status"] not in ("new", "failed")
 
 
 def bp_facts(ref):

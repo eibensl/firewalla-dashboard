@@ -311,16 +311,15 @@
             const flash = state.jumpFlash;
             if (flash && Date.now() < flash.until) document.getElementById(flash.id)?.classList.add("jump-flash");
         }
-        // A link with "focus=<item>" (from Questions) scrolls to that item
-        // (its data-item) and outlines it, once per link.
+        // A link with "focus=<item>" (Go to Item on Questions) scrolls to that
+        // item (its data-item) once per link, and keeps it outlined for as long
+        // as the link is open (D-1260): what you came for stays marked.
         const focus = state.filter.focus;
-        if (focus && state.focusedTo !== location.hash) {
+        if (focus) {
             const el = c.querySelector(`[data-item="${CSS.escape(String(focus))}"]`);
             if (el) {
-                state.focusedTo = location.hash;
-                el.scrollIntoView({ block: "center" });
-                el.classList.add("jump-flash");
-                setTimeout(() => el.classList.remove("jump-flash"), 2500);
+                el.classList.add("focus-item");
+                if (state.focusedTo !== location.hash) { state.focusedTo = location.hash; el.scrollIntoView({ block: "center" }); }
             }
         }
         // A link with "at=<id>" (e.g. #policy?t2=rule_changes&at=pl-review)

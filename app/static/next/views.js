@@ -2639,6 +2639,7 @@
     const AL_ST_RANK = { review: 5, acked: 4, archived: 3, auto: 2, muted: 1 };
     const AL_TRIAGE = { review: "to review", active: "active", ignore: "marked normal" };
     const alOpen = new Set();   // alarms opened with ▸ (kept through redraws)
+    let alFocused = null;       // the alarm a Go to Item link opened: opened once (D-1260)
     let alPage = null;
     const alLv = r => r.selftest ? "selftest" : r.severity;
     // Archived: a Critical or Serious one Firewalla archived before you acknowledged it (no review asked).
@@ -2887,6 +2888,12 @@
             (window.FirewallaExports ||= {}).alarms = { header: ["When", "Alarm No.", "Level", "Status", "Alarm", "What Triggered It", "Client", "Remote", "Outcome", "Engine", "Acknowledged", "What happened"],
                 rows: list.map(r => [new Date(r.ts * 1000).toISOString(), r.aid, AL_LV[alLv(r)][1], AL_ST[alSt(r)], r.kind, alWhat(r), r.device?.name || "", alRemote(r), alOutcomeWord(r),
                     r.engine, r.acked ? new Date(r.acked.at * 1000).toISOString() : "", r.message || ""]) };
+            // Go to Item (focus=<alarm no.>) opens that alarm once, so its details and Claude's answer show (D-1260).
+            if (filter.focus && alFocused !== filter.focus) {
+                alFocused = filter.focus;
+                const hit = s.alarms.find(r => String(r.aid) === String(filter.focus));
+                if (hit) alOpen.add(hit.aid);
+            }
             const rowHtml = r => {
                 const open = alOpen.has(r.aid), st = alSt(r);
                 return `<tr class="al2-row lv-${alLv(r)} st-${st}" data-item="${F.esc(r.aid)}" data-row-id="al${F.esc(r.aid)}">
@@ -3394,7 +3401,9 @@
             const of = (...s) => ps.filter(p => s.includes(p.status));
             const tries = n => `${F.count(n)} tr${n === 1 ? "y" : "ies"}`;
             const needs = of("failed", "new"), ack = of("watching"), mon = of("monitoring"), done = of("resolved"), dis = of("dismissed");
-            const picked = needs.find(p => p.id === f.pick) || null;
+            // The picked pattern is found whatever its state (D-1260): Go to Item on
+            // Questions (focus=) opens one you have already acknowledged, too.
+            const want = f.pick || f.focus, picked = ps.find(p => p.id === want) || null;
             const pick = p => F.href(F.target("blockedpatterns", { pick: f.pick === p.id ? undefined : p.id }));
             const addresses = p => {
                 const a0 = p.addresses[0];
@@ -3419,12 +3428,21 @@
                 ].filter(Boolean);
                 const banner = p.status === "failed"
                     ? `<div class="bad"><b>Fix failed:</b> ${tries(p.since_fix)} since your fix${mon ? ` at ${F.dateTime(mon.since)}` : ""}, the last ${F.dateTime(p.last_seen)}.</div>` : "";
-                const acts = (p.status === "new" ? [bpBtn("ack", p.id, "Acknowledge"), bpBtn("monitor", p.id, "Resolved - Monitor")] : [bpBtn("monitor", p.id, "Resolved - Monitor Again")])
-                    .concat([bpBtn("dismiss", p.id, "Dismiss"), btn("plain ai", "bp-ask", p.id, "Ask Claude")]).join("");
-                return `<article class="lc-item ${tone === "bad" ? "bad" : ""}">
+                const acts = ({ new: [bpBtn("ack", p.id, "Acknowledge"), bpBtn("monitor", p.id, "Resolved - Monitor"), bpBtn("dismiss", p.id, "Dismiss")],
+                    failed: [bpBtn("monitor", p.id, "Resolved - Monitor Again"), bpBtn("dismiss", p.id, "Dismiss")],
+                    watching: [bpBtn("needs", p.id, "Back to Needs You"), bpBtn("monitor", p.id, "Resolved - Monitor"), bpBtn("dismiss", p.id, "Dismiss")],
+                    monitoring: [bpBtn("needs", p.id, "Back to Needs You"), bpBtn("dismiss", p.id, "Dismiss")],
+                    resolved: [bpBtn("needs", p.id, "Back to Needs You")],
+                    dismissed: [bpBtn("needs", p.id, "Back to Needs You"), bpBtn("delete", p.id, "Delete")] }[p.status])
+                    .concat([btn("plain ai", "bp-ask", p.id, "Ask Claude")]).join("");
+                const acted = { watching: "You acknowledged this one: nothing more to do unless you want to. It is in Acknowledged, below.",
+                    monitoring: "You marked this one Resolved - Monitor: nothing more to do. It is in Monitoring, below.",
+                    resolved: "This one is resolved: nothing more to do. It is in Resolved, below.",
+                    dismissed: "You dismissed this one: nothing more to do. It is in Dismissed, below." }[p.status];
+                return `<article class="lc-item ${tone === "bad" ? "bad" : ""}" data-item="${F.esc(p.id)}">
                     <div class="lc-head"><span class="pl-tag ${tone}">${word.toUpperCase()}</span> <span class="pl-tag muted">${F.esc(p.kind_word)}</span> <b>${F.esc(p.title)}</b>
                         <span class="small muted lc-since">found ${F.dateTime(p.created)}</span></div>
-                    ${banner}
+                    ${banner}${acted ? `<div class="good"><b>Already Actioned:</b> ${acted} Claude's answer is at the bottom of this box.</div>` : ""}
                     <dl class="lc-facts">${facts.map(([k, v]) => `<dt>${F.esc(k)}</dt><dd>${v}</dd>`).join("")}
                         <dt>Connections</dt><dd>${bpConnections(p)}</dd></dl>
                     <div class="lc-acts">${acts}</div>
@@ -3477,7 +3495,7 @@
                 <section class="st-box">${head("Every Pattern", needs.length, "the ones that need you, Fix Failed first · click one to see it in Patterns")}
                     <div class="small muted">Blocked tries that say nothing about your rules collect here instead of in New Connections: the router blocked them, nothing was sent, and no client has the address (or it is Firewalla's own gear, or your rules block it too). Anything allowed, anything your rules allow, anything that sent data, or the same client on a new port still comes to New Connections.</div>
                     ${table("bpNeeds", ["Status", "Kind", "Pattern", "Sources", "Port", "Addresses", "Tries", "First Try", "Last Try"], needRows, "Nothing needs you: no new patterns and no failed fixes.")}</section>
-                <section class="st-box">${head("Patterns", picked ? 1 : 0, "Needs You")}
+                <section class="st-box">${head("Patterns", picked ? 1 : 0, picked ? "the one you opened" : "Needs You")}
                     ${picked ? box(picked) : `<div class="small muted">Click a pattern in Every Pattern to see it here.</div>`}</section>
                 <section class="st-box">${head("Acknowledged", ack.length, "collected quietly · click one to see its connections")}
                     ${table("bpAck", ["Pattern", "Kind", "Tries", "Last Try", ""], ackRows, "None acknowledged.")}</section>
@@ -9614,6 +9632,36 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             const rows = list.map(rowOf).join("");
             const head = `<thead><tr><th>Status</th><th>Last Comment</th><th>Question</th><th class="num">Replies</th><th></th></tr></thead>`;
             const open = s.threads.find(t => String(t.id) === String(f.thread));
+            // Asked on Other Pages (a user's request, 3 Dec 2026, D-1259): the
+            // questions you asked on an item elsewhere, each with Go to Item.
+            // The answer still lives on its item; opening one here shows the
+            // conversation to read (follow-ups are asked on the item).
+            const others = s.elsewhere || [], openOther = others.find(t => String(t.id) === String(f.thread));
+            // Only items that still need you are listed (D-1261): once an item is
+            // acknowledged, muted, dismissed, resolved or gone, its question leaves.
+            const where = t => t.link ? F.go("Go to Item", t.link) : "";
+            const otherRows = others.map(t => `<tr class="${String(t.id) === String(f.thread) ? "q-on" : ""}">
+                <td data-sort="${Q_STATUS_ORDER[t.status] ?? 9}">${qStatus(t, s)}</td>
+                <td data-sort="${t.last_comment || t.last_at}">${F.dateTime(t.last_comment || t.last_at)}</td>
+                <td>${F.esc(t.page || "")}</td>
+                <td class="q-wrap">${F.esc(t.synopsis || "")}</td>
+                <td class="q-wrap">${F.go(F.esc(t.title || "Ask Claude"), F.target("questions", { ...f, thread: t.id }))}${t.error ? ` <span class="bad small">· failed</span>` : ""}</td>
+                <td class="num">${t.replies}</td>
+                <td>${where(t)}</td></tr>`).join("");
+            const otherPanel = !openOther ? "" : `<div class="q-panel q-other-panel">
+                <div class="st-head"><h2>${F.esc(openOther.title || "Ask Claude")}</h2><span>${where(openOther)} ${F.go("✕", F.target("questions", { ...f, thread: undefined }), "small")}</span></div>
+                <div class="small muted">${F.esc(openOther.page || "")} · ${F.esc(openOther.synopsis || "")}</div>
+                ${(s.messages || []).map(m => m.role === "you"
+                    ? `<div class="q-msg q-you"><div class="q-who">You · ${F.dateTime(m.at)}</div><div>${F.esc(m.text || "(the item's usual question)")}</div>
+                        ${m.status === "hourly" || m.status === "batched" ? `<div class="small muted">Waiting for the hourly answer${s.next_batch ? ` (about ${F.time(s.next_batch)})` : ""}</div>` : ""}
+                        ${m.status === "queued" || m.status === "working" ? `<div class="small muted"><span class="ai-spin"></span> Claude is answering…</div>` : ""}
+                        ${m.status === "error" ? `<div class="small bad">Claude couldn't answer: ${F.esc(m.error || "")}</div>` : ""}</div>`
+                    : `<div class="q-msg q-claude"><div class="q-who">Claude · ${F.dateTime(m.at)}</div>${qAnswer(m.answer)}</div>`).join("")}
+                <div class="small muted">To ask more about it, use Go to Item: follow-ups are asked on the item.</div></div>`;
+            const otherBox = `<section class="st-box" id="q-elsewhere"><div class="st-head"><h2>Asked on Other Pages</h2><span class="small muted">${F.count(others.length)} · questions you asked on an item that still needs you · the answer is on the item</span></div>
+                ${otherRows ? `<div class="al-hist-wrap"><table class="cl-table q-table"><thead><tr><th>Status</th><th>Last Comment</th><th>Asked On</th><th>Item</th><th>Question</th><th class="num">Replies</th><th>Where</th></tr></thead><tbody>${otherRows}</tbody></table></div>`
+                    : `<div class="muted lt-empty">${f.q ? "None match the search." : "Nothing here. A question you ask on an item (an alarm, a connection, a client's activity…) is listed here, with a link back to it, until that item is cleared (acknowledged, muted, dismissed, resolved…)."}</div>`}
+                ${otherPanel}</section>`;
             const panel = open ? `<section class="st-box q-panel" data-busy-scope>
                 <div class="st-head"><h2>${F.esc(open.title || "")}</h2><span>${kbSend({ thread: open.id })} ${btn("plain", "q-delete", String(open.id), "Delete")} ${F.go("✕", F.target("questions", { ...f, thread: undefined }), "small")}</span></div>
                 ${(s.messages || []).map(m => m.role === "you"
@@ -9637,6 +9685,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                     ${rows ? `<table class="cl-table q-table">${head}<tbody>${rows}</tbody></table>`
                         : `<div class="muted lt-empty">${s.threads.length ? "None for this choice." : "No questions yet: ask one above. Questions about an item (Ask Claude on a card, an alarm…) stay on that item."}</div>`}</div></section>
                     ${panel}</div>
+                ${otherBox}
             </div>`;
         }
     };
