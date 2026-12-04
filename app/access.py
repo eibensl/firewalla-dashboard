@@ -311,12 +311,17 @@ def access_target_list_match(rule, a, b, port=None):
 
 def access_list_ports(rule, side):
     """The ports a target-list rule allows to this device, in words
-    ("TCP 554, 2020"), or "" when its entry for the device names none."""
+    ("TCP 554, 2020 · UDP 8610"), or "" when an entry for the device names
+    none. Every line for the device counts (4 Dec 2026: only the first was
+    named, so "TCP 80, 443, 9100" hid the printer's UDP line)."""
+    said = []
     for e in access_list_entries(rule) or []:
-        if e["ports"] and access_entry_covers(e, side, None):
+        if access_entry_covers(e, side, None):
+            if not e["ports"]:
+                return ""
             numbers = ", ".join(str(lo) if lo == hi else f"{lo}-{hi}" for lo, hi in e["ports"])
-            return f"{(e['protocol'] or '').upper()} {numbers}".strip()
-    return ""
+            said.append(f"{(e['protocol'] or '').upper()} {numbers}".strip())
+    return " · ".join(dict.fromkeys(said))
 
 
 def access_covers(obj, side):
@@ -1243,15 +1248,16 @@ def open_unused_granted():
     return {str(r.get("pid")): open_unused_grants(r)[1] for r in (state.get("policy_rules") or {}).get("rules") or []}
 
 
-def open_unused_port_label(protocol, port, granted):
+def open_unused_port_label(protocol, port, granted, dst=None):
     """The label a used port is filed under. A random port (32768 and up) is
     "TCP random ports", as everywhere, unless the rule grants that very port
     (a list line "x,tcp:55443"): then it is filed as itself (24 Nov 2026: it
     went under random ports, so a granted high port in daily use always
-    read as never used, and Narrow It would take it away)."""
+    read as never used, and Narrow It would take it away), or it is dst's
+    steady port (D-1263)."""
     from policy import local_port_label
     exact = f"{str(protocol or '').upper()} {port}"
-    return exact if granted and exact in granted else local_port_label(protocol, str(port or ""))[1]
+    return exact if granted and exact in granted else local_port_label(protocol, str(port or ""), dst)[1]
 
 
 def open_unused_local(now):
@@ -1276,7 +1282,7 @@ def open_unused_local(now):
         for pid in str(credited).split(","):
             r = out.setdefault(pid.strip(), {"last": 0, "ports": {}, "clients": {}})
             r["last"] = max(r["last"], last or 0)
-            label = open_unused_port_label(proto, port, granted.get(pid.strip()))
+            label = open_unused_port_label(proto, port, granted.get(pid.strip()), dst)
             r["ports"][label] = max(r["ports"].get(label, 0), last or 0)
             for mac in (src, dst):
                 r["clients"][str(mac).upper()] = max(r["clients"].get(str(mac).upper(), 0), last or 0)
@@ -1499,7 +1505,7 @@ def open_unused_rows(now=None):
         by_router = False
         if not recent and (r.get("last_hit_ts") or 0) >= cut:
             hit = r.get("last_hit") or {}
-            recent = [local_port_label(str(hit.get("protocol") or ""), str(hit.get("port")))[1] if hit.get("port") else "any port"]
+            recent = [local_port_label(str(hit.get("protocol") or ""), str(hit.get("port")), hit.get("dst_mac"))[1] if hit.get("port") else "any port"]
             used = {**used, "last": max(used["last"] or 0, r["last_hit_ts"])}
             by_router = True
         grants, exact = open_unused_grants(r)

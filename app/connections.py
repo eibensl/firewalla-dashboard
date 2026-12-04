@@ -56,7 +56,7 @@ from access import (
     check_local_access, howto_load, howto_plan, howto_seen, HOWTO_STEP_KEYS,
 )
 from policy import (
-    local_block_kind, local_port_label, policy_data, policy_howto_progress, policy_state_load,
+    local_block_kind, local_port_label, local_port_steady_anywhere, policy_data, policy_howto_progress, policy_state_load,
 )
 
 CONNECTIONS_CACHE_SECONDS = 60
@@ -252,7 +252,7 @@ def connections_build():
     for src, dst, protocol, port, flows, last, days, allowed_by in found:
         if src == dst or src not in devices or dst not in devices:
             continue
-        port_key, label = local_port_label(protocol, port)
+        port_key, label = local_port_label(protocol, port, dst)
         intent, decided_at = decision_for(src, dst, port_key)
         # Traffic only from before you chose Block isn't allowed
         # today: it stays on the Policy page (17 Nov 2026: two ports from
@@ -452,10 +452,13 @@ def need_port(line):
 
 def need_seen_key(line):
     """The key Allowed Connections files a line's traffic under: need_port's,
-    but every port of 32768 or more is "tcp high" there (random ports)."""
+    but every port of 32768 or more is "tcp high" there (random ports),
+    unless it is a client's steady port (D-1263)."""
     key = need_port(line)[0]
     protocol, _, number = key.partition(" ")
-    return f"{protocol} high" if number[:1].isdigit() and int(number.partition("-")[0]) >= 32768 else key
+    if number[:1].isdigit() and int(number.partition("-")[0]) >= 32768 and not ("-" not in number and local_port_steady_anywhere(protocol, number)):
+        return f"{protocol} high"
+    return key
 
 
 def need_clean(value):
@@ -688,7 +691,7 @@ def need_traffic(src_macs, dst_macs, names):
     lines = need_lines(need_rows(src_macs, dst_macs, "local_traffic_daily", "day", time.time() - CONNECTIONS_DAYS * 86400))
     day = lambda t: time.strftime("%Y-%m-%d", time.localtime(t)) if t else None
     said = {"unanswered": "not answered (the other side was off, or nothing is at that address): not a block"}
-    return [{"started_by": names.get(s, s), "to": names.get(d, d), "port": local_port_label(protocol, port)[1],
+    return [{"started_by": names.get(s, s), "to": names.get(d, d), "port": local_port_label(protocol, port, d)[1],
              "outcome": said.get(outcome, outcome), "flows": x["n"], "days_seen": x["rows"], "first": day(x["first"]), "last": day(x["last"]),
              **({"blocked_by": ",".join(sorted(x["blocked_by"]))} if x["blocked_by"] else {})}
             for (s, d, protocol, port, outcome), x in sorted(lines.items(), key=lambda kv: -kv[1]["n"])[:80]]
@@ -721,7 +724,7 @@ def need_blocked_recent(src_macs, dst_macs, names, groups):
         return [], 0
     lines = need_lines(need_rows(src_macs, dst_macs, "local_traffic_hourly", "hour", time.time() - TROUBLE_DAYS * 86400, blocked_only=True))
     when = lambda t: time.strftime("%Y-%m-%d %H:%M", time.localtime(t)) if t else None
-    blocked = [{"started_by": names.get(s, s), "from": s, "to": names.get(d, d), "to_mac": d, "port": local_port_label(protocol, port)[1],
+    blocked = [{"started_by": names.get(s, s), "from": s, "to": names.get(d, d), "to_mac": d, "port": local_port_label(protocol, port, d)[1],
                 "tries": x["n"], "first": when(x["first"]), "last": when(x["last"]), "last_ts": x["last"],
                 "blocked_by": sorted({need_blocked_text(b, groups) for b in x["blocked_by"]}) or ["not recorded"]}
                for (s, d, protocol, port, outcome), x in sorted(lines.items(), key=lambda kv: -(kv[1]["last"] or 0)) if outcome == "blocked"][:40]

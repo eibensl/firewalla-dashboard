@@ -4307,7 +4307,7 @@ def api_traffic_local(request: Request):
         p[{"blocked": "blocked", "unanswered": "unanswered"}.get(out, "allowed")] += n
         p["bytes"] += int(sent or 0) + int(received or 0)
         p["last"] = max(p["last"], last or 0)
-        key, label = local_port_label(protocol, port)
+        key, label = local_port_label(protocol, port, dst)
         line = p["lines"].setdefault((src, key), {
             "starts": src, "to": dst, "port": label, "service": LOCAL_PORT_SERVICES.get(key) or "",
             "allowed": 0, "blocked": 0, "unanswered": 0, "sent": 0, "received": 0, "last_allowed": None, "last_blocked": None,

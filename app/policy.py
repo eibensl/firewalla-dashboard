@@ -210,7 +210,9 @@ def policy_why(cards):
         port = first.get("port_key")
         need = LOCAL_PORT_NEEDED.get(port) if all(c.get("port_key") == port for c in cards) else None
         what = first.get("what") or ""
-        lines.append({"tag": "Known", "text": what if one else f"{len({c['src']['mac'] for c in cards})} clients → {tname} · {what}",
+        ends = {c["src"]["mac"] for c in cards} | targets
+        both_ways = not one and len(ends) == 2 and {c["src"]["mac"] for c in cards} == targets   # a Random Ports card, A ↔ B (D-1265)
+        lines.append({"tag": "Known", "text": what if one or both_ways else f"{len({c['src']['mac'] for c in cards})} clients → {tname} · {what}",
                       "check": "From the port and the clients' makers: the router doesn't see inside the traffic."})
         if need:
             lines.append({"tag": "Possible", "text": f"Blocked, it stops {need}", "check": "If that works for you now, it isn't needed here."})
@@ -222,12 +224,62 @@ def policy_why(cards):
     return {"title": title, "lines": lines[:8]}
 
 
-def local_port_label(protocol, port):
-    """('udp', '57047') -> ('udp high', 'UDP random ports'); no port -> same network."""
+# A port of 32768 and up is one an app picks afresh for each connection, so
+# they are all filed as one "UDP random ports". Some apps listen on a fixed
+# port in that range, though (Canon's toner status: UDP 47545 on the printer,
+# blocked and shown only as random ports; owner, 4 Dec 2026, D-1263). A high
+# port on one client that connections were started to at least
+# LOCAL_STEADY_STARTS times, on at least LOCAL_STEADY_SPREAD different days, in
+# LOCAL_STEADY_DAYS days is that client's steady port: it keeps its own
+# number everywhere (Client-to-Client Traffic, Policy, Allowed Connections,
+# Troubleshoot, Show Me How). Read from the daily table, which keeps the
+# exact port, again every LOCAL_STEADY_REFRESH seconds.
+# The days matter: a video stream's UDP ports (a camera to the NAS) are used
+# hundreds of times, but only for the minutes the stream lasts (4 Dec 2026:
+# the doorbell's streams showed as 18 "steady" ports, each in one hour).
+LOCAL_STEADY_STARTS = 3
+LOCAL_STEADY_SPREAD = 2
+LOCAL_STEADY_DAYS = 30
+LOCAL_STEADY_REFRESH = 600
+local_steady = {"at": 0, "ports": frozenset(), "anywhere": frozenset()}
+local_steady_lock = threading.Lock()
+
+
+def local_steady_ports():
+    """{(client MAC, protocol, port)} of the steady high ports (see above)."""
+    with local_steady_lock:
+        now = time.time()
+        if now - local_steady["at"] >= LOCAL_STEADY_REFRESH:
+            local_steady["at"] = now
+            try:
+                with local_traffic_connection() as connection:
+                    rows = connection.execute("""
+                        SELECT dst_mac, protocol, port FROM local_traffic_daily
+                        WHERE day >= ? AND port <> '' AND CAST(port AS INTEGER) >= 32768
+                        GROUP BY 1, 2, 3 HAVING SUM(COALESCE(starts, 0)) >= ? AND COUNT(DISTINCT day) >= ?""",
+                        (int(now - LOCAL_STEADY_DAYS * 86400), LOCAL_STEADY_STARTS, LOCAL_STEADY_SPREAD)).fetchall()
+                local_steady["ports"] = frozenset((str(m).upper(), str(p).lower(), str(n)) for m, p, n in rows)
+                local_steady["anywhere"] = frozenset((p, n) for _, p, n in local_steady["ports"])
+            except Exception as exc:
+                print("Steady high ports couldn't be read:", exc)
+        return local_steady["ports"]
+
+
+def local_port_steady_anywhere(protocol, port):
+    """Is this high port a steady port on any client? (A Need's line, which
+    has no one client to look at.)"""
+    local_steady_ports()
+    return (str(protocol or "").lower(), str(port)) in local_steady["anywhere"]
+
+
+def local_port_label(protocol, port, dst=None):
+    """('udp', '57047') -> ('udp high', 'UDP random ports'); a steady high port
+    on dst (the client answering) keeps its number: ('udp 47545', 'UDP
+    47545'); no port -> same network."""
     protocol = str(protocol or "").lower()
     if not port:
         return "same", "same network"
-    if port.isdigit() and int(port) >= 32768:
+    if port.isdigit() and int(port) >= 32768 and (str(dst or "").upper(), protocol, port) not in local_steady_ports():
         return f"{protocol} high", f"{protocol.upper()} random ports"
     return f"{protocol} {port}", f"{protocol.upper()} {port}"
 
@@ -400,6 +452,22 @@ def policy_fp_flows(kind, pairs):
     return sum(p["allowed_flows" if kind == "through" else "blocked_flows"] for p in pairs)
 
 
+# Random ports between two clients are one choice (owner, 4 Dec 2026,
+# D-1265): a decision on any of them (TCP or UDP, whichever side starts it)
+# covers the others, which go to Decided by themselves; they share one New
+# Connections card; and a pair decided as Block raises no Got Through
+# violation on random ports (a few packets the router lets through beside an
+# allowed stream, e.g. a camera's video to the NAS).
+def policy_random_siblings(key):
+    """'A|B|udp high' -> the pair's other random-port keys, both ways; [] for
+    any other key."""
+    src, _, rest = str(key).partition("|")
+    dst, _, port_key = rest.partition("|")
+    if not port_key.endswith(" high"):
+        return []
+    return [k for k in (f"{s}|{d}|{p} high" for s, d in ((src, dst), (dst, src)) for p in ("tcp", "udp")) if k != key]
+
+
 def policy_summary_only(pair):
     """A pair whose "allowed" records are only the router's summary of
     blocked tries: blocked tries, and allowed records under 2 KB each (per
@@ -452,7 +520,7 @@ def local_block_kind(src, dst, protocol, port, blocked_by, nbytes, first, last):
         return "nobody"
     if any(a <= (last or 0) and (b is None or (first or 0) <= b) for a, b in missing_periods.get(dst, [])):
         return "missing"
-    if f"{src}|{dst}|{local_port_label(protocol, port)[0]}" in policy_allow_keys:
+    if f"{src}|{dst}|{local_port_label(protocol, port, dst)[0]}" in policy_allow_keys:
         return "unreached"
     return "real"
 
@@ -602,7 +670,7 @@ def policy_build(now=None):
         a group pair): its key, and the key of its two groups."""
         a, a_name = policy_side_of(sides, groups, src, src_groups, src_intf)
         b, b_name = policy_side_of(sides, groups, dst, dst_groups, dst_intf)
-        port_key, port_label = local_port_label(protocol, port)
+        port_key, port_label = local_port_label(protocol, port, dst)
         return f"{src}|{dst}|{port_key}", f"{a['id']}|{b['id']}|{port_key}", a, a_name, b, b_name, port_key, port_label
 
     # Traffic since the Policy page started (or was reset); for a removed
@@ -667,6 +735,10 @@ def policy_build(now=None):
         c["first_seen"] = min(c["first_seen"] or first, first or c["first_seen"])
         c["last_seen"] = max(c["last_seen"] or 0, last or 0)
         c["hours_24"] = max(c["hours_24"], hours_24 or 0)
+        # The ports a "random ports" connection really used, so its card can
+        # name them (owner, 4 Dec 2026, D-1264: it said only "UDP Random").
+        if port_key.endswith(" high") and port:
+            c.setdefault("seen", Counter())[str(port)] += flows or 0
         p = c["pairs"].setdefault((src, dst), {
             "id": f"{src}|{dst}", "src": {"mac": src, "name": a_name}, "dst": {"mac": dst, "name": b_name},
             "flows": 0, "bytes": 0, "allowed_flows": 0, "blocked_flows": 0, "last_allowed": 0, "last_blocked": 0,
@@ -686,6 +758,7 @@ def policy_build(now=None):
         policy_add_counts(c, p, outcome, flows, total, flows_24h, bytes_24h, last, src_ips, dst_ips)
     for c in conns.values():
         c["what"] = policy_what(c)
+        c["ports_seen"] = [port for port, _ in sorted((c.pop("seen", None) or {}).items(), key=lambda x: (-x[1], int(x[0])))]
 
     # What the rules say, per device pair. The router's credits count for
     # the pair on every port: a long video stream that started before a
@@ -807,7 +880,7 @@ def policy_build(now=None):
                 "last_allowed": max((x["last_allowed"] for x in c["pair_list"]), default=0),
                 "last_blocked": max((x["last_blocked"] for x in c["pair_list"]), default=0),
                 "deciding": (c["pair_list"][0].get("deciding") or {}).get("text"),
-                "rule_change": c.get("rule_change"),
+                "rule_change": c.get("rule_change"), "ports_seen": c.get("ports_seen") or [],
                 # What else is on for its two devices (owner, 18 Nov 2026).
                 "also_on": {"src": access_also_on(sides.get(c["src"]["mac"])), "dst": access_also_on(sides.get(c["dst"]["mac"]))},
                 **extra}
@@ -902,10 +975,23 @@ def policy_build(now=None):
         # nothing). Meanwhile its older traffic isn't judged against the new
         # rules.
         seen_rules = policy_summary([c["pair_rules"]])
+        # Random ports: decided by the pair's other random ports (D-1265), unless
+        # your rules for this one say the opposite (then it is a real choice).
+        siblings = policy_random_siblings(key)
+        if not decision and siblings:
+            sib = next((k for k in siblings if (decisions.get(k) or {}).get("status") == "decided"), None)
+            if sib and not rules_match("block" if decisions[sib]["intent"] == "allow" else "allow", seen_rules):
+                decision = decisions[key] = {"intent": decisions[sib]["intent"], "at": now, "label": label(c), "kind": "random_pair",
+                                             "status": "decided", "from": sib}
+                st["row_picks"].pop(key, None)
+                st["nc_refs"].pop(key, None)
+                dirty = True
+        random_blocked = any((decisions.get(k) or {}).get("intent") == "block" and (decisions.get(k) or {}).get("status") == "decided"
+                             for k in [key] + siblings) if siblings else False
         # Accept All and cards that joined a group take what happened even where
         # your rules are unclear (an address with no device): only rules saying
         # the opposite contradict them (18 Nov 2026).
-        loose = bool(decision and decision.get("kind") in ("accept", "auto", "nodev"))
+        loose = bool(decision and decision.get("kind") in ("accept", "auto", "nodev", "random_pair"))
         contradicted = bool(decision and decision.get("status") == "decided" and clear
                             and (rules_match("block" if decision["intent"] == "allow" else "allow", seen_rules) if loose
                                  else not rules_match(decision["intent"], seen_rules)))
@@ -933,6 +1019,13 @@ def policy_build(now=None):
                 ("blocked", lambda p: p["rules"] == "allowed" and p["blocked_flows"]
                  and now - p["last_blocked"] < POLICY_QUIET_SECONDS and p["last_blocked"] > p["since"])):
             item_key = f"v|{key}|{kind}"
+            # Random ports of a pair you decided as Block: what gets through is
+            # not listed (D-1265); one already listed and not yet chosen goes.
+            if kind == "through" and random_blocked:
+                if (st["items"].get(item_key) or {}).get("status") == "review":
+                    del st["items"][item_key]
+                    dirty = True
+                continue
             pairs = [p for p in c["pair_list"] if test(p)]
             # Not judged until Missing Devices has had its first pass after a
             # start: until then tries at an offline device aren't left out yet
@@ -1249,7 +1342,7 @@ def policy_review_traffic(now):
     flush_local_traffic()
     cut = int((now - 86400) // 3600 * 3600)
     day_cut = internet_day(now - 86400)
-    key = lambda src, dst, protocol, port: f"{src}|{dst}|{local_port_label(protocol, port)[0]}"
+    key = lambda src, dst, protocol, port: f"{src}|{dst}|{local_port_label(protocol, port, dst)[0]}"
     last, prior, seen90 = {}, Counter(), set()
     with local_traffic_connection() as connection:
         since = (connection.execute("SELECT value FROM local_traffic_meta WHERE name = 'starts_since'").fetchone() or [now])[0]
@@ -1365,7 +1458,8 @@ def policy_review_units(data, now, traffic=None):
                                                 "rulechange": "your rules changed after its tries, and a try since went the new way",
                                                 "accept": "accepted as the router handled it", "changed": "changed in Firewalla",
                                                 "nodev": "no client at that address: decided as the router handled it",
-                                                "false_alarm": "false alarm"}.get((first.get("decision") or {}).get("kind"), "by you"),
+                                                "false_alarm": "false alarm",
+                                                "random_pair": "decided with the same pair's other random ports"}.get((first.get("decision") or {}).get("kind"), "by you"),
                                 "what_changed": signals, "days_recorded_before": days}})
     units.sort(key=lambda u: u["score"], reverse=True)
     return units
@@ -1493,7 +1587,7 @@ def policy_counts_since(keys, since_hour):
                     " SUM(CASE WHEN outcome = 'allowed' AND bytes_sent + bytes_received <= ? * flows THEN COALESCE(starts, flows) ELSE 0 END)"
                     " FROM local_traffic_hourly WHERE src_mac=? AND dst_mac=? AND hour >= ? GROUP BY 1, 2, 3",
                     (ACCESS_SUMMARY_BYTES, src, dst, since_hour)):
-                k = f"{src}|{dst}|{local_port_label(protocol, port)[0]}"
+                k = f"{src}|{dst}|{local_port_label(protocol, port, dst)[0]}"
                 if k in out and outcome in out[k]:
                     out[k][outcome] += flows or 0
                     out[k]["unreached"] += unreached or 0
@@ -2003,7 +2097,7 @@ def policy_page(st, conns, triage, patterns, review, decided, now):
 
     def row_of(c, **extra):
         return {"key": c["key"], "src": c["src"], "dst": c["dst"], "port": c["port"], "port_key": c["port_key"],
-                "rule": word.get(c["rules"], "Unclear"), "blocked": c["blocked_flows"], "allowed": c["allowed_flows"],
+                "ports_seen": c.get("ports_seen") or [], "rule": word.get(c["rules"], "Unclear"), "blocked": c["blocked_flows"], "allowed": c["allowed_flows"],
                 "last_seen": c["last_seen"], "rule_change": c.get("rule_change"), **extra}
 
     def title_of(rows):
@@ -2022,9 +2116,27 @@ def policy_page(st, conns, triage, patterns, review, decided, now):
     # to be an item of its own, and look-alike connections of several
     # devices were bundled into pattern groups). One port: the connection
     # by itself.
-    same_pair = {}
+    # Random ports are one choice per pair of clients, both ways (D-1265):
+    # they share a card of their own, "A ↔ B".
+    same_pair, random_pair = {}, {}
     for c in triage:
-        same_pair.setdefault((c["src"].get("mac") or c["src"]["name"], c["dst"].get("mac") or c["dst"]["name"]), []).append(c)
+        ends = (c["src"].get("mac") or c["src"]["name"], c["dst"].get("mac") or c["dst"]["name"])
+        if c["port_key"].endswith(" high"):
+            random_pair.setdefault(tuple(sorted(ends)), []).append(c)
+        else:
+            same_pair.setdefault(ends, []).append(c)
+    for (a, b), cards in random_pair.items():
+        if len({(c["src"].get("mac"), c["dst"].get("mac")) for c in cards}) == 1:
+            same_pair.setdefault((cards[0]["src"].get("mac") or cards[0]["src"]["name"],
+                                  cards[0]["dst"].get("mac") or cards[0]["dst"]["name"]), []).extend(cards)
+            continue
+        cards.sort(key=lambda c: -(c["last_seen"] or 0))
+        keys = [c["key"] for c in cards]
+        names = [cards[0]["src"]["name"], cards[0]["dst"]["name"]]
+        new_items.append({"id": f"random:{a}|{b}", "tag": "Random Ports", "title": f"{names[0]} ↔ {names[1]}", "group": True,
+                          "first": min(c["first_seen"] or c["last_seen"] or now for c in cards), "last": max(c["last_seen"] or 0 for c in cards),
+                          "why": policy_why(cards), "rows": [row_of(c, pick=st["row_picks"].get(c["key"])) for c in cards],
+                          "refs": [f"random:{a}|{b}"] + keys + carried(keys)})
     for (src, dst), cards in same_pair.items():
         if len(cards) == 1:
             c = cards[0]
@@ -2111,6 +2223,7 @@ def policy_page(st, conns, triage, patterns, review, decided, now):
                 "overridden_by": r.get("overridden_by") or [], "cause": r.get("cause"), "refs": [r["item"], r["key"]],
                 "rules": r.get("violation_rules"), "earlier": r.get("earlier") or [],
                 "rows": [{"rule": "Block" if r["kind"] == "through" else "Allow", "src": p["src"]["name"], "dst": p["dst"]["name"], "port": r["port"],
+                          "ports_seen": r.get("ports_seen") or [],
                           "allowed": p["allowed_flows"], "blocked": p["blocked_flows"], "last": p["last_seen"],
                           # The addresses of the traffic that broke the rule (blocked tries, or what got through).
                           "src_ip": ", ".join(((p.get("ips") or {}).get("allowed" if r["kind"] == "through" else "blocked") or [[], []])[0]),
@@ -2790,6 +2903,7 @@ POLICY_HOW_WORDS = {
     "make_work": "Made My Rule Work ({a})", "kept_my_rule": "Kept My Rule (Violation)", "quieted": "Quieted This Pattern (Violation)", "false_alarm": "Kept My Rule (Violation)",
     "default": "Settled by Default ({a})", "auto": "Joined a Decided Group ({a})", "nodev": "No Client There ({a})",
     "rulechange": "Decided by Your Rule Change ({a})",
+    "random_pair": "Same as This Pair's Other Random Ports ({a})",
     "chose": "{a} (Your Choice)",
 }
 

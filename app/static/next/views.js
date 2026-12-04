@@ -683,6 +683,15 @@
     const plPill = word => `<span class="pl-pill ${PL_TONE[word] || (/^Narrow/.test(word) ? "warn" : /^(Close|Take Off)/.test(word) ? "bad" : "muted")}">${F.esc(word)}</span>`;
     const plCounts = r => `<span data-sort="${(r.blocked || 0) + (r.allowed || 0)}">${F.count(r.blocked || 0)} blocked · ${F.count(r.allowed || 0)} allowed</span>`;
     const plDestPort = r => /random/i.test(r.port || "") ? r.port.replace(/ random ports/i, " Random") : r.port;
+    // The ports a "Random" row really used, busiest first (owner, 4 Dec 2026,
+    // D-1264): the first six under the word, every one in its tip.
+    const plSeenPorts = r => {
+        const seen = r.ports_seen || [];
+        if (!seen.length) return "";
+        const more = seen.length > 6 ? ` +${F.count(seen.length - 6)} more` : "";
+        return `<div class="small muted" data-tip="${F.esc(`Ports used: ${seen.join(", ")}`)}">${F.esc(seen.slice(0, 6).join(", "))}${more}</div>`;
+    };
+    const plPortCell = r => `${F.esc(plDestPort(r))}${plSeenPorts(r)}`;
     const plHome = it => it.refs?.[0] || it.id;   // what stays the same through every move
     const plItems = new Map();   // id -> item as last drawn (for the buttons)
     // Concur / Non-Concur (owner, 25 Nov 2026, D-1071): the New Connections
@@ -772,7 +781,7 @@
             <td data-sort="${F.esc(r.rule)}" class="nowrap">${plCanSel(r) ? plTick(plSel.has(plSelKey(it, r)), ` data-sel="${F.esc(plSelKey(it, r))}"`, "Tick to Concur or Non-Concur with the Router Rule, at the top of New Connections.")
                 : plTick(false, " disabled", "The router's rule for this is unclear, so there is nothing to concur with: use Allow or Block.")} ${plPill(r.rule)}</td>${many ? `<td>${F.esc(r.src.name)}</td>` : ""}<td class="muted">Random</td>
             <td>${r.dst.mac && /:/.test(r.dst.mac) ? F.go(F.esc(r.dst.name), F.target("devices", { mac: r.dst.mac })) : F.esc(r.dst.name)}</td>
-            <td class="nowrap">${F.esc(plDestPort(r))}</td><td class="nowrap">${plCounts(r)}</td>
+            <td class="nowrap">${plPortCell(r)}</td><td class="nowrap">${plCounts(r)}</td>
             <td data-sort="${r.pick === "allow" ? 1 : 0}">${pick(r, "allow")}</td><td data-sort="${r.pick === "block" ? 1 : 0}">${pick(r, "block")}</td>
             <td>${sug[r.key] ? `<span class="pl-sug ${sug[r.key]}">${sug[r.key] === "allow" ? "Allow" : "Block"}</span>` : `<span class="small muted">${asked ? "--" : "Ask Claude"}</span>`}</td>
             <td>${btn("pl-ret", "pl-delete-rows", JSON.stringify([it.id, r.key]), "Delete", PL_TIPS["pl-delete-rows|Delete"])}</td></tr>`).join("");
@@ -804,7 +813,7 @@
     function plFlowTable(f, withReturn) {
         const many = plSources(f.rows) > 1;
         const body = f.rows.map(r => `<tr data-row-id="${F.esc(r.key)}"><td data-sort="${F.esc(r.act)}">${plPill(r.act)}</td>${many ? `<td>${F.esc(r.src.name)}</td>` : ""}<td class="muted">Random</td>
-            <td>${F.esc(r.dst.name)}</td><td class="nowrap">${F.esc(plDestPort(r))}</td><td class="nowrap">${plCounts(r)}</td>
+            <td>${F.esc(r.dst.name)}</td><td class="nowrap">${plPortCell(r)}</td><td class="nowrap">${plCounts(r)}</td>
             ${withReturn ? `<td>${btn("pl-ret", "pl-return", JSON.stringify([f.id, r.key]), "Return", PL_TIPS["pl-return|Return"])}</td>` : ""}
             <td>${btn("pl-ret", "pl-delete-rows", JSON.stringify([f.id, r.key]), "Delete", PL_TIPS["pl-delete-rows|Delete"])}</td></tr>`).join("");
         return `<table class="pl-table"><thead><tr><th>New Action</th>${many ? "<th>Source</th>" : ""}<th>Source Port</th><th>Dest</th><th>Dest Port</th><th>Connections</th>${withReturn ? "<th>Return to New</th>" : ""}<th>Delete</th></tr></thead><tbody>${body}</tbody></table>`;
@@ -906,7 +915,7 @@
     function plWhatTable(v) {
         const many = new Set(v.rows.map(r => r.src)).size > 1 || v.internet;
         return `<table class="pl-table"><thead><tr><th>Your Rule</th>${many ? "<th>Source</th>" : ""}${v.internet ? "" : "<th>Source Address</th>"}<th>Dest</th>${v.internet ? "" : "<th>Dest Address</th>"}<th>Dest Port</th><th>What Happened</th><th>Last</th></tr></thead>
-                <tbody>${v.rows.map(r => `<tr><td>${plPill(r.rule)}</td>${many ? `<td>${F.esc(r.src)}</td>` : ""}${v.internet ? "" : `<td>${F.esc(r.src_ip || "--")}</td>`}<td>${F.esc(r.dst)}</td>${v.internet ? "" : `<td>${F.esc(r.dst_ip || "--")}</td>`}<td>${F.esc(plDestPort(r))}</td>
+                <tbody>${v.rows.map(r => `<tr><td>${plPill(r.rule)}</td>${many ? `<td>${F.esc(r.src)}</td>` : ""}${v.internet ? "" : `<td>${F.esc(r.src_ip || "--")}</td>`}<td>${F.esc(r.dst)}</td>${v.internet ? "" : `<td>${F.esc(r.dst_ip || "--")}</td>`}<td>${plPortCell(r)}</td>
                     <td data-sort="${r.allowed + r.blocked}">${F.count(r.allowed)} allowed · ${F.count(r.blocked)} blocked</td><td class="muted">${F.dateTime(r.last)}</td></tr>`).join("")}</tbody></table>
             ${v.rows.filter(r => r.ips_crossed).map(r => `<div class="pl-rw-none"><b>Addresses crossed:</b> the router's record gives ${F.esc(r.src)} the address of ${F.esc(r.dst)} and the other way round (shown here with the device each belongs to). Going by the addresses, ${F.esc(r.dst)} started it, not ${F.esc(r.src)}: which side started it is in doubt.</div>`).join("")}`;
     }
