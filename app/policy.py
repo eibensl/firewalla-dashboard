@@ -93,7 +93,10 @@ POLICY_WATCH_MAX_SECONDS = 7 * 86400
 # (owner, 19 Nov 2026); Groups and Show Me How count them the same way.
 POLICY_MESSAGE_SECONDS = 86400  # the page's notes ("... moved to Decisions")
 policy_lock = threading.RLock()   # held while building and while a choice is saved
-policy_cache = {"at": 0, "data": None}
+policy_cache = {"at": 0, "data": None, "started": 0}
+# Silences added since the cached page began building (D-1278): taken off
+# the page at once, until the next build has them.
+policy_silenced_since = []
 policy_internet = {"at": 0, "items": [], "explained": [], "explained_rows": [], "countries": 0, "error": None}
 
 # What a well-known port is usually for, in words.
@@ -2975,11 +2978,16 @@ def api_silence_add(payload: dict = Body(default={})):
     silences.append(s)
     silences_save(silences)
     msg = f"Silenced: {silence_words(s)}. {len(found)} row{'' if len(found) == 1 else 's'} left New Connections and Violations. Stop Silencing is on Decisions & Silences."
-    with policy_lock:
-        st = policy_state_load()
-        policy_message(st, now, msg)
-        policy_state_save(st)
-        policy_data(fresh=True)
+    # Off the page now; the full build (about 10 seconds, D-1278) follows behind.
+    policy_silenced_since[:] = [x for x in policy_silenced_since if now - x[0] < 600] + [(now, s)]
+
+    def note_and_build():
+        with policy_lock:
+            st = policy_state_load()
+            policy_message(st, now, msg)
+            policy_state_save(st)
+            policy_data(fresh=True)
+    threading.Thread(target=note_and_build, daemon=True).start()
     return {"ok": True, "message": msg}
 
 
@@ -3142,10 +3150,32 @@ def policy_data(fresh=False):
     if fresh or old():
         with policy_lock:
             if fresh or old():   # asked again: a request that waited here for another's build uses that one
+                started = time.time()
                 policy_cache["data"] = policy_build()
+                policy_cache["started"] = started
                 # (Still waiting for the router's groups: build again next time.)
                 policy_cache["at"] = 0 if policy_cache["data"].get("loading") else time.time()
-    return policy_cache["data"]
+    return policy_quiet_now(policy_cache["data"])
+
+
+def policy_quiet_now(data):
+    """The page without the rows a silence added since it began building
+    (owner, 4 Dec 2026, D-1278: a build takes about 10 seconds, so Silence
+    waited for one, or two, and the card stayed on the page meanwhile)."""
+    fresh = [s for at, s in list(policy_silenced_since) if at > policy_cache["started"]]
+    if not fresh or not data or not data.get("page"):
+        return data
+    sides = access_sides()[0]
+    quiet = lambda r: bool(r and r.get("src_place")) and any(silence_covers(s, r["src"]["mac"], r["dst"]["mac"], r.get("port_key") or "", sides,
+                                                                             r["src_place"], r["dst_place"]) for s in fresh)
+    page = dict(data["page"])
+    page["new"] = [{**it, "rows": rows} for it in page.get("new") or [] for rows in [[r for r in it.get("rows") or [] if not quiet(r)]] if rows]
+    page["violations"] = [v for v in page.get("violations") or [] if not quiet(v.get("silence"))]
+    counts = dict(data.get("counts") or {})
+    rows = sum(len(x["rows"]) for x in page["new"])
+    counts.update({"new": rows, "triage": rows, "new_items": len(page["new"]), "violations": len(page["violations"]),
+                   "new_violations": len(page["violations"]), "review": len(page.get("flow") or []) + len(page["violations"])})
+    return {**data, "page": page, "counts": counts}
 
 
 def internet_policy_violations(sides, since):
