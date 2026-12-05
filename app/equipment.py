@@ -3670,6 +3670,8 @@ def client_homes_publish(d, now):
                                   for k, v in sorted(prof.items(), key=lambda kv: -kv[1]["minutes"]))
             fixes.append({"mac": mac, "name": name, "home": apn(home), "home_id": ap_home, "also": [apn(k) for k in others],
                           "switches": sw, "fix": "block" if margin >= 6 else "between", "block": apn(other[0]),
+                          # Every other AP it used in the 7 days (owner, 5 Dec 2026, D-1303): block them all.
+                          "block_all": sorted({apn(k) for k in prof if k.split("|")[0] != ap_home}),
                           "margin": round(margin, 1), "evidence": f"{evidence} · {sw} switches in 24 h"})
     state["client_homes"] = {"since": d["since"], "learned_days": round(max(0, min(3, (now - d["since"]) / 86400)), 1),
                              "fixes": sorted(fixes, key=lambda x: -x["switches"]), "reassessing": sorted(reassessing, key=lambda x: -x["moved_at"]),
