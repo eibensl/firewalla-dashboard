@@ -2928,6 +2928,9 @@ SITE_WALK_MOMENT = 5
 SITE_WALK_STRONG = -67
 SITE_WALK_APART = 20   # dB: two of your APs on one channel should be this far apart where either serves (D-1291)
 SITE_WALK_UNHEARD = -92   # dBm: an AP the phone didn't hear at a spot (D-1291)
+# Coverage bands (owner, D-1293): name, from (dBm, included), to (excluded).
+SITE_WALK_GRADES = (("excellent", -50, 999), ("very_good", -60, -50), ("good", -67, -60),
+                    ("fair", -70, -67), ("weak", -80, -70), ("unusable", -999, -80))
 SITE_WALK_BORDER = 3   # dB: closer than this, a spot or client sits between two APs (D-1290)
 SITE_WALK_WEAK = -75
 SITE_WALK_BANDS = {"2.4GHz": "2g", "2.4 GHz": "2g", "5GHz": "5g", "5 GHz": "5g", "6GHz": "6g", "6 GHz": "6g"}
@@ -3131,7 +3134,11 @@ def site_walks_publish():
         b["pairs"] = {k: {"spots": len(g), "close": sum(1 for x in g if x < SITE_WALK_APART), "median": round(median(g), 1), "least": round(min(g), 1)}
                       for k, g in (b.get("pairs") or {}).items()}
         for fl in b["floors"].values():
-            fl["best_median"] = round(median(fl.pop("best_signals")), 1)
+            # The owner's signal bands (5 Dec 2026, D-1293): spots by the
+            # strongest of your APs there.
+            sig = fl.pop("best_signals")
+            fl["best_median"] = round(median(sig), 1)
+            fl["grades"] = {g: sum(1 for x in sig if hi > x >= lo) for g, lo, hi in SITE_WALK_GRADES}
         for a in b["aps"].values():
             for slot in [a] + list(a["levels"].values()):
                 slot["median"] = round(median(slot.pop("signals")), 1)

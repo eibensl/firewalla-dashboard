@@ -5629,7 +5629,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const dash = `<td class="num"><span class="muted">--</span></td>`;
                 const offCells = `<td class="num" data-sort="-1">off</td>${dash}${dash}${dash}`;
                 const use = a.channel_use || {};
-                const extra = b => cell(use[b], "%");
+                // Ch Use colours (owner, 5 Dec 2026, D-1293): green under 40%
+                // busy, yellow 40-69%, red 70% and over.
+                const extra = b => { const v = use[b]; if (v == null) return cell(v, "%");
+                    const t = v >= RADIO_USE.heavy ? ["bad", "heavy"] : v >= RADIO_USE.moderate ? ["warn", "moderate"] : ["good", "light"];
+                    return `<td class="num ch-use ${t[0]}" data-sort="${v}" data-tip="${F.esc(`Channel busy ${v}% of the time: ${t[1]} (green under ${RADIO_USE.moderate}%, yellow to ${RADIO_USE.heavy - 1}%, red ${RADIO_USE.heavy}% and over)`)}">${v} %</td>`; };
                 // What the app has for each band (23 Nov 2026): the router always sends
                 // a channel number, automatic or not, so only a mismatch is shown:
                 // "app 116" in yellow when the AP broadcasts on another channel.
@@ -5900,6 +5904,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // Steps of 3 dB at most, judged again 24 hours after a change, never under
     // RADIO_PWR_FLOOR, never past 6 dB from the band's middle.
     const RADIO_PWR_FLOOR = { "2g": 6, "5g": 9, "6g": 9 };
+    const RADIO_USE = { moderate: 40, heavy: 70 };   // Ch Use colours (D-1293)
     const RADIO_EDGE = { rssi: -75, snr: 20, slow: 0.4, fixedRssi: -62, fixedSnr: 30, movingSnr: 25, busy: 40, spread: 6, step: 3 };
     // A radio's clients over 24 hours, named, weakest first.
     function radioClients(data, r) {
@@ -5945,6 +5950,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // strongest where even it is under -67: up), fine.
     const RADIO_WALK = { moments: 10, min: 5, crowd: 0.5, servesLittle: 0.5, weakBest: 0.3 };
     const WALK_LEVELS = [["B", "Basement"], ["1", "1st Floor (Ground)"], ["2", "2nd Floor"]];
+    // Coverage columns (owner, 5 Dec 2026, D-1293): key, name, range.
+    const WALK_GRADES = [["excellent", "Excellent", "−30 to −50 dBm"], ["very_good", "Very Good", "−50 to −60 dBm"], ["good", "Good", "−60 to −67 dBm"],
+        ["fair", "Fair", "−67 to −70 dBm"], ["weak", "Weak", "−70 to −80 dBm"], ["unusable", "Unusable", "below −80 dBm"]];
     const walkLevelName = lv => (WALK_LEVELS.find(x => x[0] === lv) || [null, "Floor Not Set"])[1];
     function radioWalkJudge(data, band, id) {
         const b = ((data.site_walk || {}).bands || {})[band];
@@ -6262,12 +6270,15 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const bandsWalked = ["2g", "5g", "6g"].filter(b => (sw.bands || {})[b]?.moments);
             const apFloors = sw.ap_floors || {}, hasAp = lv => Object.values(apFloors).some(f => f.level === lv);
             // Coverage: per band and floor.
-            const coverRows = bandsWalked.flatMap(b => { const w = sw.bands[b], ov = w.overlap || {};
+            const coverRows = bandsWalked.flatMap(b => { const w = sw.bands[b];
                 return Object.entries(w.floors || {}).sort((x, y) => "B12?".indexOf(x[0]) - "B12?".indexOf(y[0])).map(([lv, f]) => {
                     const noAp = lv !== "?" && !hasAp(lv) && Object.keys(apFloors).length;
-                    return `<tr><td>${F.esc(F.band(b))}</td><td>${F.esc(walkLevelName(lv))}${noAp ? ` <span class="small muted">· no AP of its own</span>` : ""}</td><td class="num">${f.spots}</td>
-                        <td class="num" data-sort="${f.strong / f.spots}">${pct(f.strong, f.spots)}</td><td class="num">${pct(f.fair, f.spots)}</td><td class="num ${f.weak / f.spots > 0.1 ? "warn" : ""}">${pct(f.weak, f.spots)}</td>
-                        <td class="num" data-sort="${f.best_median}">${dB(f.best_median)}</td><td class="num">${pct(ov["3"] || 0, w.moments)}</td></tr>`; }); }).join("");
+                    // The owner's signal bands (D-1293): share of the floor's spots.
+                    const g = f.grades || {}, cellG = (k, tone) => { const n = g[k] || 0;
+                        return `<td class="num ${tone && n / f.spots > tone[1] ? tone[0] : ""}" data-sort="${n / f.spots}" data-tip="${n} of ${f.spots} spots">${pct(n, f.spots)}</td>`; };
+                    return `<tr><td>${F.esc(F.band(b))}</td><td>${F.esc(walkLevelName(lv))}${noAp ? ` <span class="small muted">· no AP of its own</span>` : ""}</td>
+                        ${cellG("excellent")}${cellG("very_good")}${cellG("good")}${cellG("fair")}${cellG("weak", ["warn", 0.1])}${cellG("unusable", ["bad", 0.02])}
+                        <td class="num" data-sort="${f.best_median}">${dB(f.best_median)}</td></tr>`; }); }).join("");
             // Access points: one row per AP, so each AP has one floor (owner,
             // 5 Dec 2026, D-1287); a cell per band walked, counts on hover.
             const apIds = [...new Set(bandsWalked.flatMap(b => Object.keys(sw.bands[b].aps || {})))];
@@ -6306,8 +6317,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <div class="small">Utilizing <strong>NetLens</strong> (netlens.fyi), per floor scans, at current settings, provide the dashboard with better data in which to analyze and make recommendations. Site Walk scans are not needed after every change, but periodically update them. Walk each floor slowly, export the CSV and press that floor's <strong>Add Walk…</strong>. One walk samples 2.4, 5 and 6 GHz together (6 GHz needs a Wi-Fi 6E or 7 phone); use the same phone each time. <strong>Replace Walk…</strong> swaps in a new walk for that floor. On Android, turning off Wi-Fi scan throttling (Developer options) gives many more readings.</div>
                 <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Floor</th><th>File</th><th>Walked</th><th class="num">Length</th><th class="num">Readings</th><th>Bands</th><th></th></tr></thead><tbody>${walkRows}</tbody></table></div>
                 <div class="small muted">A band is marked older once any AP on it changes channel or power after the walk (hover for what changed). Older walks keep counting: a power change is allowed for (that AP's readings move by the change); after channel moves, neighbouring networks still count but your APs' overlap is as it was. Walk that floor again now and then. A house without a basement or a 2nd floor just leaves that row empty.</div>
-                ${coverRows ? `<h3 class="rr-band-title">Coverage</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Floor</th><th class="num">Spots</th><th class="num">Best −67 or Better</th><th class="num">−67 to −75</th><th class="num">Under −75</th><th class="num">Typical Best (dBm)</th><th class="num">3+ APs Strong (Band)</th></tr></thead><tbody>${coverRows}</tbody></table></div>
-                    <div class="small muted">Spots: scan moments (5 seconds) on every walk, older ones too (power changes allowed for). Best: the strongest of your APs at each spot, as the phone heard it. 3+ APs Strong: spots on that band, all floors, where 3 or more of your APs were −67 or better at once (too much overlap).</div>` : ""}
+                ${coverRows ? `<h3 class="rr-band-title">Coverage</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Floor</th>${WALK_GRADES.map(([, nm, rng]) => `<th class="num">${nm}<div class="small muted">${rng}</div></th>`).join("")}<th class="num">Typical Best<div class="small muted">dBm</div></th></tr></thead><tbody>${coverRows}</tbody></table></div>
+                    <div class="small muted">Each column: the share of the floor's spots (5-second scan moments, on every walk) where the strongest of your APs, as the phone heard it, was in that range; hover for the count. Typical Best: its median. Older walks count too, power changes allowed for.</div>` : ""}
                 ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="small muted">Per band, this table shows both the median signal strength for the clients that the AP is serving and the difference in median signal strength from the next strongest AP.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor<div class="small muted">set it, or from the walks</div></th>${bandsWalked.map(b => `<th>${F.esc(F.band(b))}<div class="small muted">Signal · lead over next AP</div></th>`).join("")}</tr></thead><tbody>${apRows}</tbody></table></div>
                     <div class="small muted">Serving: the spots where it is the strongest of your APs, on any floor (signal decides which AP serves a spot, not distance or floor). Signal: its median there. Lead: how far ahead of your next-strongest AP (alone: no other AP heard). Under it, the verdict; hover for the counts. Spots where the strongest leads by under 3 dB are border spots: a client there sits between two APs, so they drive no verdict. Its Floor is a label only. The verdicts feed the 2.4 and 5 GHz power advice below; 6 GHz keeps its own rule. Neighbouring networks heard on the walks (not shown) steer the channel plan below.</div>` : ""}
                 ${sameRows ? `<h3 class="rr-band-title">Same Channel</h3><div class="small muted">Pairs of your APs whose channels overlap now. Two APs on one channel should be 20 dB or more apart wherever either serves, or each waits for the other's clients.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Access Points</th><th class="num">Channel</th><th class="num">Typical Gap<div class="small muted">between the two</div></th><th class="num">Under 20 dB<div class="small muted">share of spots</div></th><th class="num">Closest<div class="small muted">smallest gap</div></th><th>Verdict</th></tr></thead><tbody>${sameRows}</tbody></table></div>

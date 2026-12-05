@@ -2937,3 +2937,8 @@ a.gr-chip.gr-chip-client { border-color: #9aa0a6; background: rgba(154, 160, 166
 /* Claude off (30 Nov 2026): every button that asks Claude, greyed out (engine.js CLAUDE_BUTTONS; a click says why). */
 body.claude-off :is([data-ai-follow], [data-view-action="ask-claude"], [data-view-action="ct-need-ask"], [data-view-action="q-ask"], [data-view-action="q-follow"],
     [data-view-action="q-now-msg"], [data-view-action="pt-claude"], .ct-t-go, .ct-t-now, .q-go, .q-now) { opacity: .4; filter: grayscale(1); cursor: not-allowed; box-shadow: none; }
+
+/* Ch Use cells on Wi-Fi Radios (D-1293): fill and text by how busy */
+td.ch-use.good { background: var(--good-bg); color: var(--good-text); }
+td.ch-use.warn { background: var(--warn-bg); color: var(--warn-text); }
+td.ch-use.bad { background: var(--bad-bg); color: var(--bad-text); }
