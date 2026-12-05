@@ -1285,8 +1285,12 @@
                 // said so itself (24 Nov 2026: 19 buttons never read the answer, so
                 // a refusal just dimmed the row and put it back).
                 if (result && result.ok === false && saidAt < began) showMessage(result.error || "The dashboard didn't make that change.", "bad", 8000);
-                if (result != null) state.sources.forEach((e, u) => { if (u !== url && !e.loading) state.sources.delete(u); });
-                if (!url) return;
+                if (result != null && result !== "local") state.sources.forEach((e, u) => { if (u !== url && !e.loading) state.sources.delete(u); });
+                // A button that changed only the page (its handler returns "local":
+                // a row's ▸, a tab, a tick box) redraws at once: nothing on the NAS
+                // is different, so nothing is read again (5 Dec 2026: every such
+                // click waited for the page's whole read first).
+                if (!url || result === "local") return;
                 const data = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(PAGE_READ_MS) }).then(r => r.json());
                 state.sources.set(url, { data, at: Date.now() });
             })
@@ -1813,6 +1817,7 @@
         renderNav();   // the active heading names this page
         if (!samePage) $("canvasScroller").scrollTo(0, 0);
         renderPage(samePage);
+        if (!samePage) poll();   // the sections this page needs, now rather than at the next second
     }
 
     // "Showing only: Access point AP7 Den · Band 5 GHz   [Show all]"
@@ -2375,6 +2380,11 @@
     // ------------------------------------------------------------------
     const HEAVY = ["policy_rules", "recent_flows", "internet_speedtest_results"];
     const heavyAt = {}; // section -> when it was last downloaded
+    // Sections read only on the pages that name them in "needs" (5 Dec 2026:
+    // every page downloaded all of it every second, 338 KB; these are about
+    // 90 KB that only Wi-Fi Radios reads), and two that no page reads.
+    const ONLY_NEEDED = ["site_walk", "wifi_clients", "wifi_neighbours", "wifi_power", "client_homes"];
+    const UNREAD = ["blocked_wan_hourly", "equipment_health_observe"];
 
     function neededSections() {
         return new Set(currentView()?.needs || []);
@@ -2390,7 +2400,7 @@
             // Large sections a page needs are refreshed every 30 seconds
             // (each on its own clock; straight away the first time).
             const due = k => needed.has(k) && !(Date.now() - (heavyAt[k] || 0) < 30000 && state.data && k in state.data);
-            const exclude = HEAVY.filter(k => !due(k));
+            const exclude = [...HEAVY.filter(k => !due(k)), ...ONLY_NEEDED.filter(k => !needed.has(k)), ...UNREAD];
             const url = "/api/status" + (exclude.length ? "?exclude=" + exclude.join(",") : "");
             const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(STATUS_READ_MS) });
             if (!response.ok) throw new Error("HTTP " + response.status);

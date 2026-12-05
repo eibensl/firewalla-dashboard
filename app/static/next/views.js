@@ -182,7 +182,7 @@
             every: 10,
             async onAction(action, value) {
                 if (action === "digest-now") return post("/api/digest/now", {});
-                if (action === "st-events-all") { plToggle(action); return null; }
+                if (action === "st-events-all") { plToggle(action); return "local"; }
                 if (action === "dg-full") {
                     document.getElementById("infoTitle").textContent = "Daily Digest";
                     document.getElementById("infoBody").innerHTML = `<div class="dg-box dg-pop">${dgFullHtml || `<p class="muted">No digest yet.</p>`}</div>`;
@@ -1119,7 +1119,7 @@
         async onAction(action, value) {
             const item = plItems.get(value);
             if (action === "ask-claude") return askAbout("policy", value, "this item");   // "Ask Again" under May Be Out Of Date
-            if (action === "pl-toggle") { plToggle(value); return null; }
+            if (action === "pl-toggle") { plToggle(value); return "local"; }
             if (action === "pl-conv" && item) {
                 const v = plConvo(item);
                 plToggle("conv|" + plHome(item));
@@ -1145,7 +1145,7 @@
             }
             // Concur: the Router Rule is right (your pick = its Allow / Block, so to Decisions).
             // Non-Concur: it is wrong (the opposite pick, so to Review). One note, one Undo.
-            if (action === "pl-sel-clear") { plSel.clear(); return null; }
+            if (action === "pl-sel-clear") { plSel.clear(); return "local"; }
             if (action === "pl-concur") {
                 const picks = new Map();
                 plNew.forEach(it => it.rows.forEach(r => {
@@ -1938,7 +1938,7 @@
         get every() { return aiThreads.busy ? 3 : 60; },
         async onAction(action, value) {
             if (action === "ask-claude") return askAbout("policy", value, "this item");
-            if (action === "dc-open") { if (dcOpen.has(value)) dcOpen.delete(value); else dcOpen.add(value); return null; }
+            if (action === "dc-open") { if (dcOpen.has(value)) dcOpen.delete(value); else dcOpen.add(value); return "local"; }
             if (action === "dc-delete") {
                 const [key, label] = JSON.parse(value);
                 const go = await plDialog("Delete This Decision?", `Delete ${label}?\nIt comes back to New Connections only if new traffic is seen.`, [["yes", "Delete", true], ["no", "Cancel"]]);
@@ -2251,7 +2251,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
             return post("/api/howto/remove", { id: value });
         }
         const s = window.FirewallaDashboard?.state?.sources?.get(CT_SOURCE)?.data || rgFetched.get(CT_SOURCE)?.data;
-        if (action === "ct-lists") { ctLists = !ctLists; return null; }
+        if (action === "ct-lists") { ctLists = !ctLists; return "local"; }
         if (action === "ct-set") {
             const [target, field, maker, ...rest] = String(value).split("|");
             let choice = rest.join("|");
@@ -2321,7 +2321,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
         }
         // A Need's rows (D-1122): open / close, Allow or Block, Sources and
         // Targets, port lines, rows. Each change is saved at once.
-        if (action === "ct-open") { if (ctOpen.has(value)) ctOpen.delete(value); else ctOpen.add(value); return null; }
+        if (action === "ct-open") { if (ctOpen.has(value)) ctOpen.delete(value); else ctOpen.add(value); return "local"; }
         if (action.startsWith("ct-row-") || action.startsWith("ct-side-") && action !== "ct-side-more" || action.startsWith("ct-line-")) {
             const [needId, rowId, ...rest] = String(value).split("|");
             const row = rows => rows.find(r => r.id === rowId);
@@ -3081,7 +3081,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
             const act = body => post("/api/alarms/act", body).then(r => { if (r && r.ok === false) { alSay("Not Saved", r.error || "The dashboard didn't save that."); return null; } return r; });
             const row = () => (alPage?.alarms || []).find(x => x.aid === value);
             if (action === "ask-claude") return askAbout("alarm", value, "this alarm");
-            if (action === "al-toggle") { if (alOpen.has(value)) alOpen.delete(value); else alOpen.add(value); return null; }
+            if (action === "al-toggle") { if (alOpen.has(value)) alOpen.delete(value); else alOpen.add(value); return "local"; }
             if (action === "al-ack" || action === "al-unack") return act({ action: action === "al-ack" ? "ack" : "unack", aids: [value] });
             if (action === "al-ack-all") {
                 const aids = String(value || "").split(",").filter(Boolean);
@@ -3779,7 +3779,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
         get every() { return aiThreads.busy ? 3 : 30; },
         async onAction(action, value) {
             if (action === "bp-ask") { askAbout("blockpattern", value, "this pattern"); return null; }
-            if (action === "bp-open") { if (bpOpen.has(value)) bpOpen.delete(value); else bpOpen.add(value); return null; }
+            if (action === "bp-open") { if (bpOpen.has(value)) bpOpen.delete(value); else bpOpen.add(value); return "local"; }
             if (!/^bp-(ack|monitor|dismiss|needs|delete)$/.test(action)) return null;
             const act = action.slice(3);
             let note = "";
@@ -4167,7 +4167,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
         every: 60,
         async onAction(action, value) {
             if (action === "as-answer") { const [id, answer] = JSON.parse(value); return post("/api/assessment/answer", { id, answer }); }
-            if (action === "as-how") { if (asHow.has(value)) asHow.delete(value); else asHow.add(value); return null; }
+            if (action === "as-how") { if (asHow.has(value)) asHow.delete(value); else asHow.add(value); return "local"; }
             if (action === "as-offer") return asOffer(value);
             if (action === "as-decline") { const [what, id] = String(value).split(/\|(.*)/s); return post("/api/assessment/decline", { id, offer: what === "offer" }); }
             return null;
@@ -5291,8 +5291,8 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
         // Read again, the rows staying in view meanwhile (thrown away, both
         // tables flashed to "loading" and lost their place at every click).
         const again = () => { const kept = rgFetched.get("/api/open-unused"); if (kept) kept.at = 0; };
-        if (action === "ou-tab") { const [w, t] = String(value).split("|"); ouTab[w] = t; return null; }
-        if (action === "ou-kept") { if (ouShowKept.has(value)) ouShowKept.delete(value); else ouShowKept.add(value); return null; }
+        if (action === "ou-tab") { const [w, t] = String(value).split("|"); ouTab[w] = t; return "local"; }
+        if (action === "ou-kept") { if (ouShowKept.has(value)) ouShowKept.delete(value); else ouShowKept.add(value); return "local"; }
         if (action === "ou-keep" || action === "ou-undo") { const r = await post("/api/open-unused/keep", { id: value, keep: action === "ou-keep" }); again(); if (!r.ok) say(r.error || "Couldn't do that."); return r; }
         if (action === "ou-act") {
             // A local rule with clients and ports to choose from: the Narrow It popup first (D-920).
@@ -6189,6 +6189,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
 
     views.radios = {
         every: 30,
+        needs: ["site_walk", "wifi_clients", "wifi_neighbours", "wifi_power", "client_homes"],   // read on this page only (engine.js ONLY_NEEDED)
         // Site Walks (D-1283): a floor's Add Walk… picks a NetLens CSV for that floor (D-1285); Delete removes one.
         async onAction(action, value) {
             if (action === "sw-upload") {
@@ -8310,7 +8311,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         async onAction(action, value) {
             const f = tfFilter();
             if (action === "back") { history.back(); return null; }
-            if (action === "tl-toggle") { if (tlOpen.has(value)) tlOpen.delete(value); else tlOpen.add(value); return null; }
+            if (action === "tl-toggle") { if (tlOpen.has(value)) tlOpen.delete(value); else tlOpen.add(value); return "local"; }
             if (action === "freeze") return freezeAction(value);
             if (action === "hide") {
                 const cut = value.indexOf("|"), mac = value.slice(0, cut), dest = value.slice(cut + 1);
@@ -9817,7 +9818,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         get every() { return aiBusy(ehPage?.claude) ? 3 : 30; },
         async onAction(action, value) {
             if (action === "ask-claude") return askAbout("equipment", value, "this incident");
-            if (action === "eh-raw") { plToggle("eh-raw"); return null; }
+            if (action === "eh-raw") { plToggle("eh-raw"); return "local"; }
             if (action === "eh-unit") { ehUnitIssues(ehPage, value); return null; }
             if (action === "eh-notconf") {
                 const undo = String(value).startsWith("undo:");
@@ -10255,9 +10256,9 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             if (r && r.ok === false) say(r.error || "That couldn't be saved.");
             return r;
         }
-        if (action === "pt-smh") { ptPanel.open = ptPanel.open === value ? "" : value; return null; }
+        if (action === "pt-smh") { ptPanel.open = ptPanel.open === value ? "" : value; return "local"; }
         if (action === "pt-way") { const [key, id] = JSON.parse(value); ptPanel.way[key] = id; return null; }
-        if (action === "pt-tab") { ptPanel.tab = value; return null; }
+        if (action === "pt-tab") { ptPanel.tab = value; return "local"; }
         if (action === "copy") {
             copyText(value);
             return null;
@@ -10523,7 +10524,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             }
             // Archived (owner, 4 Dec 2026, D-1277): tick rows, Delete Selected,
             // Delete All Archived; each asks first.
-            if (action === "q-pick") { qArchPicked.has(String(value)) ? qArchPicked.delete(String(value)) : qArchPicked.add(String(value)); return null; }
+            if (action === "q-pick") { qArchPicked.has(String(value)) ? qArchPicked.delete(String(value)) : qArchPicked.add(String(value)); return "local"; }
             if (action === "q-pick-all") {
                 const ids = String(value).split(",").filter(Boolean), all = ids.every(id => qArchPicked.has(id));
                 ids.forEach(id => all ? qArchPicked.delete(id) : qArchPicked.add(id));

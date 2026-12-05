@@ -4395,6 +4395,12 @@ def api_traffic_local(request: Request):
         hours = 24
     hours = hours if hours in TRAFFIC_LOCAL_HOURS else 24
     outcome = {"normal": "allowed", "blocked": "blocked"}.get(q.get("kind") or "")
+    # Kept a minute, like the Traffic page (5 Dec 2026: nothing was kept, and
+    # the 7-day view takes 2.5 s to work out each time it is asked for).
+    return shared_result(("traffic-local", mac, peer, hours, outcome), lambda: traffic_local_build(mac, peer, hours, outcome))
+
+
+def traffic_local_build(mac, peer, hours, outcome):
     now = time.time()
     since = int((now - hours * 3600) // 3600 * 3600)
     base, base_args = " WHERE hour >= ?", [since]

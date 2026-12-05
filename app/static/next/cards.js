@@ -45,6 +45,12 @@
     // ------------------------------------------------------------------
     // Formatting helpers
     // ------------------------------------------------------------------
+    // One formatter each, made once (5 Dec 2026: toLocaleString builds a new
+    // one on every call, 13 to 20 times slower; Decisions & Silences alone
+    // words 2,000 dates and counts on every redraw). Same text as before.
+    const FMT_DATE_TIME = new Intl.DateTimeFormat([], { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const FMT_TIME = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+    const FMT_COUNT = new Intl.NumberFormat();
     const F = {
         esc(value) {
             return String(value ?? "").replace(/[&<>"']/g, ch => ({
@@ -130,14 +136,12 @@
             const n = F.num(epochSeconds);
             if (!n) return "--";
             const ms = n > 1e12 ? n : n * 1000;
-            return new Date(ms).toLocaleString([], {
-                month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
-            });
+            return FMT_DATE_TIME.format(new Date(ms));
         },
         time(epochSeconds) {
             const n = F.num(epochSeconds);
             if (!n) return "--";
-            return new Date(n * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+            return FMT_TIME.format(new Date(n * 1000));
         },
         pill(text, tone) {
             return `<span class="pill ${F.esc(tone || "")}">${F.esc(text)}</span>`;
@@ -237,7 +241,7 @@
         },
         count(value) {
             const n = F.num(value);
-            return n === null ? "--" : n.toLocaleString();
+            return n === null ? "--" : FMT_COUNT.format(n);
         },
         // ----- Tables: a title row, then every row in a list you scroll -----
         //   columns: [{label, num, width, cls, sort: item => value}]
