@@ -5778,7 +5778,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         Object.entries(data.access_points || {}).forEach(([id, a]) => {
             Object.entries(a.radios_live || {}).forEach(([band, r]) => {
                 if (!r || r.channel == null) return;
-                out.push({ id, name: a.name, band, channel: r.channel, width: r.width_mhz, power: r.tx_power, air: radioAir(band, r.channel, r.width_mhz) });
+                out.push({ id, name: a.name, band, channel: r.channel, width: r.width_mhz, power: r.tx_power, busy: (a.channel_use || {})[band], air: radioAir(band, r.channel, r.width_mhz) });
             });
         });
         return out.sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
@@ -5825,7 +5825,15 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const mine = radios.filter(r => r.band === band && !away.includes(r));
         const k = plan.options.length;
         const cur = mine.map(r => plan.options.findIndex(ch => radioOverlap(radioAir(band, ch, plan.width), radioAir(band, r.channel, plan.width))));
-        const w = mine.map(a => mine.map(b => a === b ? 0 : 1 + weight(a.id, b.id)));
+        const w = mine.map(a => mine.map(b => a === b ? 0 : 100 * (1 + weight(a.id, b.id))));   // whole numbers (x100), so equal plans tie exactly
+        // 2.4 GHz (owner, 5 Dec 2026, D-1281): how busy each channel already
+        // is counts too, mostly other networks and devices you don't control.
+        // A channel's busy = the least any of your APs on it now measures;
+        // each AP placed there costs that share of a typical shared neighbour.
+        const chBusy = new Array(k).fill(null);
+        if (band === "2g") mine.forEach((r, i) => { const u = Number(r.busy); if (cur[i] >= 0 && Number.isFinite(u)) chBusy[cur[i]] = chBusy[cur[i]] == null ? u : Math.min(chBusy[cur[i]], u); });
+        const shared = w.flatMap((row, i) => row.slice(i + 1)), typical = shared.length ? shared.reduce((t, x) => t + x, 0) / shared.length : 1;
+        const busyCost = b => Math.round((chBusy[b] ?? 0) / 100 * typical);
         let best = null, bestCost = [Infinity, Infinity];
         const pick = new Array(mine.length);
         const walk = (i, overlap, moves) => {
@@ -5834,7 +5842,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Its own block first, so ties keep it where it is.
             const order = [cur[i], ...[...Array(k).keys()].filter(b => b !== cur[i])].filter(b => b >= 0);
             for (const b of order) {
-                let add = 0;
+                let add = busyCost(b);
                 for (let j = 0; j < i; j++) if (pick[j] === b) add += w[i][j];
                 pick[i] = b;
                 walk(i + 1, overlap + add, moves + (b === cur[i] ? 0 : 1));
@@ -5847,7 +5855,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Its own channel when that already sits in the block (only the width changes).
             const to = inBlock ? r.channel : block, keep = inBlock && Number(r.width) === plan.width;
             const sharing = mine.filter(o => o !== r && placed[o.id] === block).map(o => o.name);
-            return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing };
+            return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing, chBusy: chBusy[plan.options.indexOf(block)] };
         }).concat(away.map(r => ({ ...r, follows: true, keep: false, sharing: [] }))).sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
     }
     // Power advice for one radio (owner, 5 Dec 2026, D-1279; it replaces
@@ -5886,11 +5894,25 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         return (((data.wifi_clients || {}).radios || {})[`${r.id}|${r.band}`] || [])
             .map(c => ({ ...c, name: names[c.mac] || c.mac })).sort((x, y) => x.rssi - y.rssi);
     }
-    // One client's state on its radio: weak (the AP hears it weakly), slow
-    // (the AP's rate to it under 40% of its best there), or fine.
-    function radioEdge(c) {
+    // How a fixed client probably hears its AP on 2.4 GHz (owner, 5 Dec
+    // 2026, D-1281). The AP reports how it hears the client; smart-home
+    // devices send at about 17 dBm while the AP may send at 6, so the client
+    // hears the AP about that difference weaker. Its data moves too seldom
+    // for the speed check to show it. null on other bands, for moving
+    // clients, or when the AP's power isn't reported.
+    const RADIO_CLIENT_TX = { "2g": 17 }, RADIO_HEARS_MIN = -70;
+    function radioHears(c, band, power) {
+        const tx = RADIO_CLIENT_TX[band], p = Number(power);
+        return tx == null || c.moving || !Number.isFinite(p) ? null : c.rssi - (tx - p);
+    }
+    // One client's state on its radio r: weak (the AP hears it weakly), slow
+    // (the AP's rate to it under 40% of its best there), quiet (on 2.4 GHz it
+    // probably hears the AP under -70 dBm), or fine.
+    function radioEdge(c, r) {
         if (c.rssi < RADIO_EDGE.rssi || (c.snr != null && c.snr < RADIO_EDGE.snr)) return { kind: "weak", text: c.moving ? "Weak while here" : "Heard weakly: move it or an AP", tone: "warn" };
         if (c.down != null && c.down_best && c.down_minutes >= 5 && c.down < RADIO_EDGE.slow * c.down_best) return { kind: "slow", text: "AP too quiet for it", tone: "warn" };
+        const h = r ? radioHears(c, r.band, r.power) : null;
+        if (h != null && h < RADIO_HEARS_MIN) return { kind: "quiet", text: `Hears the AP at about ${String(Math.round(h)).replace("-", "−")} dBm: AP too quiet for it`, tone: "warn" };
         return { kind: "fine", text: "Fine", tone: "muted" };
     }
     // The fixed clients this radio holds that another AP on the band hears
@@ -5919,6 +5941,29 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const changed = (wp.changed || {})[`${r.id}|${r.band}`];
         if (changed && Date.now() / 1000 - changed < 86400)
             return { act: "settling", text: `TX power changed ${F.dateTime(changed)}: judged again 24 hours after`, tone: "muted" };
+        // 6 GHz (owner, 5 Dec 2026, D-1282): kept from its own 5 GHz power to
+        // 3 dB over it (6 GHz fades a little faster), so its cell matches the
+        // 5 GHz one: both share the 5 GHz network name and a phone moves
+        // between them, and a far louder 6 GHz holds it on a distant AP.
+        // Advised without clients (most 6 GHz radios have none); waits while
+        // the AP's 5 GHz is itself more than 6 dB over your APs' middle.
+        if (r.band === "6g") {
+            const p6 = Number(r.power), o5 = Number((data.access_points?.[r.id]?.radios_live || {})["5g"]?.tx_power), m5 = radioMiddle(data, "5g");
+            const [lo6, hi6] = RADIO_PWR_RANGE["6g"], fl6 = Math.max(lo6, RADIO_PWR_FLOOR["6g"]), st = RADIO_EDGE.step;
+            if (Number.isFinite(p6) && Number.isFinite(o5)) {
+                if (m5 != null && o5 > m5 + RADIO_EDGE.spread)
+                    return { act: "keep", text: `waits for its 5 GHz: ${o5} dBm there is more than ${RADIO_EDGE.spread} dB over your APs' middle of ${m5} dBm; 6 GHz is set from 5 GHz once that settles`, tone: "muted" };
+                const t = Math.max(fl6, p6 - st, o5 + 3);
+                if (p6 > o5 + 3 && t < p6)
+                    return { act: "down", target: t, text: `${p6} dBm on 6 GHz is more than 3 dB over its own 5 GHz power of ${o5} dBm: 6 GHz should sit from level with it to 3 dB over, so its cell matches the 5 GHz one and a phone isn't held on a distant AP's 6 GHz. ${t} dBm, then judge again`, tone: "good" };
+                const u = Math.min(hi6, p6 + st, o5);
+                if (p6 < o5 && u > p6)
+                    return { act: "up", target: u, text: `${p6} dBm on 6 GHz is under its own 5 GHz power of ${o5} dBm: 6 GHz fades a little faster, so it should sit from level with 5 GHz to 3 dB over. ${u} dBm, then judge again`, tone: "warn" };
+                const seen = radioClients(data, r).length;
+                if (!seen || (wc.covered_hours ?? 0) < 24)
+                    return { act: "keep", text: `6 GHz sits ${p6 - o5} dB over its own 5 GHz power (${o5} dBm): about right${seen ? "" : "; no 6 GHz clients to judge further"}`, tone: "muted" };
+            }
+        }
         if ((wc.covered_hours ?? 0) < 24) return { act: "pending", text: `collecting a day of client signal and speeds (${wc.covered_hours ?? 0} of 24 hours so far)`, tone: "muted" };
         const rows = radioClients(data, r).filter(c => c.minutes >= (c.moving ? 10 : 60));
         if (!rows.length) return { act: "pending", text: "no clients in the last 24 hours: nothing to judge", tone: "muted" };
@@ -5926,36 +5971,67 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         if (!Number.isFinite(now)) return { act: "keep", text: "its power isn't reported", tone: "muted" };
         const mid = radioMiddle(data, r.band) ?? now, E = RADIO_EDGE;
         const names = list => list.slice(0, 3).map(c => c.name).join(", ") + (list.length > 3 ? ` and ${list.length - 3} more` : "");
-        const weak = rows.filter(c => !c.moving && radioEdge(c).kind === "weak"), slow = rows.filter(c => radioEdge(c).kind === "slow");
+        const kinds = rows.map(c => ({ c, k: radioEdge(c, r).kind }));
+        const weak = kinds.filter(x => !x.c.moving && x.k === "weak").map(x => x.c), slow = kinds.filter(x => x.k === "slow").map(x => x.c), quiet = kinds.filter(x => x.k === "quiet").map(x => x.c);
         const margin = rows.every(c => c.moving ? (c.snr ?? 99) >= E.movingSnr : (c.snr ?? 0) >= E.fixedSnr && c.rssi >= E.fixedRssi);
         const used = (data.access_points?.[r.id]?.channel_use || {})[r.band], busy = used != null && used >= E.busy;
-        const up = Math.min(hi, now + E.step, mid + E.spread), down = Math.max(floor, now - E.step, mid - E.spread);
+        // 2.4 GHz (D-1281): kept 3 to 6 dB under the same AP's 5 GHz power, so
+        // phones prefer 5 GHz and the 2.4 GHz cells stay small; where the AP
+        // has no 5 GHz power, the band's middle as on the other bands.
+        // 6 GHz (D-1282): from its own 5 GHz power to 3 dB over.
+        const own5 = r.band === "2g" || r.band === "6g" ? Number((data.access_points?.[r.id]?.radios_live || {})["5g"]?.tx_power) : NaN, tied = Number.isFinite(own5);
+        const six = r.band === "6g", top = !tied ? mid + E.spread : six ? own5 + 3 : own5 - 3, bottom = !tied ? mid - E.spread : six ? own5 : own5 - 6;
+        const up = Math.min(hi, now + E.step, top), down = Math.max(floor, now - E.step, bottom);
+        // Room to come down: on 2.4 GHz every fixed client should still hear
+        // the AP at -70 dBm or better at the lower power; elsewhere every
+        // client has margin.
+        const estimated = RADIO_CLIENT_TX[r.band] != null;
+        const room = pw => estimated ? rows.every(c => { const h = radioHears(c, r.band, pw); return h == null || h >= RADIO_HEARS_MIN; }) : margin;
         const edge = rows[0], about = `${rows.length} client${rows.length === 1 ? "" : "s"} in 24 hours, weakest ${edge.name} at ${dbm(edge.rssi)} dBm${edge.snr != null ? `, SNR ${Math.round(edge.snr)}` : ""}`;
+        const roomText = estimated ? `every fixed client should still hear it at −70 dBm or better (${about})` : `Its clients have margin (${about})`;
         if (slow.length && up > now)
             return { act: "up", target: up, text: `the AP's speed to ${names(slow)} runs under 40% of its best here while the AP hears ${slow.length === 1 ? "it" : "them"} well: the AP is too quiet for ${slow.length === 1 ? "it" : "them"}. ${up} dBm, then judge again`, tone: "warn" };
         if (weak.length)
             return { act: "placement", text: `the AP hears ${names(weak)} weakly (under −75 dBm or SNR under 20): more AP power can't reach the client's side. Keep the power; move the client or an AP closer`, tone: "warn" };
+        // A client that probably hears the AP under -70 (D-1281): up 3 dB, as
+        // far as the AP's own 5 GHz power (2.4 GHz never louder than it).
+        const quietUp = Math.min(hi, now + E.step, tied && !six ? own5 : mid + E.spread);
+        if (quiet.length && quietUp > now) {
+            const h = Math.min(...quiet.map(c => radioHears(c, r.band, now)));
+            return { act: "up", target: quietUp, text: `${names(quiet)} probably hear${quiet.length === 1 ? "s" : ""} the AP at about ${dbm(h)} dBm (the AP hears ${quiet.length === 1 ? "it" : "them"} at ${dbm(quiet[0].rssi)}; smart-home devices send at about ${RADIO_CLIENT_TX[r.band]} dBm, the AP at ${now}): ${quietUp} dBm, then judge again`, tone: "warn" };
+        }
         // Roam evidence (D-1280).
         const aps = data.access_points || {}, apName = id => aps[id]?.name || id;
         const pulled = [...radioPulled(data, r).values()];
-        if (pulled.length && margin && down < now) {
+        if (pulled.length && margin && room(down) && down < now) {
             const x = pulled[0], who = names(pulled.map(c => ({ name: (rows.find(y => y.mac === c.mac) || {}).name || (data.devices || []).find(d => String(d.mac || "").toUpperCase() === c.mac)?.name || c.mac })));
-            return { act: "down", target: down, text: `it holds ${who} although ${apName(x.better)} hears ${pulled.length === 1 ? "it" : "the first"} ${Math.round(x.better_rssi - x.rssi)} dB better (${dbm(x.better_rssi)} against ${dbm(x.rssi)} dBm over 7 days): this AP draws clients from its neighbours. Its clients have margin (${about}): ${down} dBm, then judge again`, tone: "good" };
+            return { act: "down", target: down, text: `it holds ${who} although ${apName(x.better)} hears ${pulled.length === 1 ? "it" : "the first"} ${Math.round(x.better_rssi - x.rssi)} dB better (${dbm(x.better_rssi)} against ${dbm(x.rssi)} dBm over 7 days): this AP draws clients from its neighbours. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
         }
         const pairs = radioPairs(data, r).filter(p => p.verdict !== "few");
         const heavy = pairs.filter(p => p.verdict === "overlap" && (!Number.isFinite(p.power) || now >= p.power));
-        if (heavy.length && margin && down < now)
-            return { act: "down", target: down, text: `clients roam between it and ${heavy.map(p => p.name).join(", ")} at ${dbm(Math.min(heavy[0].left, heavy[0].joined))} dBm or stronger on both sides (${heavy[0].roams} roams in 7 days): their cells overlap heavily and it is the louder. Its clients have margin (${about}): ${down} dBm, then judge again`, tone: "good" };
+        if (heavy.length && room(down) && down < now)
+            return { act: "down", target: down, text: `clients roam between it and ${heavy.map(p => p.name).join(", ")} at ${dbm(Math.min(heavy[0].left, heavy[0].joined))} dBm or stronger on both sides (${heavy[0].roams} roams in 7 days): their cells overlap heavily and it is the louder. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
         const gap = pairs.filter(p => p.verdict === "gap" && (!Number.isFinite(p.power) || now <= p.power));
         if (gap.length && up > now)
             return { act: "up", target: up, text: `clients leave it and join ${gap.map(p => p.name).join(", ")} (or the other way) under −72 dBm on both sides (${gap[0].roams} roams in 7 days, typical ${dbm(gap[0].left)} to ${dbm(gap[0].joined)} dBm): a gap between them, and it is the quieter. ${up} dBm, then judge again`, tone: "warn" };
-        if (now > mid + E.spread && margin && down < now)
-            return { act: "down", target: down, text: `${now} dBm is more than ${E.spread} dB above your APs' middle of ${mid} dBm on this band: a loud AP pulls its neighbours' clients. Its clients have margin (${about}): ${down} dBm, then judge again`, tone: "good" };
-        if (margin && busy && (r.sharing || []).length && down < now)
-            return { act: "down", target: down, text: `it shares its channel with ${r.sharing.join(", ")} on a busy band (${used}% used) and its clients have margin (${about}): ${down} dBm, then judge again`, tone: "good" };
-        if (now < mid - E.spread && !margin && up > now)
-            return { act: "up", target: up, text: `${now} dBm is more than ${E.spread} dB under your APs' middle of ${mid} dBm and not every client has margin (${about}): ${up} dBm, then judge again`, tone: "warn" };
-        return { act: "keep", text: `the power is about right: ${about}${margin ? ", all with margin" : ""}`, tone: "muted" };
+        const toTop = tied ? Math.max(floor, now - E.step, top) : down;   // 2.4 GHz: back to 3 dB under its 5 GHz
+        if (now > top && room(toTop) && toTop < now)
+            return { act: "down", target: toTop, text: six
+                ? `${now} dBm on 6 GHz is more than 3 dB over its own 5 GHz power of ${own5} dBm: 6 GHz should sit from level with it to 3 dB over. ${roomText}: ${toTop} dBm, then judge again`
+                : tied
+                ? `${now} dBm on 2.4 GHz is less than 3 dB under its own 5 GHz power of ${own5} dBm: 2.4 GHz should sit 3 to 6 dB under it, so phones prefer 5 GHz and the 2.4 GHz cell stays small. ${roomText}: ${toTop} dBm, then judge again`
+                : `${now} dBm is more than ${E.spread} dB above your APs' middle of ${mid} dBm on this band: a loud AP pulls its neighbours' clients. ${roomText}: ${toTop} dBm, then judge again`, tone: "good" };
+        if (room(down) && busy && (r.sharing || []).length && down < now)
+            return { act: "down", target: down, text: `it shares its channel with ${r.sharing.join(", ")} on a busy band (${used}% used). ${roomText}: ${down} dBm, then judge again`, tone: "good" };
+        if (now < bottom && !margin && up > now)
+            return { act: "up", target: up, text: six
+                ? `${now} dBm on 6 GHz is under its own 5 GHz power of ${own5} dBm and not every client has margin (${about}): ${up} dBm, then judge again`
+                : tied
+                ? `${now} dBm on 2.4 GHz is more than 6 dB under its own 5 GHz power of ${own5} dBm and not every client has margin (${about}): ${up} dBm, then judge again`
+                : `${now} dBm is more than ${E.spread} dB under your APs' middle of ${mid} dBm and not every client has margin (${about}): ${up} dBm, then judge again`, tone: "warn" };
+        if (quiet.length)
+            return { act: "keep", text: `${names(quiet)} probably hear${quiet.length === 1 ? "s" : ""} the AP under −70 dBm, but ${tied ? `2.4 GHz is already at its own 5 GHz power (${own5} dBm)` : `it is already ${E.spread} dB over your APs' middle`}: keep it; move the client or an AP closer${tied ? ", or raise the AP's 5 GHz first" : ""}`, tone: "warn" };
+        return { act: "keep", text: `the power is about right: ${about}${margin ? ", all with margin" : ""}${tied ? (six ? `; 6 GHz sits ${now - own5} dB over its 5 GHz` : `; 2.4 GHz sits ${own5 - now} dB under its 5 GHz`) : ""}`, tone: "muted" };
     }
 
     views.radios = {
@@ -5973,6 +6049,18 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const follows = new Set(Object.entries(data.access_points || {}).filter(([, a]) => a.backhaul_mode === "automatic").map(([id]) => id));
             const planDefs = { "2g": RADIO_PLAN["2g"], "5g": dfsOn ? RADIO_PLAN["5g"] : RADIO_PLAN_5G_NO_DFS, "6g": RADIO_PLAN["6g"] };
             const plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weight, planDefs[b], follows)]));
+            // A nearly idle band (owner, 5 Dec 2026, D-1282): under 3 clients
+            // in 24 hours (or now, before a day is kept) and every AP under
+            // 10% busy: sharing a channel costs nothing that matters, so no
+            // channel moves; the plan comes back when traffic grows.
+            const bandIdle = b => { const keys = Object.keys((data.wifi_clients || {}).radios || {}).filter(k => k.endsWith(`|${b}`));
+                const macs = new Set([...keys.flatMap(k => data.wifi_clients.radios[k].map(c => c.mac)),
+                    ...Object.entries(data.wifi_stations || {}).filter(([, st]) => st.band === b).map(([m]) => String(m).toUpperCase())]);
+                const mine = radios.filter(r => r.band === b);
+                return mine.length && macs.size < 3 && mine.every(r => Number(r.busy ?? 0) < 10) ? macs.size : null; };
+            ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null) return;
+                plans[b] = plans[b].map(p => p.follows ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
+                    sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
             const alt5Def = dfsOn ? RADIO_PLAN_5G_NO_DFS : RADIO_PLAN["5g"];
             const alt5 = radioPlan("5g", radios, weight, alt5Def);
             // Channel changes: each AP's Radio History summary (only bands that changed).
@@ -6004,9 +6092,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const recRows = (b, list = plans[b]) => list.map(p => {
                 const pw = radioPower(data, p);
                 const why = p.follows ? "Backhaul Mode is Automatic: it follows a neighbouring AP's 6 GHz channel, so no channel of its own holds"
+                    : p.idle != null ? `The band is nearly idle (${p.idle} client${p.idle === 1 ? "" : "s"} in 24 hours, every AP under 10% busy): moving channels gains nothing, so none is proposed; the plan comes back if traffic grows`
                     : p.keep ? (p.sharing.length ? `Shares with ${p.sharing.join(", ")} in the plan` : "Already on its own block")
                     : (p.sharing.length ? `Shares its block with ${p.sharing.join(", ")}${Object.keys(pairs).length ? " (they hear each other least)" : " (no roaming data yet to choose who shares)"}` : "A block of its own");
-                const tip = F.esc(`${why}. Power: ${pw.text}.`);
+                const busyNote = b === "2g" && p.chBusy != null && !p.follows ? ` Channel ${p.keep || p.widthOnly ? p.channel : p.to} is about ${Math.round(p.chBusy)}% busy where your APs on it now measure it.` : "";
+                const tip = F.esc(`${why}.${busyNote} Power: ${pw.text}.`);
                 const same = `<span class="muted">—</span>`;
                 const ch = p.follows ? `<span class="warn">Wired Only first</span>` : !p.keep && !p.widthOnly ? `<strong>${F.esc(String(p.to))}</strong>` : same;
                 const wd = !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
@@ -6037,16 +6127,16 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // slowly, and its weakest two, from the last 24 hours.
             const mbps = x => x == null ? `<span class="muted">--</span>` : `${Math.round(x)}`;
             // A client another AP hears 6 dB or more better shows too (D-1280).
-            const edgeOf = (c, pulled) => { const v = radioEdge(c), x = pulled.get(c.mac);
+            const edgeOf = (c, pulled, p) => { const v = radioEdge(c, p), x = pulled.get(c.mac);
                 return v.kind === "fine" && x ? { kind: "pulled", text: `${names[x.better] || x.better} hears it ${Math.round(x.better_rssi - x.rssi)} dB better`, tone: "warn" } : v; };
             const edgeRows = b => plans[b].flatMap(p => { const all = radioClients(data, p), pulled = radioPulled(data, p);
-                return all.filter((c, i) => i < 2 || edgeOf(c, pulled).kind !== "fine").map(c => { const v = edgeOf(c, pulled);
+                return all.filter((c, i) => i < 2 || edgeOf(c, pulled, p).kind !== "fine").map(c => { const v = edgeOf(c, pulled, p);
                     return `<tr><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td><td><a href="#" data-client="${F.esc(c.mac)}">${F.esc(c.name)}</a></td><td>${c.moving ? "Moving" : "Fixed"}</td>
                         <td class="num" data-sort="${c.rssi}">${String(Math.round(c.rssi)).replace("-", "−")}</td><td class="num" data-sort="${c.weakest}">${String(c.weakest).replace("-", "−")}</td><td class="num">${c.snr == null ? "--" : Math.round(c.snr)}</td>
                         <td class="num" data-sort="${c.down ?? -1}">${mbps(c.down)}</td><td class="num" data-sort="${c.down_best ?? -1}">${mbps(c.down_best)}</td><td class="num" data-sort="${c.up ?? -1}">${mbps(c.up)}</td>
                         <td class="num" data-sort="${c.minutes}">${(c.minutes / 60).toFixed(1)}</td><td class="${v.tone}">${F.esc(v.text)}</td></tr>`; }); }).join("");
-            const edgeBox = b => { const rows = edgeRows(b), n = plans[b].reduce((t, p) => { const pl = radioPulled(data, p); return t + radioClients(data, p).filter(c => edgeOf(c, pl).kind !== "fine").length; }, 0);
-                return `<details class="rr-alt"><summary class="small"><strong>Edge Clients</strong> <span class="${n ? "warn" : "muted"}">· ${n ? `${n} to look at` : "none to look at"}</span> <span class="muted">· each AP's two weakest clients and any it hears weakly, sends to slowly or holds while another AP hears it better, last 24 hours</span></summary>
+            const edgeBox = b => { const rows = edgeRows(b), n = plans[b].reduce((t, p) => { const pl = radioPulled(data, p); return t + radioClients(data, p).filter(c => edgeOf(c, pl, p).kind !== "fine").length; }, 0);
+                return `<details class="rr-alt"><summary class="small"><strong>Edge Clients</strong> <span class="${n ? "warn" : "muted"}">· ${n ? `${n} to look at` : "none to look at"}</span> <span class="muted">· each AP's two weakest clients and any it hears weakly, sends to slowly, that probably hear it weakly (2.4 GHz) or that another AP hears better, last 24 hours</span></summary>
                     ${rows ? `<div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Client</th><th>Kind</th><th class="num">Signal (dBm)</th><th class="num">Weakest (dBm)</th><th class="num">SNR (dB)</th><th class="num">AP to Client (Mb/s)</th><th class="num">Best AP to Client (Mb/s)</th><th class="num">Client to AP (Mb/s)</th><th class="num">Hours</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>
                     <div class="small muted">Signal and SNR: how the AP hears the client. AP to Client: the AP's speed to it while data flowed, the only sign of how well the client hears the AP; Best: its best hour on this AP in 7 days. -- = no data flowed that way.</div>`
                         : `<div class="small muted">${(data.wifi_clients || {}).radios ? "No clients on this band in the last 24 hours." : "Collecting: the first figures come within 5 minutes."}</div>`}</details>`; };
