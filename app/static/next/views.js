@@ -5606,7 +5606,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     const BACKHAUL_WORDS = { wired_only: "Wired Only", automatic: "Automatic" };
     // The TX Power range the Firewalla app accepts (owner, 24 Nov 2026,
     // D-1004): 2.4 GHz 6-24 dBm, 5 GHz 6-25, 6 GHz 6-25.
-    const RADIO_PWR_RANGE = { "2g": [6, 24], "5g": [6, 25], "6g": [6, 25] };
+    const RADIO_PWR_RANGE = { "2g": [6, 24], "5g": [6, 25], "6g": [6, 22] };   // 6 GHz: the AP7's most (D-1298)
     // The Access Point Radios table: each band's channel, width, power,
     // clients and channel use, side by side (D-889).
     function apRadiosTable(data) {
@@ -5909,8 +5909,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // under an AP at full power. Past the cap the AP reaches clients that
     // can't answer back (they hear it, it can't hear them), so the advice
     // never goes over it and brings a radio above it down, clients or not.
-    // 2.4 GHz 17 (3 under 5 GHz), 5 GHz 20, 6 GHz 23 (up to 3 over 5 GHz).
-    const RADIO_PWR_CAP = { "2g": 17, "5g": 20, "6g": 23 };
+    // 2.4 GHz 17 (3 under 5 GHz), 5 GHz 20, 6 GHz 22: the AP7's 6 GHz
+    // maximum (datasheet; a higher app setting still runs at 22, owner
+    // tested an AP at 23, 5 Dec 2026, D-1298).
+    const RADIO_PWR_CAP = { "2g": 17, "5g": 20, "6g": 22 };
     const RADIO_USE = { moderate: 40, heavy: 70 };   // Ch Use colours (D-1293)
     const RADIO_EDGE = { rssi: -75, snr: 20, slow: 0.4, fixedRssi: -62, fixedSnr: 30, movingSnr: 25, busy: 40, spread: 6, step: 3 };
     // A radio's clients over 24 hours, named, weakest first.
@@ -6048,7 +6050,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     const [b6, t6] = radioGapRange(g6, p6), dn = Math.max(fl6, p6 - st, t6), upTo = Math.min(hi6, p6 + st, b6);
                     if (p6 > t6 && dn < p6) return { act: "down", target: dn, text: `${radioGapSays(g6)}. ${dn} dBm, then judge again`, tone: "good" };
                     if (p6 < b6 && upTo > p6) return { act: "up", target: upTo, text: `${radioGapSays(g6)}. ${upTo} dBm, then judge again`, tone: "warn" };
-                    if (p6 < b6) return { act: "keep", text: `${radioGapSays(g6)}; it is already at the ${hi6} dBm cap for 6 GHz: keep it`, tone: "muted" };
+                    if (p6 < b6) return { act: "keep", text: `${radioGapSays(g6)}; it is already at ${hi6} dBm, the most an AP7 sends on 6 GHz (a higher setting in the app still runs at ${hi6}): keep it`, tone: "muted" };
                     if (!radioClients(data, r).length || (wc.covered_hours ?? 0) < 24)
                         return { act: "keep", text: `${radioGapSays(g6)}: about right`, tone: "muted" };
                 }
