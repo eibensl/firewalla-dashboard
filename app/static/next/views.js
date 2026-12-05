@@ -10474,6 +10474,15 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
         },
     };
 
+    // The question pop-up (D-1305) closes by dropping thread= from the link: OK, ✕,
+    // a click outside it, or Esc (unless another pop-up is open over it).
+    const qPopClose = () => {
+        const st = window.FirewallaDashboard?.state;
+        if (!document.querySelector(".q-pop") || !st?.filter?.thread) return;
+        window.FirewallaDashboard.showPage(F.target("questions", { ...st.filter, thread: undefined }), "replace");
+    };
+    document.addEventListener("click", e => { if (e.target.closest?.("[data-q-close]")) { e.preventDefault(); qPopClose(); } });
+    document.addEventListener("keydown", e => { if (e.key === "Escape" && !document.querySelector("dialog[open]")) qPopClose(); });
     // Archived questions ticked for Delete Selected (D-1277); kept across redraws.
     const qArchPicked = new Set();
     views.questions = {
@@ -10569,6 +10578,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
             // Only items that still need you are listed (D-1261): once an item is
             // acknowledged, muted, dismissed, resolved or gone, its question leaves.
             const where = t => t.link ? F.go("Go to Item", t.link) : "";
+            // A question opens in a pop-up over the page (owner, 5 Dec 2026, D-1305): OK, ✕, Esc or a click outside closes it.
+            const qPopX = `<button type="button" class="btn small" data-q-close aria-label="Close">✕</button>`;
             const otherRows = others.map(t => `<tr class="${String(t.id) === String(f.thread) ? "q-on" : ""}">
                 <td data-sort="${Q_STATUS_ORDER[t.status] ?? 9}">${qStatus(t, s)}</td>
                 <td data-sort="${t.last_comment || t.last_at}">${F.dateTime(t.last_comment || t.last_at)}</td>
@@ -10577,8 +10588,8 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 <td class="q-wrap">${F.go(F.esc(t.title || "Ask Claude"), F.target("questions", { ...f, thread: t.id }))}${t.error ? ` <span class="bad small">· failed</span>` : ""}</td>
                 <td class="num">${t.replies}</td>
                 <td>${where(t)}</td></tr>`).join("");
-            const otherPanel = !openOther ? "" : `<div class="q-panel q-other-panel">
-                <div class="st-head"><h2>${F.esc(openOther.title || "Ask Claude")}</h2><span>${where(openOther)} ${F.go("✕", F.target("questions", { ...f, thread: undefined }), "small")}</span></div>
+            const otherPanel = !openOther ? "" : `<div class="q-other-panel">
+                <div class="st-head"><h2>${F.esc(openOther.title || "Ask Claude")}</h2><span>${where(openOther)} ${qPopX}</span></div>
                 <div class="small muted">${F.esc(openOther.page || "")} · ${F.esc(openOther.synopsis || "")}</div>
                 ${(s.messages || []).map(m => m.role === "you"
                     ? `<div class="q-msg q-you"><div class="q-who">You · ${F.dateTime(m.at)}</div><div>${F.esc(m.text || "(the item's usual question)")}</div>
@@ -10610,9 +10621,9 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 ${otherTabs}
                 ${f.qa === "archived" ? archTable : otherRows ? `<div class="al-hist-wrap"><table class="cl-table q-table"><thead><tr><th>Status</th><th>Last Comment</th><th>Asked On</th><th>Item</th><th>Question</th><th class="num">Replies</th><th>Where</th></tr></thead><tbody>${otherRows}</tbody></table></div>`
                     : `<div class="muted lt-empty">${f.q ? "None match the search." : "Nothing here. A question you ask on an item (an alarm, a connection, a client's activity…) is listed here, with a link back to it, until that item is cleared (acknowledged, muted, dismissed, resolved…); then it moves to Archived."}</div>`}
-                ${otherPanel}</section>`;
-            const panel = open ? `<section class="st-box q-panel" data-busy-scope>
-                <div class="st-head"><h2>${F.esc(open.title || "")}</h2><span>${kbSend({ thread: open.id })} ${btn("plain", "q-delete", String(open.id), "Delete")} ${F.go("✕", F.target("questions", { ...f, thread: undefined }), "small")}</span></div>
+                </section>`;
+            const panel = open ? `<div data-busy-scope>
+                <div class="st-head"><h2>${F.esc(open.title || "")}</h2><span>${kbSend({ thread: open.id })} ${btn("plain", "q-delete", String(open.id), "Delete")} ${qPopX}</span></div>
                 ${(s.messages || []).map(m => m.role === "you"
                     ? `<div class="q-msg q-you"><div class="q-who">You · ${F.dateTime(m.at)}</div><div>${F.esc(m.text || "")}</div>
                         ${m.status === "hourly" || m.status === "batched" ? `<div class="small muted">Waiting for the hourly answer${s.next_batch ? ` (about ${F.time(s.next_batch)})` : ""} · ${btn("plain ai", "q-now-msg", String(m.id), "Ask Now")}${m.error ? `<br><span class="warn">${F.esc(m.error)}</span>` : ""}</div>` : ""}
@@ -10621,7 +10632,13 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                     : `<div class="q-msg q-claude"><div class="q-who">Claude · ${F.dateTime(m.at)}</div>${qAnswer(m.answer)}</div>`).join("")}
                 <textarea class="q-follow-text" data-keep-text="follow-${open.id}" rows="2" placeholder="Ask a follow-up…"></textarea>
                 <div class="q-ask-row">${btn("plain ai", "q-follow", String(open.id), "Ask a Follow-Up")}${btn("plain", "q-follow", open.id + "|now", "Ask Now")}<span class="small muted">Claude gets the whole conversation above</span></div>
-            </section>` : `<section class="st-box q-panel"><div class="muted small">Click a question to see the conversation and ask a follow-up.</div></section>`;
+            </div>` : "";
+            const body = panel || otherPanel;
+            const pop = body ? `<div class="q-pop-back" data-q-close></div>
+                <section class="q-pop q-panel" role="dialog" aria-modal="true" aria-label="Question">
+                    <div class="q-pop-body" data-keep-scroll="q-pop">${body}</div>
+                    <div class="q-pop-foot"><button type="button" class="btn primary" data-q-close>OK</button></div>
+                </section>` : "";
             return `<div class="status-view q-view">
                 <section class="st-box q-askbox" data-busy-scope>
                     ${s.ask_off ? `<div class="${claudeOffTone(s)}">${claudeOff(s)}</div>` : ""}
@@ -10630,11 +10647,12 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 </section>
                 <div class="q-tools"><label class="cl-search"><span aria-hidden="true">⌕</span><input data-view-search="q" aria-label="Search questions" placeholder="Search questions and answers" value="${F.esc(f.q || "")}"></label>
                     <div class="lt-tabs">${chips}</div></div>
-                <div class="q-cols"><section class="st-box q-list"><div class="q-scroll" data-keep-scroll="q-list" data-fit-screen="24">
+                <section class="st-box q-list"><div class="q-scroll" data-keep-scroll="q-list" data-fit-screen="24">
                     ${rows ? `<table class="cl-table q-table">${head}<tbody>${rows}</tbody></table>`
                         : `<div class="muted lt-empty">${s.threads.length ? "None for this choice." : "No questions yet: ask one above. Questions about an item (Ask Claude on a card, an alarm…) stay on that item."}</div>`}</div></section>
-                    ${panel}</div>
+                <div class="small muted">Click a question to read the conversation in a pop-up and ask a follow-up.</div>
                 ${otherBox}
+                ${pop}
             </div>`;
         }
     };
