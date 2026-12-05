@@ -5974,9 +5974,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // How far apart two of your APs are on the walks (owner, 5 Dec 2026,
     // D-1291, after ibWave): at every spot where the stronger is -75 dBm or
     // better, the gap between them. Two APs on one channel should be 20 dB
-    // or more apart there; close = spots under that. null under
-    // RADIO_WALK.moments spots.
-    const RADIO_APART = 20, RADIO_CLOSE_SHARE = 0.1;
+    // or more apart there; close = spots under that (near = under 10 dB).
+    // null under RADIO_WALK.moments spots. Not shown (D-1296): the channel
+    // plan uses it.
     function radioApart(data, band, a, b) {
         const p = (((data.site_walk || {}).bands || {})[band]?.pairs || {})[[a, b].sort().join("|")];
         return p && p.spots >= RADIO_WALK.moments ? { ...p, share: p.close / p.spots, nearShare: p.near != null ? p.near / p.spots : null } : null;
@@ -6311,35 +6311,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     return `<td data-sort="${a.served_median ?? -999}" data-tip="${F.esc(tip)}">${served}<div class="small ${v[1]}">${F.esc(v[0])}</div></td>`; }).join("");
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(id)}">${F.esc(names[id] || id)}</a></td>
                     <td>${levelPick("sw-ap-floor", id, fl?.how === "set" ? fl.level : "", fl?.how === "walks" ? `${walkLevelName(fl.level)} (from walks)` : "Not Set")}</td>${cells}</tr>`; }).join("");
-            // Same Channel (D-1291): pairs of your APs whose channels overlap
-            // now, and how far apart the walks heard them.
-            const sameRows = bandsWalked.flatMap(b => { const mine = radios.filter(r => r.band === b);
-                return mine.flatMap((x, i) => mine.slice(i + 1).filter(y => radioOverlap(x.air, y.air)).map(y => {
-                    const ap = radioApart(data, b, x.id, y.id);
-                    // 7 APs on 3 blocks must share (D-1292): a close pair is
-                    // judged against the plan, which picks who shares least.
-                    const px = (plans[b] || []).find(p => p.id === x.id), kept = px && (px.sharing || []).includes(y.name);
-                    const v = !ap ? ["Too few spots to judge", "muted"] : ap.share < RADIO_CLOSE_SHARE ? ["Far enough apart", "good"]
-                        : px?.idle != null ? ["Close, but the band is under 10% busy", "muted"]
-                        : kept ? ["Close, but the best pair to share", "muted"] : ["Too close: the plan below splits them", "warn"];
-                    return `<tr><td>${F.esc(F.band(b))}</td><td>${F.esc(x.name)} and ${F.esc(y.name)}</td><td class="num">${x.channel === y.channel ? x.channel : `${x.channel} / ${y.channel}`}</td>
-                        <td class="num" data-sort="${ap ? ap.median : -1}">${ap ? `${Math.round(ap.median)} dB` : "--"}</td><td class="num" data-sort="${ap ? ap.share : -1}">${ap ? `${Math.round(100 * ap.share)}%` : "--"}</td>
-                        <td class="num" data-sort="${ap ? ap.least : -1}">${ap ? `${Math.round(ap.least)} dB` : "--"}</td><td class="${v[1]}">${F.esc(v[0])}</td></tr>`; })); }).join("");
-            // Side by Side (owner, 5 Dec 2026, D-1294, after wiisfi): pairs
-            // of your APs on 5 GHz blocks next to each other now. They leak
-            // into each other less than on one channel, so the bar is 10 dB.
-            const nextTo = (x, y) => x && y && !radioOverlap(x, y) && Math.min(Math.abs(x[1] - y[0]), Math.abs(y[1] - x[0])) <= 5;
-            const besideRows = bandsWalked.includes("5g") ? (() => { const mine = radios.filter(r => r.band === "5g"), plan5 = plans["5g"] || [];
-                const planAir = id => { const p = plan5.find(q => q.id === id); return p ? radioAir("5g", p.to ?? p.channel, p.toWidth || p.width) : null; };
-                return mine.flatMap((x, i) => mine.slice(i + 1).filter(y => nextTo(x.air, y.air)).map(y => {
-                    const ap = radioApart(data, "5g", x.id, y.id), near = ap?.nearShare;
-                    const idle = plan5.find(p => p.id === x.id)?.idle != null, kept = nextTo(planAir(x.id), planAir(y.id));
-                    const v = !ap || near == null ? ["Too few spots to judge", "muted"] : near < RADIO_CLOSE_SHARE ? ["Far enough apart", "good"]
-                        : idle ? ["Close, but the band is under 10% busy", "muted"]
-                        : kept ? ["Close, but the best placing available", "muted"] : ["Too close: the plan below moves one", "warn"];
-                    return `<tr><td>${F.esc(x.name)} and ${F.esc(y.name)}</td><td class="num">${x.channel} / ${y.channel}</td>
-                        <td class="num" data-sort="${ap ? ap.median : -1}">${ap ? `${Math.round(ap.median)} dB` : "--"}</td><td class="num" data-sort="${near ?? -1}">${near != null ? `${Math.round(100 * near)}%` : "--"}</td>
-                        <td class="num" data-sort="${ap ? ap.least : -1}">${ap ? `${Math.round(ap.least)} dB` : "--"}</td><td class="${v[1]}">${F.esc(v[0])}</td></tr>`; })).join(""); })() : "";
             const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2><span class="small muted">made with NetLens · one walk per floor, every band at once</span></div>
                 <div class="small">Utilizing <strong>NetLens</strong> (netlens.fyi), per floor scans, at current settings, provide the dashboard with better data in which to analyze and make recommendations. Site Walk scans are not needed after every change, but periodically update them. Walk each floor slowly, export the CSV and press that floor's <strong>Add Walk…</strong>. One walk samples 2.4, 5 and 6 GHz together (6 GHz needs a Wi-Fi 6E or 7 phone); use the same phone each time. <strong>Replace Walk…</strong> swaps in a new walk for that floor. On Android, turning off Wi-Fi scan throttling (Developer options) gives many more readings.</div>
                 <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Floor</th><th>File</th><th>Walked</th><th class="num">Length</th><th class="num">Readings</th><th>Bands</th><th></th></tr></thead><tbody>${walkRows}</tbody></table></div>
@@ -6348,10 +6319,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <div class="small muted">Each column: the share of the floor's spots (5-second scan moments, on every walk) where the strongest of your APs, as the phone heard it, was in that range; hover for the count. Typical Best: its median. Older walks count too, power changes allowed for.</div>` : ""}
                 ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="small muted">Per band, this table shows both the median signal strength for the clients that the AP is serving and the difference in median signal strength from the next strongest AP.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor<div class="small muted">set it, or from the walks</div></th>${bandsWalked.map(b => `<th>${F.esc(F.band(b))}<div class="small muted">Signal · lead over next AP</div></th>`).join("")}</tr></thead><tbody>${apRows}</tbody></table></div>
                     <div class="small muted">Serving: the spots where it is the strongest of your APs, on any floor (signal decides which AP serves a spot, not distance or floor). Signal: its median there. Lead: how far ahead of your next-strongest AP (alone: no other AP heard). Under it, the verdict; hover for the counts. Spots where the strongest leads by under 3 dB are border spots: a client there sits between two APs, so they drive no verdict. Its Floor is a label only. The verdicts feed the 2.4 and 5 GHz power advice below; 6 GHz keeps its own rule. Neighbouring networks heard on the walks (not shown) steer the channel plan below.</div>` : ""}
-                ${sameRows ? `<h3 class="rr-band-title">Same Channel</h3><div class="small muted">Pairs of your APs whose channels overlap now. Two APs on one channel should be 20 dB or more apart wherever either serves, or each waits for the other's clients.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Access Points</th><th class="num">Channel</th><th class="num">Typical Gap<div class="small muted">between the two</div></th><th class="num">Under 20 dB<div class="small muted">share of spots</div></th><th class="num">Closest<div class="small muted">smallest gap</div></th><th>Verdict</th></tr></thead><tbody>${sameRows}</tbody></table></div>
-                    <div class="small muted">Spots: where the stronger of the two is −75 dBm or better (an AP not heard counts as −92). Close: under 20 dB at 10% or more of those spots. With 7 APs and 3 channels (2.4 and 6 GHz) some close pairs must share; the channel plan below picks the pairs that share least, so a close pair is either the best pair to share or one the plan splits. The plan uses these gaps on every band, and keeps APs off blocks side by side where it can.</div>` : ""}
-                ${besideRows ? `<h3 class="rr-band-title">Side by Side (5 GHz)</h3><div class="small muted">Pairs of your APs on 5 GHz blocks next to each other now. A block's edges still leak into the next one, so two APs heard close together shouldn't sit side by side.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Points</th><th class="num">Channels</th><th class="num">Typical Gap<div class="small muted">between the two</div></th><th class="num">Under 10 dB<div class="small muted">share of spots</div></th><th class="num">Closest<div class="small muted">smallest gap</div></th><th>Verdict</th></tr></thead><tbody>${besideRows}</tbody></table></div>
-                    <div class="small muted">Spots as above. Too close: under 10 dB apart at 10% or more of those spots. With 7 APs on 6 blocks some must sit side by side; the channel plan below counts it as a quarter of sharing a block, so a close pair is either the best placing available or one the plan moves.</div>` : ""}
 </section>`;
             // AP Pairs (owner, 5 Dec 2026, D-1280): where neighbouring APs'
             // coverage meets on this band, from the signal at each roam, 7 days.
