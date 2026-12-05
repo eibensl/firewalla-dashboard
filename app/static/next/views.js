@@ -678,6 +678,7 @@
     // More), kept here so the redraw every 30 seconds keeps it. Keyed by an
     // item's first ref, which it keeps through every move (owner, 19 Nov 2026).
     const plOpen = new Set();
+    let plFocused = null;   // the focus a Go to Item link opened, once (D-1304)
     const plToggle = id => { if (plOpen.has(id)) plOpen.delete(id); else plOpen.add(id); };
     const PL_TONE = { Allow: "good", Block: "bad", Unclear: "muted" };
     // (Unused Openings items say what they do: Close, Narrow to …, Take Off.)
@@ -799,7 +800,7 @@
                 ${btn("pl-act", "pl-pick", JSON.stringify([it.id, r.key, rc.now === "allowed" ? "allow" : "block"]), "Accept the New Rule",
                     "To Decided now, as your rules now have it")}</div>`;
         }).join("")}</div>` : "";
-        return `<article class="pl-card st-new${plFocusOf(it) ? " pl-focus" : ""}" data-busy-scope data-pl-item="${F.esc(it.id)}">
+        return `<article class="pl-card st-new${plFocusOf(it) ? " pl-focus" : ""}"${plFocusOf(it) ? ` data-item="${F.esc(plData.focus)}"` : ""} data-busy-scope data-pl-item="${F.esc(it.id)}">
             <div class="pl-card-head">${it.tag ? `<span class="pl-tag warn">${F.esc(it.tag)}</span>` : ""}<strong>${F.esc(it.title)}</strong>${changed.length ? `<span class="pl-tag blue">RULES CHANGED</span>` : ""}<span class="pl-when">${plWhen(it.first, it.last)}</span></div>
             ${banner}
             ${plWhy(it.why, home)}
@@ -837,7 +838,7 @@
             + (f.reopened ? `<div class="pl-tried pl-cause"><b>Reopened By Claude · </b>${F.dateTime(f.reopened)}: its traffic changed since you decided. Ask Claude shows why; Return to New decides it again.</div>` : "")
             // Sent back by you from Pending Confirmation (D-917): it waits here the same way.
             + (f.sent_back && !f.reopened ? `<div class="pl-tried pl-cause"><b>Sent Back By You · </b>${F.dateTime(f.sent_back)}: from Pending Confirmation. Return to New decides it again.</div>` : "");
-        return `<article class="pl-card st-review${plSmhOn(f) ? " focus" : ""}${plFocusOf(f) ? " pl-focus" : ""}" data-busy-scope data-pl-item="${F.esc(f.id)}">
+        return `<article class="pl-card st-review${plSmhOn(f) ? " focus" : ""}${plFocusOf(f) ? " pl-focus" : ""}"${plFocusOf(f) ? ` data-item="${F.esc(plData.focus)}"` : ""} data-busy-scope data-pl-item="${F.esc(f.id)}">
             <div class="pl-card-head"><strong>${F.esc(f.title)}</strong><span class="pl-when">moved ${F.dateTime(f.moved_at)}</span></div>
             ${plWhy(f.why, plHome(f))}
             ${plFlowTable(f, f.kind === "chose" || f.kind === "internet")}
@@ -850,7 +851,7 @@
     function plActionCard(f) {
         const steps = f.change_steps || [];
         const seen = steps.filter(s => s.seen).length;
-        return `<article class="pl-card st-action${plSmhOn(f) ? " focus" : ""}${plFocusOf(f) ? " pl-focus" : ""}" data-busy-scope data-pl-item="${F.esc(f.id)}">
+        return `<article class="pl-card st-action${plSmhOn(f) ? " focus" : ""}${plFocusOf(f) ? " pl-focus" : ""}"${plFocusOf(f) ? ` data-item="${F.esc(plData.focus)}"` : ""} data-busy-scope data-pl-item="${F.esc(f.id)}">
             <div class="pl-card-head"><strong>${F.esc(f.title)}</strong><span class="pl-when">since ${F.dateTime(f.moved_at)}</span></div>
             <div class="pl-line">${F.esc(plSummary(f))}</div>
             <div class="pl-line small muted">${steps.length ? `${seen} of ${steps.length} step${steps.length === 1 ? "" : "s"} seen in your rules${f.way?.title ? " · " + F.esc(f.way.title) : ""}` : `Waiting to see the change in your rules${f.way?.title ? " · " + F.esc(f.way.title) : ""}`}</div>
@@ -876,7 +877,7 @@
         // that isn't working also offers the undo steps.
         const undo = (w.bad && f.kind !== "make_work" ? btn("pl-act blue", "pl-smh-undo", f.id, "Show Me How to Undo", PL_TIPS["pl-smh-undo|Show Me How to Undo"]) : "")
             + btn(w.bad ? "pl-act blue" : "pl-act", "pl-back", f.id, "Back to Review", PL_TIPS[w.bad ? "pl-back|Back to Review" : "pl-back|Back to Review|ok"]);
-        return `<article class="pl-card st-confirm${w.bad ? " bad" : ""}${plSmhOn(f) ? " focus" : ""}${plFocusOf(f) ? " pl-focus" : ""}" data-busy-scope data-pl-item="${F.esc(f.id)}">
+        return `<article class="pl-card st-confirm${w.bad ? " bad" : ""}${plSmhOn(f) ? " focus" : ""}${plFocusOf(f) ? " pl-focus" : ""}"${plFocusOf(f) ? ` data-item="${F.esc(plData.focus)}"` : ""} data-busy-scope data-pl-item="${F.esc(f.id)}">
             <div class="pl-card-head">${w.bad ? `<span class="pl-notworking">NOT WORKING</span>` : ""}<strong>${F.esc(f.title)}</strong><span class="pl-when">rule seen ${F.dateTime(f.moved_at)}</span></div>
             <div class="pl-line">${F.esc(plSummary(f))}</div>
             ${status}
@@ -1308,6 +1309,12 @@
         page.new.forEach(it => plItems.set(it.id, { ...it, ask: it.id, tries: it.rows.reduce((k, r) => k + r.blocked + r.allowed, 0) }));
         page.flow.forEach(f => plItems.set(f.id, { ...f, ask: f.ref, tries: f.rows.reduce((k, r) => k + r.blocked + r.allowed, 0) }));
         page.violations.forEach(v => plItems.set(v.item, { ...v, id: v.item, ask: v.item, tries: v.flows }));
+        // Go to Item (focus=) opens the item's conversation with Claude, once (D-1304).
+        if (filter.focus && plFocused !== filter.focus) {
+            const f = String(filter.focus);
+            const hit = [...plItems.values()].find(it => it.id === f || it.ask === f || (it.refs || []).includes(f) || (it.rows || []).some(r => r.key === f || "c|" + r.key === f));
+            if (hit) { plFocused = f; plOpen.add("conv|" + plHome(hit)); }
+        }
         if (plSmh && !plItems.has(plSmh.id)) plSmh = null;
         const flow = st => page.flow.filter(f => f.stage === st).map(f => plItems.get(f.id));
         const review = flow("review"), action = flow("action"), confirm = flow("confirm");
@@ -1832,6 +1839,7 @@
     // its Claude conversation. Nothing here reopens a decision: if a problem
     // comes up, look into it with Show Me How and decide anew there.
     const dcOpen = new Set();
+    let dcFocused = null;   // the row a Go to Item link opened, once (D-1304)
     function dcDetails(r) {
         const item = { id: r.key, refs: r.refs, tries: r.flows };
         const v = plConvo(item);
@@ -1894,9 +1902,12 @@
             ${line(r.decision, `${F.dateTime(r.at)} · ${r.by === "claude" ? "by Claude" : r.by === "hidden" ? "on its own (you hid it on Traffic)" : "by you"}`)}
             ${line("Your Reason", r.why ? F.esc(r.why) : "")}
             ${line("Destinations", (r.destinations || []).map(d => `${F.esc(d.name)} <span class="muted">· ${F.esc(d.country || "--")} · ${F.esc(d.port || "--")} · ${F.count(d.flows || 0)} · last ${F.dateTime(d.last_at)}</span>`).join("<br>"))}
+            ${dcConvo("outbound", r.key, "Normal reason:")}
             <div class="small muted">It comes back to Outbound Review by itself if its traffic grows to 10 times what it was when closed (a threat-list item also with a new destination); Reopen puts it back now.</div>
         </div>`;
     }
+    // Your conversations with Claude on an Outbound item or a pattern, on its row (D-1304).
+    const dcConvo = (kind, ref, label) => (html => html ? `<div class="pl-convo">${html}</div>` : "")(aiItem(null, kind, ref, label));
     // A Blocked Traffic Pattern's ▸ (D-1271).
     function dcPatternDetails(r) {
         const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
@@ -1905,6 +1916,7 @@
             ${line("Covers", F.esc(r.covers || ""))}
             ${line("Tries", `${F.count(r.flows || 0)} · first ${F.dateTime(r.first_seen)} · last ${F.dateTime(r.last_seen)}`)}
             ${line("History", (r.history || []).slice().reverse().map(h => `${F.dateTime(h.at)}: ${F.esc(h.text)}`).join("<br>"))}
+            ${dcConvo("blockpattern", r.key, "Reason:")}
             <div class="small muted">${r.status === "dismissed" ? "Dismissed: never alerts again; its tries are still collected. Back to Needs You makes it New; Delete drops it, and a later try makes it a new pattern."
                 : "Acknowledged: collected quietly. Back to Needs You makes it New again."} Its tries never come to New Connections.</div>
         </div>`;
@@ -2018,13 +2030,16 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
             const arrow = { to: "→", from: "←", both: "↔" };
             const ring = (label, count, share, tone, value) => F.ring(label, count, share, tone + (show === value ? " on" : ""),
                 F.target("decided", { ...(client ? { client } : {}), ...(show === value || !value ? {} : { show: value }) }));
+            // Go to Item (focus=<row key>) opens that row once, with its conversation with Claude (D-1304).
+            const focus = String((ctx.filter || {}).focus || "");
+            if (focus && dcFocused !== focus) { dcFocused = focus; dcOpen.add(focus); }
             const body = rows.map(r => {
                 const open = dcOpen.has(r.key);
                 const quiet = r.kind === "silence", pattern = r.kind === "quiet", mute = r.kind === "mute", ob = r.kind === "outbound", bp = r.kind === "pattern", so = r.kind === "opinion";
                 const tone = quiet || mute || bp || so ? "muted" : pattern ? "warn" : ob ? (r.decision === "Normal" ? "good" : "muted") : r.intent === "allow" ? "good" : "bad";
                 const label = `${r.src.name} ${arrow[r.dir] || "→"} ${r.dst.name} · ${r.port}`;
                 // data-row-id: the row keeps its place under the mouse when ▸ turns ▾.
-                return `<tr data-row-id="${F.esc(r.key)}"><td class="nowrap" data-sort="${r.at || 0}"><a href="#" class="dc-tog" data-view-action="dc-open" data-value="${F.esc(r.key)}" title="${open ? "Hide" : "Show"} ${quiet || pattern || mute ? "what it caught" : ob || bp || so ? "the item" : "what was kept"}">${open ? "▾" : "▸"}</a> ${F.dateTime(r.at)}</td>
+                return `<tr data-row-id="${F.esc(r.key)}" data-item="${F.esc(r.key)}"><td class="nowrap" data-sort="${r.at || 0}"><a href="#" class="dc-tog" data-view-action="dc-open" data-value="${F.esc(r.key)}" title="${open ? "Hide" : "Show"} ${quiet || pattern || mute ? "what it caught" : ob || bp || so ? "the item" : "what was kept"}">${open ? "▾" : "▸"}</a> ${F.dateTime(r.at)}</td>
                     <td>${kinds[r.kind] || "Decision"}${r.due ? ` <span class="bad small">check-in due</span>` : ""}</td>
                     <td>${r.src.mac && /:/.test(r.src.mac) ? F.go(F.esc(r.src.name), F.target("devices", { mac: r.src.mac })) : F.esc(r.src.name)}</td>
                     <td data-sort="${F.esc(r.dir || "to")}">${arrow[r.dir] || "→"}</td>
@@ -6976,6 +6991,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // Needs Attention or Normal. Link filter: t = tab, ws = Watched sort.
     let obPage = null;
     const obOpen = new Set();   // items whose Claude answer is unfolded (kept through redraws)
+    let obFocused = null;       // the item a Go to Item link opened, once (D-1304)
     document.addEventListener("toggle", e => {
         const id = e.target?.dataset?.obAi;
         if (id) e.target.open ? obOpen.add(id) : obOpen.delete(id);
@@ -7131,7 +7147,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             obPage = s;
             const filter = ctx.filter || {};
             const n = s.counts, l = s.learning;
-            const tab = OB_TABS.find(([id]) => id === (filter.t || "")) || OB_TABS[0];
+            // Go to Item (focus=<item>) shows the tab it is on and unfolds Claude's answer, once (D-1304).
+            const fid = filter.focus ? String(filter.focus) : "";
+            const fTab = fid && !filter.t ? OB_TABS.find(([, , list]) => Array.isArray(s[list]) && s[list].some(i => String(i.id) === fid)) : null;
+            if (fid && obFocused !== fid) { obFocused = fid; obOpen.add(fid); }
+            const tab = fTab || OB_TABS.find(([id]) => id === (filter.t || "")) || OB_TABS[0];
             const size = { triage: n.triage, review: n.review, needs_attention: n.needs_attention,
                 normal: (s.normal || []).length, watched: (s.watched || []).length };
             const tabs = OB_TABS.map(([id, label, list]) => `<a class="lt-tab${tab[0] === id ? " on" : ""}" href="${F.href(F.target("outbound", { t: id || undefined }))}">${label} · ${size[list]}</a>`).join("");

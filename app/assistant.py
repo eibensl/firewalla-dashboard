@@ -1414,6 +1414,8 @@ QUESTION_PAGES = {"policy": "Policy", "alarm": "Alarms", "outbound": "Outbound",
                   "equipment": "Equipment Health", "sitetest": "Test Internet Access", "reach": "Access Test",
                   "need": "Planned Changes", "blockpattern": "Blocked Traffic Patterns",
                   "portforward": "Port Forwards", "route": "Routes"}
+# The kinds whose item can move to another page (D-1304): their Go to Item link is worked out again each time.
+QUESTION_MOVES = {"policy", "blockpattern", "outbound"}
 questions_lock = threading.Lock()
 
 CLAUDE_QUESTION_SYSTEM = """You help the owner of a home network with their Firewalla dashboard. The owner is not a network engineer: write plain, short English, no jargon without a few words saying what it means. Write times in 24-hour form (14:05, never 2:05 PM).
@@ -1458,6 +1460,13 @@ def question_item(kind, ref):
     """(synopsis, link) for an item, or None when it is no longer there."""
     when = lambda t: datetime.fromtimestamp(t).strftime("%d %b %H:%M") if isinstance(t, (int, float)) else ""
     if kind == "policy":
+        # A connection you decided is on Decisions & Silences now: Go to Item
+        # goes there and opens its row (owner, 5 Dec 2026, D-1304).
+        with policy_lock:
+            st = policy_state_load()
+        row = next((r for r in policy_decided_rows(policy_data(), st) if str(ref) in r["refs"]), None)
+        if row:
+            return f"{row['src']['name']} → {row['dst']['name']}, {row['port']}, {row['decision']}", F_target("decided", focus=row["key"])
         f = claude_policy_facts(ref)
         if f is None:
             return None
@@ -1475,7 +1484,10 @@ def question_item(kind, ref):
         f = claude_outbound_facts(ref)
         if f is None:
             return None
-        return f"{f.get('title')} · {(f.get('device') or {}).get('name')}", F_target("outbound", focus=ref)
+        # Marked Normal or Handled: listed on Decisions & Silences (D-1270, D-1304).
+        item = ((policy_read_json(OUTBOUND_STATE_FILE) or {}).get("items") or {}).get(ref) or {}
+        where = F_target("decided", focus=item.get("id") or ref) if item.get("status") in ("normal", "handled") else F_target("outbound", focus=ref)
+        return f"{f.get('title')} · {(f.get('device') or {}).get('name')}", where
     if kind == "traffic":
         f = claude_traffic_facts(ref)
         if f is None:
@@ -2007,6 +2019,17 @@ def api_questions(thread: int = None, q: str = None):
         elsewhere = questions_thread_list(c, only=ids, kinds=set(QUESTION_PAGES))
         messages = [{**dict(m), "answer": json.loads(m["answer"]) if m["answer"] else None}
                     for m in c.execute("SELECT * FROM messages WHERE thread_id=? ORDER BY at", (thread,))] if thread else []
+    # Go to Item goes where the item is now, not where it was asked (owner,
+    # 5 Dec 2026, D-1304): a decided connection, a dismissed pattern or an
+    # Outbound item marked Normal / Handled is on Decisions & Silences.
+    for t in elsewhere:
+        if not t["gone_at"] and t["item_kind"] in QUESTION_MOVES:
+            try:
+                now_at = question_item(t["item_kind"], t["item_ref"])
+            except Exception:
+                now_at = None
+            if now_at:
+                t["link"] = now_at[1]
     # Only items that still need you (D-1261); a cleared or departed item's
     # question goes to Archived (D-1277), saying why.
     cleared = question_items_cleared([t for t in elsewhere if not t["gone_at"]])

@@ -463,8 +463,10 @@ def bp_item(ref):
         p = bp_load()["patterns"].get(ref)
     if not p:
         return None
-    # The page with it picked (shown in its Patterns section).
-    return f"{BP_KIND_WORDS[p['kind']]}: {bp_title(p)}", "blockedpatterns?focus=" + requests.utils.quote(ref, safe="")
+    # The page with it picked (shown in its Patterns section); a dismissed one
+    # is listed on Decisions & Silences (D-1272), so Go to Item goes there (D-1304).
+    page = "decided" if p.get("status") == "dismissed" else "blockedpatterns"
+    return f"{BP_KIND_WORDS[p['kind']]}: {bp_title(p)}", page + "?focus=" + requests.utils.quote(p.get("id") or ref, safe="")
 
 
 def bp_cleared(ref):
