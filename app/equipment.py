@@ -3096,8 +3096,12 @@ def api_site_walk_upload(payload: dict = Body(default={})):
         return {"ok": False, "error": str(exc)}
     except csv.Error:
         return {"ok": False, "error": "The file couldn't be read as a CSV."}
-    named = Counter(site_walk_level(x[8]) for x in readings if x[8])
-    level = (named.most_common(1)[0][0] if named else None) or site_walk_level(re.sub(r"[_\-.]", " ", file))
+    # The floor comes from the floor's own Add Walk button (owner, 5 Dec 2026,
+    # D-1285), so file names never decide it; without one, as before.
+    level = str(payload.get("level") or "")
+    if level not in SITE_WALK_LEVELS:
+        named = Counter(site_walk_level(x[8]) for x in readings if x[8])
+        level = (named.most_common(1)[0][0] if named else None) or site_walk_level(re.sub(r"[_\-.]", " ", file))
     with site_walks_lock:
         walks = site_walks_load()
         replaced = [w for w in walks if level and w.get("level") == level]

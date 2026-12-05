@@ -6091,7 +6091,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
 
     views.radios = {
         every: 30,
-        // Site Walks (D-1283): Add Walk… picks a NetLens CSV; Delete removes one.
+        // Site Walks (D-1283): a floor's Add Walk… picks a NetLens CSV for that floor (D-1285); Delete removes one.
         async onAction(action, value) {
             if (action === "sw-upload") {
                 const pick = document.createElement("input");
@@ -6100,8 +6100,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const file = await new Promise(done => { pick.addEventListener("change", () => done(pick.files[0] || null)); pick.click(); });
                 if (!file) return null;
                 if (file.size > 2_300_000) { say("That file is too large (over 2.3 MB): export one floor at a time."); return null; }
-                const r = await post("/api/site-walk/upload", { file: file.name, csv: await file.text() });
-                say(r.ok ? `Added ${file.name}: ${r.readings} readings${r.level ? `, ${walkLevelName(r.level)}` : "; set its floor in Site Walks"}${(r.replaced || []).length ? ` (replaces ${r.replaced.join(", ")})` : ""}.` : (r.error || "Couldn't add the walk."));
+                const r = await post("/api/site-walk/upload", { file: file.name, csv: await file.text(), level: String(value) });
+                say(r.ok ? `${walkLevelName(r.level)}: added ${file.name}, ${r.readings} readings${(r.replaced || []).length ? ` (replaces ${r.replaced.join(", ")})` : ""}.` : (r.error || "Couldn't add the walk."));
                 return r.ok ? r : null;
             }
             // Floors (D-1284): a walk's floor (another walk on it is replaced), an AP's floor.
@@ -6232,13 +6232,19 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const sw = data.site_walk || {}, pct = (n, d) => d ? `${Math.round(100 * n / d)}%` : "--", dB = x => x == null ? "--" : String(Math.round(x)).replace("-", "−");
             const levelPick = (action, key, value, auto) => `<select data-view-action="${action}" data-value="${F.esc(key)}" aria-label="Floor">
                 <option value=""${!value ? " selected" : ""}>${F.esc(auto)}</option>${WALK_LEVELS.map(([lv, nm]) => `<option value="${lv}"${value === lv ? " selected" : ""}>${F.esc(nm)}</option>`).join("")}</select>`;
-            const walkRows = (sw.walks || []).slice().sort((x, y) => "B12?".indexOf(x.level || "?") - "B12?".indexOf(y.level || "?")).map(w => {
-                const states = (w.bands || []).map(b => (w.stale || {})[b]
-                    ? `<span class="warn" data-tip="${F.esc(w.stale[b].join(" · "))}">${F.esc(F.band(b))} stale</span>`
-                    : `<span class="good">${F.esc(F.band(b))} current</span>`).join(" · ");
-                return `<tr><td>${levelPick("sw-floor", String(w.id), w.level || "", "Floor Not Set")}</td><td>${F.esc(w.file)}</td><td>${F.esc((w.floors || []).join(", ") || "--")}</td>
-                    <td data-sort="${w.start}">${F.dateTime(w.start)}</td><td class="num" data-sort="${w.end - w.start}">${Math.max(1, Math.round((w.end - w.start) / 60))} min</td>
-                    <td class="num">${w.readings}</td><td>${states || "--"}</td><td>${btn("plain", "sw-delete", String(w.id), "Delete")}</td></tr>`; }).join("");
+            // One row per floor with its own Add Walk… button (owner, 5 Dec
+            // 2026, D-1285): the button decides the floor, never the file name.
+            // A walk without a floor (from before) keeps a Floor picker.
+            const walkState = w => (w.bands || []).map(b => (w.stale || {})[b]
+                ? `<span class="warn" data-tip="${F.esc(w.stale[b].join(" · "))}">${F.esc(F.band(b))} stale</span>`
+                : `<span class="good">${F.esc(F.band(b))} current</span>`).join(" · ") || "--";
+            const walkCells = w => `<td>${F.esc(w.file)}</td><td data-sort="${w.start}">${F.dateTime(w.start)}</td><td class="num" data-sort="${w.end - w.start}">${Math.max(1, Math.round((w.end - w.start) / 60))} min</td>
+                <td class="num">${w.readings}</td><td>${walkState(w)}</td>`;
+            const byLevel = Object.fromEntries((sw.walks || []).filter(w => w.level).map(w => [w.level, w]));
+            const walkRows = WALK_LEVELS.map(([lv, nm]) => { const w = byLevel[lv];
+                return `<tr><td><strong>${F.esc(nm)}</strong></td>${w ? walkCells(w) : `<td><span class="muted">No walk yet</span></td><td>--</td><td class="num">--</td><td class="num">--</td><td>--</td>`}
+                    <td>${btn("plain", "sw-upload", lv, w ? "Replace Walk…" : "Add Walk…")}${w ? ` ${btn("plain", "sw-delete", String(w.id), "Delete")}` : ""}</td></tr>`; }).join("")
+                + (sw.walks || []).filter(w => !w.level).map(w => `<tr><td>${levelPick("sw-floor", String(w.id), "", "Floor Not Set")}</td>${walkCells(w)}<td>${btn("plain", "sw-delete", String(w.id), "Delete")}</td></tr>`).join("");
             const bandsWalked = ["2g", "5g", "6g"].filter(b => (sw.bands || {})[b]?.moments);
             const apFloors = sw.ap_floors || {}, hasAp = lv => Object.values(apFloors).some(f => f.level === lv);
             // Coverage: per band and floor.
@@ -6263,10 +6269,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const nbRows = ["2g", "5g", "6g"].flatMap(b => ((sw.neighbours || {})[b] || []).slice(0, 12)).sort((x, y) => y.strongest - x.strongest).map(x => `<tr><td>${F.esc(F.band(x.band))}</td>
                 <td>${x.network ? F.esc(x.network) : `<span class="muted">Hidden</span>`}</td><td>${F.esc(x.vendor || "--")}</td><td class="num">${x.channel}</td><td class="num">${x.width ?? "--"}</td>
                 <td class="num" data-sort="${x.strongest}">${dB(x.strongest)}</td><td class="num" data-sort="${x.median}">${dB(x.median)}</td><td>${F.esc((x.levels || []).map(walkLevelName).join(", "))}</td><td class="num">${x.readings}</td></tr>`).join("");
-            const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2><span>${btn("plain", "sw-upload", "1", "Add Walk…")} <span class="small muted">made with NetLens · one walk per floor, every band at once</span></span></div>
-                <div class="small">Site walks use <strong>NetLens</strong> (netlens.fyi), the Wi-Fi scanner app the dashboard reads. Walk each floor slowly at today's settings (basement, 1st floor (ground), 2nd floor), set its Floor in NetLens, export the CSV and press <strong>Add Walk…</strong>. One walk samples 2.4, 5 and 6 GHz together (6 GHz needs a Wi-Fi 6E or 7 phone); use the same phone each time. A new walk on a floor replaces that floor's older one. On Android, turning off Wi-Fi scan throttling (Developer options) gives many more readings.</div>
-                ${walkRows ? `<div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Floor</th><th>File</th><th>NetLens Floor</th><th>Walked</th><th class="num">Length</th><th class="num">Readings</th><th>Bands</th><th></th></tr></thead><tbody>${walkRows}</tbody></table></div>
-                    <div class="small muted">A band's results from a walk go stale once any AP on it changes channel or power after the walk (hover for why): walk that floor again after a round of changes.</div>` : ""}
+            const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2><span class="small muted">made with NetLens · one walk per floor, every band at once</span></div>
+                <div class="small">Site walks use <strong>NetLens</strong> (netlens.fyi), the Wi-Fi scanner app the dashboard reads. Walk each floor slowly at today's settings (basement, 1st floor (ground), 2nd floor), export the CSV and press that floor's <strong>Add Walk…</strong> below (the button sets the floor; the file's name doesn't matter). One walk samples 2.4, 5 and 6 GHz together (6 GHz needs a Wi-Fi 6E or 7 phone); use the same phone each time. Replace Walk… swaps in a new walk for that floor. On Android, turning off Wi-Fi scan throttling (Developer options) gives many more readings.</div>
+                <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Floor</th><th>File</th><th>Walked</th><th class="num">Length</th><th class="num">Readings</th><th>Bands</th><th></th></tr></thead><tbody>${walkRows}</tbody></table></div>
+                <div class="small muted">A band's results from a walk go stale once any AP on it changes channel or power after the walk (hover for why): walk that floor again after a round of changes. A house without a basement or a 2nd floor just leaves that row empty.</div>
                 ${coverRows ? `<h3 class="rr-band-title">Coverage</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Floor</th><th class="num">Spots</th><th class="num">Best −67 or Better</th><th class="num">−67 to −75</th><th class="num">Under −75</th><th class="num">Typical Best (dBm)</th><th class="num">3+ APs Strong (Band)</th></tr></thead><tbody>${coverRows}</tbody></table></div>
                     <div class="small muted">Spots: scan moments (5 seconds) on walks still current for that band. Best: the strongest of your APs at each spot, as the phone heard it. 3+ APs Strong: spots on that band, all floors, where 3 or more of your APs were −67 or better at once (too much overlap).</div>` : ""}
                 ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor</th><th>Band</th><th class="num">Spots Heard</th><th class="num">Typical (dBm)</th><th class="num">Strongest At</th><th class="num">Strong At</th><th class="num">Crowded</th><th class="num">Other Floors Strong At</th><th class="num">Weak When Strongest</th><th>Verdict</th></tr></thead><tbody>${apRows}</tbody></table></div>
