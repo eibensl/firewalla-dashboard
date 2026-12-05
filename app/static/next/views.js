@@ -6023,7 +6023,22 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const d = Math.abs(g.median), way = g.band === "2g" ? (g.median > 0 ? `${d} dB under` : g.median < 0 ? `${d} dB over` : "level with") : (g.median > 0 ? `${d} dB over` : g.median < 0 ? `${d} dB under` : "level with");
         return `on your site walks, where this AP serves on 5 GHz, its ${F.band(g.band)} is heard ${way} its 5 GHz (median of ${g.spots} spots); ${g.band === "2g" ? "2.4 GHz should be level with it to 5 dB under, so phones stay on 5 GHz" : "6 GHz should be from 3 dB under it to 2 dB over, so phones stay on 6 GHz"}`;
     };
+    // Settings tried before (owner, 5 Dec 2026, D-1300): the dashboard keeps
+    // each radio's client readings per power setting (from 5 Dec 2026). A
+    // change back to a power used for a day or more is not advised when the
+    // same clients' download rates there were no better than now (under
+    // 10% higher), so the advice doesn't swing between old settings. The
+    // cap still brings a radio down.
+    const RADIO_TRIED = { hours: 24, clients: 3, better: 1.1 };
     function radioPower(data, r) {
+        const a = radioPowerAdvice(data, r);
+        if (!["up", "down"].includes(a.act) || a.cap || a.target == null) return a;
+        const was = (((data.wifi_clients || {}).settings || {})[`${r.id}|${r.band}`]?.powers || {})[String(a.target)];
+        if (!was || was.hours < RADIO_TRIED.hours || (was.down_clients || 0) < RADIO_TRIED.clients || was.down_vs_now >= RADIO_TRIED.better) return a;
+        const pct = Math.round(100 * (was.down_vs_now - 1));
+        return { act: "keep", text: `${a.target} dBm was tried ${F.dateTime(was.since)} to ${F.dateTime(was.last)} (${Math.round(was.hours)} hours): the same ${was.down_clients} clients' download rates there were ${pct === 0 ? "the same as" : pct > 0 ? `${pct}% higher than` : `${-pct}% lower than`} now, so going back gains nothing. Keep ${r.power} dBm (the rule alone said: ${a.text})`, tone: "muted" };
+    }
+    function radioPowerAdvice(data, r) {
         const wp = data.wifi_power || {}, wc = data.wifi_clients || {}, dbm = x => String(Math.round(x)).replace("-", "−");
         const changed = (wp.changed || {})[`${r.id}|${r.band}`];
         if (changed && Date.now() / 1000 - changed < 86400)
@@ -6031,7 +6046,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const cap = RADIO_PWR_CAP[r.band] ?? 99, pw = Number(r.power);
         if (Number.isFinite(pw) && pw > cap) {
             const t = Math.max(cap, pw - RADIO_EDGE.step);
-            return { act: "down", target: t, text: `${pw} dBm is over the ${cap} dBm cap for ${F.band(r.band)}: phones and smart-home devices send at about 14-18 dBm, so past this the AP reaches clients that hear it but can't be heard back. ${t} dBm, then judge again`, tone: "good" };
+            return { act: "down", target: t, cap: true, text: `${pw} dBm is over the ${cap} dBm cap for ${F.band(r.band)}: phones and smart-home devices send at about 14-18 dBm, so past this the AP reaches clients that hear it but can't be heard back. ${t} dBm, then judge again`, tone: "good" };
         }
         // 6 GHz (owner, 5 Dec 2026, D-1282): kept from its own 5 GHz power to
         // 3 dB over it (6 GHz fades a little faster), so its cell matches the
@@ -6074,6 +6089,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const borderMacs = new Set(((wc.border || {})[`${r.id}|${r.band}`]) || []);
         const all = radioClients(data, r).filter(c => c.minutes >= (c.moving ? 10 : 60));
         const rows = all.filter(c => !borderMacs.has(c.mac)), borders = all.length - rows.length;
+        // Border clients without 802.11v (D-1299): no AP can suggest a move.
+        const unsteered = all.filter(c => borderMacs.has(c.mac) && (wc.roaming || {})[c.mac]?.v === false).length;
         if (!rows.length) return { act: "pending", text: all.length ? `only border clients (between this AP and another) in the last 24 hours: nothing to judge` : "no clients in the last 24 hours: nothing to judge", tone: "muted" };
         const now = Number(r.power), [lo, rangeTop] = RADIO_PWR_RANGE[r.band] || [6, 25], hi = Math.min(rangeTop, cap), floor = Math.max(lo, RADIO_PWR_FLOOR[r.band] || lo);
         if (!Number.isFinite(now)) return { act: "keep", text: "its power isn't reported", tone: "muted" };
@@ -6096,7 +6113,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         // client has margin.
         const estimated = RADIO_CLIENT_TX[r.band] != null;
         const room = pw => estimated ? rows.every(c => { const h = radioHears(c, r.band, pw); return h == null || h >= RADIO_HEARS_MIN; }) : margin;
-        const edge = rows[0], about = `${rows.length} client${rows.length === 1 ? "" : "s"} in 24 hours, weakest ${edge.name} at ${dbm(edge.rssi)} dBm${edge.snr != null ? `, SNR ${Math.round(edge.snr)}` : ""}${borders ? `; ${borders} border client${borders === 1 ? "" : "s"} left out` : ""}`;
+        const edge = rows[0], about = `${rows.length} client${rows.length === 1 ? "" : "s"} in 24 hours, weakest ${edge.name} at ${dbm(edge.rssi)} dBm${edge.snr != null ? `, SNR ${Math.round(edge.snr)}` : ""}${borders ? `; ${borders} border client${borders === 1 ? "" : "s"} left out${unsteered ? ` (${unsteered} can't be steered: no 802.11v, so ${unsteered === 1 ? "it chooses" : "they choose"} on ${unsteered === 1 ? "its" : "their"} own)` : ""}` : ""}`;
         const roomText = estimated ? `every fixed client should still hear it at −70 dBm or better (${about})` : `Its clients have margin (${about})`;
         if (slow.length && up > now)
             return { act: "up", target: up, text: `the AP's speed to ${names(slow)} runs under 40% of its best here while the AP hears ${slow.length === 1 ? "it" : "them"} well: the AP is too quiet for ${slow.length === 1 ? "it" : "them"}. ${up} dBm, then judge again`, tone: "warn" };
@@ -6375,6 +6392,49 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     ${pairBox(b)}
                     ${b === "5g" ? `<details class="rr-alt"><summary class="small"><strong>If DFS Were ${dfsOn ? "Off" : "On"}</strong> <span class="muted">· ${F.esc(alt5Def.note)}</span></summary>${recTable("5g", alt5)}</details>` : ""}</div>`; };
             const toChange = ["6g", "5g", "2g"].reduce((t, b) => t + plans[b].filter(toDo).length, 0);
+            // Do Next (owner, 5 Dec 2026, D-1301): every change across the
+            // bands in a safe order: power (and Wired Only) first, then each
+            // band's channel moves as one batch once its power has settled;
+            // then what is waiting, with when it can be done.
+            const doNext = (() => {
+                const wc = data.wifi_clients || {}, changedAt = (data.wifi_power || {}).changed || {}, DAY = 86400;
+                const dataReady = (wc.covered_hours ?? 0) < 24 && wc.since ? wc.since + DAY : null;
+                const now = [], later = [];
+                const short = n => String(n).replace(/^AP7 /, "");
+                ["2g", "5g", "6g"].forEach(b => {
+                    const list = plans[b].filter(p => !p.follows || b === "6g");
+                    let wait = dataReady;   // the band's channel moves wait for its power
+                    list.forEach(p => {
+                        if (p.follows) { now.push({ band: b, who: short(p.name), change: "Backhaul Mode: Wired Only", tip: "Backhaul Mode is Automatic: it follows a neighbouring AP's 6 GHz channel, so no channel of its own holds", first: 0 }); return; }
+                        const pw = radioPower(data, p);
+                        if (pw.act === "up" || pw.act === "down") {
+                            now.push({ band: b, who: short(p.name), change: `Power ${p.power} → ${pw.target} dBm`, tip: pw.text, first: pw.cap ? 1 : 2 });
+                            wait = Math.max(wait || 0, Date.now() / 1000 + DAY);
+                        } else if (pw.act === "settling") {
+                            const t = (changedAt[`${p.id}|${b}`] || 0) + DAY;
+                            later.push({ at: t, band: b, who: short(p.name), change: `Power judged again (changed to ${p.power} dBm)`, tip: pw.text, first: 1 });
+                            wait = Math.max(wait || 0, t);
+                        } else if (pw.act === "placement") {
+                            now.push({ band: b, who: short(p.name), change: "Move a client or an AP closer", tip: pw.text, first: 3 });
+                        }
+                    });
+                    const moves = list.filter(p => !p.follows && !p.keep);
+                    if (!moves.length) return;
+                    const what = moves.map(p => `${short(p.name)} ${p.widthOnly ? "" : `${p.channel} → ${p.to}`}${Number(p.width) !== Number(p.toWidth) ? ` ${p.toWidth} MHz` : ""}`.trim()).join(" · ");
+                    const item = { band: b, who: moves.map(p => short(p.name)).join(", "), change: `Channels as one batch, at a quiet time: ${what}`,
+                        tip: "Each move drops that AP's clients for a moment (longer on DFS channels), so make them together when little is in use. Power first: a power change alters which APs hear each other, so channels are moved once the band's power has settled.", first: 4 };
+                    if (wait && wait > Date.now() / 1000) later.push({ ...item, at: wait, tip: `${item.tip} Waits for the power advice above: if it changes any ${F.band(b)} power, the channels wait 24 hours more.` }); else now.push(item);
+                });
+                if (dataReady) later.push({ at: dataReady, band: null, who: "Every AP", change: "Power advice, once a day of client signal and speeds is in", first: 0, tip: `Collecting since ${F.dateTime(wc.since)}: power is judged from 24 hours of clients` });
+                now.sort((a, b) => a.first - b.first);
+                later.sort((a, b) => a.at - b.at || a.first - b.first);
+                if (!now.length && !later.length) return "";
+                const row = (x, i, when) => `<tr><td class="num">${i}</td><td>${when}</td><td>${x.band ? F.esc(F.band(x.band)) : "All"}</td><td>${F.esc(x.who)}</td><td data-tip="${F.esc(x.tip)}">${F.esc(x.change)}</td></tr>`;
+                const rows = [...now.map((x, i) => row(x, i + 1, `<strong class="good">Now</strong>`)), ...later.map((x, i) => row(x, now.length + i + 1, F.esc(F.dateTime(x.at))))].join("");
+                return `<div class="rr-band-block"><h3 class="rr-band-title">Do Next <span class="small ${now.length ? "warn" : "muted"}">· ${now.length ? `${now.length} now` : "nothing now"}${later.length ? ` · ${later.length} waiting` : ""}</span></h3>
+                    <div class="st-full"><table class="cl-table tf-table"><thead><tr><th class="num">Step</th><th>When</th><th>Band</th><th>Access Point</th><th>Change</th></tr></thead><tbody>${rows}</tbody></table></div>
+                    <div class="small muted">In this order: power and Wired Only first, then each band's channels as one batch once its power has settled (24 hours after a power change). Hover a change for why; the band tables below have the detail.</div></div>`;
+            })();
             return `<div class="status-view network-view radios-view">
                 ${rrGauges(data, changes.reduce((t, c) => t + c.n, 0))}
                 <section class="st-box" id="rr-radios">
@@ -6396,6 +6456,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <!-- What the plan rests on and can't see (owner, 24 Nov 2026, D-993). -->
                     <div class="small rr-basis"><strong>Based On:</strong> your APs' channels, the clients that move between them, each fixed client's home AP, how each AP hears its clients (signal and SNR) and its speed to them while data flows, and your Site Walks: how a phone heard each AP and your neighbours' networks around the house. Without a current walk it can't see your neighbours' networks or how strongly a client hears an AP (the AP's speed to it, and on 2.4 GHz an estimate, stand in). It never sees how well each AP hears the others, radar (DFS) hits or exactly where things sit. Trust the 2.4 GHz plan and the power hints; treat the 5 GHz and 6 GHz plans as a draft.</div>
                     ${learnLine}
+                    ${doNext}
                     ${fixRows ? `<div class="rr-band-block"><h3 class="rr-band-title">Client Fixes <span class="small warn">· ${(ch.fixes || []).length} fixed client${(ch.fixes || []).length === 1 ? "" : "s"} bouncing between APs</span></h3>
                         <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Client</th><th>Home AP</th><th>Also Joins</th><th>Fix</th></tr></thead><tbody>${fixRows}</tbody></table></div></div>` : ""}
                     ${["6g", "5g", "2g"].map(bandBlock).join("")}

@@ -75,6 +75,8 @@ def wifi_status_worker():
             station_response.raise_for_status()
 
             station_data = whole_records(station_response.json().get("info") or {}, "Wi-Fi client")
+            # One client's raw record for the hourly sample (5 Dec 2026): which fields exist.
+            eh["station_raw"] = next((v for v in station_data.values() if isinstance(v, dict)), None)
 
             # ------------------------------------------------
             # Retrieve current AP runtime status
@@ -672,6 +674,13 @@ def wifi_status_worker():
                     "tx_nss": safe_number(station.get("txnss")),
                     "state": station.get("state"),
                     "updated_at": station.get("ts"),
+                    # Roaming help the client supports (owner, 5 Dec 2026,
+                    # D-1299): 802.11k (an AP can ask it which APs it hears;
+                    # beacon reports active / passive / table) and 802.11v
+                    # (an AP can suggest a better AP). None = not reported.
+                    "roam_k": station.get("capRM") if isinstance(station.get("capRM"), bool) else None,
+                    "roam_k_reports": [n for n, f in (("active", "capRMA"), ("passive", "capRMP"), ("table", "capRMT")) if station.get(f) is True],
+                    "roam_v": station.get("capBT") if isinstance(station.get("capBT"), bool) else None,
                 }
 
             # ------------------------------------------------
@@ -2786,6 +2795,7 @@ def wifi_signal_note(stations, now):
 WIFI_CLIENTS_KEEP = 7 * 86400
 WIFI_CLIENTS_EVERY = 60
 WIFI_CLIENTS_ACTIVE_MBPS = 0.05   # data moving that way: its link rate is current
+WIFI_SETTING_KEEP = 90 * 86400   # a power setting's readings kept this long after its last use (D-1300)
 wifi_clients = {"data": None, "sampled": 0, "saved": 0, "published": 0, "walks_published": 0}
 wifi_clients_lock = threading.Lock()
 
@@ -2802,6 +2812,7 @@ def wifi_clients_note(stations, now):
         gear = {str(m).upper() for m in state.get("access_points") or {}}
         hour = str(int(now // 3600 * 3600))
         bucket = d["hours"].setdefault(hour, {})
+        sampled = set()
         for mac, st in stations.items():
             mac = str(mac).upper()
             ap, band, rssi, snr = st.get("ap_id"), st.get("band"), safe_number(st.get("rssi")), safe_number(st.get("snr"))
@@ -2822,8 +2833,38 @@ def wifi_clients_note(stations, now):
             if up and (safe_number(st.get("traffic_tx_mbps")) or 0) >= WIFI_CLIENTS_ACTIVE_MBPS:
                 slot[7] += 1
                 slot[8] += up
+            # By power setting (owner, 5 Dec 2026, D-1300): the same readings
+            # per radio and TX power, from 5 Dec 2026 on, so a setting tried
+            # before is remembered and the advice doesn't swing back to one
+            # that did no better. [minutes, rssi sum, snr sum, snr minutes,
+            # down minutes, down sum]
+            pw = safe_number(((((state.get("access_points") or {}).get(ap) or {}).get("radios_live") or {}).get(band) or {}).get("tx_power"))
+            if pw is not None:
+                rk = f"{ap}|{band}"
+                at = d.setdefault("by_power", {}).setdefault(rk, {}).setdefault(f"{pw:g}", {"since": round(now), "last": round(now), "samples": 0, "clients": {}})
+                if rk not in sampled:
+                    sampled.add(rk)
+                    at["samples"] += 1
+                    at["last"] = round(now)
+                cl = at["clients"].setdefault(mac, [0, 0.0, 0.0, 0, 0, 0.0])
+                cl[0] += 1
+                cl[1] += rssi
+                if snr is not None:
+                    cl[2] += snr
+                    cl[3] += 1
+                if down and (safe_number(st.get("traffic_rx_mbps")) or 0) >= WIFI_CLIENTS_ACTIVE_MBPS:
+                    cl[4] += 1
+                    cl[5] += down
+            # Its roaming help (D-1299), kept with when it was last seen.
+            if st.get("roam_k") is not None or st.get("roam_v") is not None:
+                d.setdefault("roaming", {})[mac] = {"k": st.get("roam_k"), "k_reports": st.get("roam_k_reports") or [], "v": st.get("roam_v"), "seen": round(now)}
         for h in [h for h in d["hours"] if int(h) < now - WIFI_CLIENTS_KEEP]:
             del d["hours"][h]
+        for m in [m for m, r in (d.get("roaming") or {}).items() if r.get("seen", 0) < now - WIFI_CLIENTS_KEEP]:
+            del d["roaming"][m]
+        for rk, powers in (d.get("by_power") or {}).items():
+            for p_ in [p_ for p_, at in powers.items() if at.get("last", 0) < now - WIFI_SETTING_KEEP]:
+                del powers[p_]
         if now - wifi_clients["saved"] >= 600:
             with eh_lock, eh_db() as c:
                 eh_meta(c, "wifi_clients", d)
@@ -2905,7 +2946,47 @@ def wifi_clients_summary(d, now):
                      "down_best": round(best[(key, mac)], 1) if best.get((key, mac)) else None,
                      "moving": mac in moving}
                     for mac, o in macs.items() if o[0]]
-    return {"since": d.get("since"), "covered_hours": round(min(24, (now - (d.get("since") or now)) / 3600), 1), "radios": out, "pulled": pulled, "border": border}
+    return {"since": d.get("since"), "covered_hours": round(min(24, (now - (d.get("since") or now)) / 3600), 1), "radios": out, "pulled": pulled, "border": border,
+            "roaming": {m: {"k": r.get("k"), "v": r.get("v")} for m, r in (d.get("roaming") or {}).items()},
+            "settings": wifi_settings_summary(d)}
+
+
+def wifi_settings_summary(d):
+    """Each radio's power settings so far (D-1300): when, how many hours of
+    readings, how many clients, and against the power it runs at now the
+    same clients' download rate (median of each client's ratio; clients with
+    30 or more minutes of data moving at both) and SNR."""
+    aps = state.get("access_points") or {}
+    out = {}
+    for rk, powers in (d.get("by_power") or {}).items():
+        ap, band = rk.split("|", 1)
+        now_p = safe_number((((aps.get(ap) or {}).get("radios_live") or {}).get(band) or {}).get("tx_power"))
+        now_k = None if now_p is None else f"{now_p:g}"
+        cur = (powers.get(now_k) or {}).get("clients") or {}
+        o = {"now": now_k, "powers": {}}
+        for p_, at in powers.items():
+            cl = at.get("clients") or {}
+            e = {"since": at.get("since"), "last": at.get("last"), "hours": round(at.get("samples", 0) * WIFI_CLIENTS_EVERY / 3600, 1), "clients": len(cl)}
+            if p_ != now_k and cur:
+                ratios, snrs = [], []
+                for mac, v in cl.items():
+                    w = cur.get(mac)
+                    if not w:
+                        continue
+                    if v[4] >= 30 and w[4] >= 30:
+                        ratios.append((v[5] / v[4]) / max(w[5] / w[4], 0.1))
+                    if v[3] >= 30 and w[3] >= 30:
+                        snrs.append(v[2] / v[3] - w[2] / w[3])
+                if ratios:
+                    ratios.sort()
+                    e["down_vs_now"] = round(ratios[len(ratios) // 2], 2)
+                    e["down_clients"] = len(ratios)
+                if snrs:
+                    snrs.sort()
+                    e["snr_vs_now"] = round(snrs[len(snrs) // 2], 1)
+            o["powers"][p_] = e
+        out[rk] = o
+    return out
 
 
 # ------------------------------------------------------------
@@ -3012,6 +3093,21 @@ def site_walk_level(text):
     return None
 
 
+def site_walk_power_then(end, seen):
+    """A walk's TX power per "ap|band" when it was made, for walks added
+    before the power was kept with them (D-1300): the "before" of the first
+    power change logged after the walk, else the power now."""
+    aps = state.get("access_points") or {}
+    out = {}
+    with eh_lock, eh_db() as c:
+        for ap, band in seen:
+            row = c.execute("SELECT before FROM unit_events WHERE unit_id=? AND band=? AND kind='power' AND at>? ORDER BY at LIMIT 1", (ap, band, end)).fetchone()
+            v = safe_number(row[0]) if row else safe_number((((aps.get(ap) or {}).get("radios_live") or {}).get(band) or {}).get("tx_power"))
+            if v is not None:
+                out[f"{ap}|{band}"] = v
+    return out
+
+
 def site_walks_publish():
     aps = state.get("access_points") or {}
     if not aps:
@@ -3021,6 +3117,7 @@ def site_walks_publish():
     changed = (state.get("wifi_power") or {}).get("changed") or {}
     name = lambda ap: (aps.get(ap) or {}).get("name") or ap
     out_walks, bands, neighbours, heard_at, gaps_all = [], {}, {}, {}, {}
+    backfilled = False
     for w in walks:
         rd = w["readings"]
         start, end = min(x[0] for x in rd), max(x[0] for x in rd)
@@ -3031,10 +3128,15 @@ def site_walks_publish():
         # change is allowed for: the AP's readings move by the change, from
         # its power when the walk was added (kept with the walk) to now.
         seen, stale, shift = {}, {}, {}
-        then = w.get("power") or {}
         for x, ap in tagged:
             if ap:
                 seen[(ap, x[2])] = x[3]
+        # A walk added before its power was kept (D-1300): the power then,
+        # from the change history, kept with the walk from now on.
+        if not w.get("power") and seen:
+            w["power"] = site_walk_power_then(end, seen)
+            backfilled = True
+        then = w.get("power") or {}
         for (ap, band), ch in seen.items():
             live = ((aps.get(ap) or {}).get("radios_live") or {}).get(band) or {}
             if live.get("channel") is not None and int(live["channel"]) != ch:
@@ -3079,6 +3181,21 @@ def site_walks_publish():
             for kind, v in kinds.items():
                 gaps_all.setdefault(ap, {}).setdefault(kind, []).extend(v)
         out_walks[-1]["band_gaps"] = wgaps
+        # Each AP's results at the power it had on this walk (D-1300): where
+        # it served (border spots left out), its signal and lead, unshifted.
+        at_power = {}
+        for (t, band), m in moments.items():
+            heard = sorted(((a, v - shift.get((a, band), 0)) for a, v in m.items()), key=lambda kv: -kv[1])
+            if not heard or (len(heard) > 1 and heard[0][1] - heard[1][1] < SITE_WALK_BORDER):
+                continue
+            pw_then = safe_number(then.get(f"{heard[0][0]}|{band}"))
+            if pw_then is None:
+                continue
+            e = at_power.setdefault(f"{heard[0][0]}|{band}|{pw_then:g}", {"served": [], "leads": []})
+            e["served"].append(heard[0][1])
+            if len(heard) > 1:
+                e["leads"].append(heard[0][1] - heard[1][1])
+        out_walks[-1]["at_power"] = at_power
         # How far apart each pair of your APs is (owner, 5 Dec 2026, D-1291,
         # after ibWave: two APs on the same channel should be 20 dB or more
         # apart wherever either serves). At every spot where the stronger of
@@ -3173,6 +3290,8 @@ def site_walks_publish():
     gap_sum = lambda g: {ap: {k: {"spots": len(v), "median": round(median(v), 1)} for k, v in kinds.items()} for ap, kinds in g.items()}
     for w in out_walks:
         w["band_gaps"] = gap_sum(w["band_gaps"])
+        w["at_power"] = {k: {"spots": len(e["served"]), "served_median": round(median(e["served"]), 1),
+                             "lead_median": round(median(e["leads"]), 1) if e["leads"] else None} for k, e in w["at_power"].items()}
     band_gaps = gap_sum(gaps_all)
     nb = {}
     for n in neighbours.values():
@@ -3185,6 +3304,20 @@ def site_walks_publish():
     # (its typical signal over every band), once two floors are walked.
     with eh_lock, eh_db() as c:
         set_floors = eh_meta(c, "site_walk_ap_floors") or {}
+        if backfilled:
+            eh_meta(c, "site_walks", walks)
+        # Walk results by power setting (D-1300), one entry per walk, kept
+        # after the walk itself is replaced.
+        slog = eh_meta(c, "site_walk_settings_log") or {}
+        grew = False
+        for w in out_walks:
+            for k, e in w["at_power"].items():
+                lst = slog.setdefault(k, [])
+                if not any(x.get("file") == w["file"] and x.get("start") == w["start"] for x in lst):
+                    lst.append({"file": w["file"], "start": w["start"], "level": w.get("level"), **e})
+                    grew = True
+        if grew:
+            eh_meta(c, "site_walk_settings_log", slog)
         # Tracked (D-1297): a dated entry whenever the medians change.
         log = eh_meta(c, "site_walk_band_gap_log") or []
         medians = {ap: {k: g["median"] for k, g in kinds.items()} for ap, kinds in band_gaps.items()}
@@ -3199,7 +3332,7 @@ def site_walks_publish():
         lv = {k: median(v) for k, v in (heard_at.get(ap) or {}).items() if k in SITE_WALK_LEVELS and len(v) >= 3}
         if len(lv) >= 2:
             ap_floors[ap] = {"level": max(lv, key=lv.get), "how": "walks"}
-    state["site_walk"] = {"walks": out_walks, "bands": bands, "neighbours": nb, "ap_floors": ap_floors, "band_gaps": band_gaps, "published": time.time()}
+    state["site_walk"] = {"walks": out_walks, "bands": bands, "neighbours": nb, "ap_floors": ap_floors, "band_gaps": band_gaps, "settings_log": slog, "published": time.time()}
 
 
 @app.post("/api/site-walk/upload")
@@ -4489,12 +4622,13 @@ def eh_look_save(c):
 def eh_raw_sample(ap_raw, switch_raw, now):
     """Hourly: what the controller sends for one AP and one switch, as a file
     (/data/equipment_raw_sample.json), to see which fields exist (22 Nov 2026:
-    CPU, memory, temperature, SSIDs for Needs a Look). Read-only data."""
+    CPU, memory, temperature, SSIDs for Needs a Look; 5 Dec 2026: one Wi-Fi
+    client, to see whether it lists other APs it hears). Read-only data."""
     if now - (eh.get("sample_at") or 0) < 3600 or not ap_raw:
         return
     eh["sample_at"] = now
     try:
-        sample = {"at": now, "ap": next(iter(ap_raw.values())), "switch": next(iter((switch_raw or {}).values()), None)}
+        sample = {"at": now, "ap": next(iter(ap_raw.values())), "switch": next(iter((switch_raw or {}).values()), None), "station": eh.get("station_raw")}
         path = os.path.join(os.path.dirname(EQUIPMENT_HEALTH_DATABASE), "equipment_raw_sample.json")
         with open(path + ".tmp", "w", encoding="utf-8") as handle:
             json.dump(sample, handle, indent=1, default=str)
