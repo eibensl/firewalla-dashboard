@@ -2856,7 +2856,8 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
     // How steps; nothing is changed at Firewalla). Filters (lv level, st
     // status, kind, search); under the rings, what your mutes hide (owner,
     // 2 Dec 2026, D-1235: Alarm Trends removed, it only ever said None);
-    // per day, By Kind, Noisiest Clients and the Inbound cards below.
+    // then per day, By Kind and Noisiest Clients, then Inbound · Blocked, then
+    // the Alarms table last (owner, 5 Dec 2026, D-1320: they were under the table).
     const AL_LV = { critical: ["bad", "Critical"], high: ["warn", "Serious"], normal: ["info", "Low"], selftest: ["good", "Self-Test"] };
     const AL_LEVELS = [["all", "All Levels"], ["critical", "Critical"], ["high", "Serious"], ["normal", "Low"], ["selftest", "Self-Test"]];
     const AL_ST = { review: "Needs Review", acked: "Acknowledged", auto: "Auto Mute", muted: "Muted", archived: "Archived" };
@@ -3161,6 +3162,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
                 </section>
                 <section class="st-box"><div class="st-head"><h2>Alarm Activity</h2><span class="small muted"><span class="bad">Critical</span> · <span class="warn">Serious</span> · <span class="al2-low-word">Low</span> · muted ones at their level · self-tests left out</span></div>
                     <div class="ring-row al2-rings">${alRing("Last 24 Hours", act["24h"] || {})}${alRing("7 Days", act["7d"] || {})}${alRing("14 Days", act["14d"] || {})}${alRing("30 Days", act["30d"] || {})}</div>${hushLine}</section>
+                ${alGlance(s, inet)}
                 <section class="st-box" id="al-list">
                     <div class="cl-tools"><h2 style="margin:0">Alarms <span class="small muted">· 30 days</span></h2>
                         <label class="cl-search"><span aria-hidden="true">⌕</span><input data-view-search="search" aria-label="Search alarms" placeholder="Search client, remote, signature" value="${F.esc(filter.search || "")}"></label>
@@ -3174,7 +3176,6 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
                         ${list.length ? "" : `<div class="muted lt-empty">No alarms match.</div>`}</div>
                     <div class="small muted lt-note">Bright red and yellow rows need a review: they flag the menu until you Acknowledge them, and red ones reach Status and email too. Dulled rows are done: acknowledged, muted, or Low (Auto Mute: no review needed). Mute… keeps alarms like it muted, by kind or remote, on a client, group, network or all devices: every alike alarm, old and new, turns Muted. Block is in the opened row (▸). Nothing here changes Firewalla. Don't mute in the Firewalla app, or the dashboard never sees those alarms.</div>
                 </section>
-                ${alGlance(s, inet)}
             </div>`;
         }
     };
