@@ -2926,6 +2926,8 @@ SITE_WALK_MAX_ROWS = 20000
 SITE_WALK_MAX_WALKS = 12
 SITE_WALK_MOMENT = 5
 SITE_WALK_STRONG = -67
+SITE_WALK_APART = 20   # dB: two of your APs on one channel should be this far apart where either serves (D-1291)
+SITE_WALK_UNHEARD = -92   # dBm: an AP the phone didn't hear at a spot (D-1291)
 SITE_WALK_BORDER = 3   # dB: closer than this, a spot or client sits between two APs (D-1290)
 SITE_WALK_WEAK = -75
 SITE_WALK_BANDS = {"2.4GHz": "2g", "2.4 GHz": "2g", "5GHz": "5g", "5 GHz": "5g", "6GHz": "6g", "6 GHz": "6g"}
@@ -2965,13 +2967,21 @@ def site_walk_parse(text):
     return out
 
 
+# The locally administered bits of a MAC's first byte (0x02) and the next
+# one up (0x04): an AP7 sends its 6 GHz network from its own address with
+# them set (20:6d:31:... becomes 26:6d:31:..., found on the owner's walks,
+# 5 Dec 2026), so they are ignored when matching.
+SITE_WALK_MAC_MASK = ~(0x06 << 40)
+
+
 def site_walk_ap(bssid, macs):
     """Which of your APs broadcasts this BSSID: an AP7's networks use
-    addresses just above its own (its MAC + 1 to + 8)."""
-    n = int(bssid.replace(":", ""), 16)
+    addresses just above its own (its MAC + 1 to + 8), on 6 GHz also with
+    the locally administered bits set."""
+    n = int(bssid.replace(":", ""), 16) & SITE_WALK_MAC_MASK
     best = None
     for a, ap in macs.items():
-        d = n - a
+        d = n - (a & SITE_WALK_MAC_MASK)
         if 0 <= d <= 8 and (best is None or d < best[0]):
             best = (d, ap)
     return best[1] if best else None
@@ -3043,7 +3053,23 @@ def site_walks_publish():
             heard_at.setdefault(ap, {}).setdefault(level, []).append(sig)   # for the AP's floor
             m = moments.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), {})
             m[ap] = max(sig, m.get(ap, -200))
+        # How far apart each pair of your APs is (owner, 5 Dec 2026, D-1291,
+        # after ibWave: two APs on the same channel should be 20 dB or more
+        # apart wherever either serves). At every spot where the stronger of
+        # the two is -75 dBm or better, the gap between them; an AP the phone
+        # didn't hear on that band counts as SITE_WALK_UNHEARD.
+        on_band = {}
         for (_, band), m in moments.items():
+            on_band.setdefault(band, set()).update(m)
+        for (_, band), m in moments.items():
+            ids = sorted(on_band[band])
+            pairs = bands.setdefault(band, {"moments": 0, "best": Counter(), "overlap": Counter(), "floors": {}, "aps": {}}).setdefault("pairs", {})
+            for ia, x in enumerate(ids):
+                for y in ids[ia + 1:]:
+                    sx, sy = m.get(x, SITE_WALK_UNHEARD), m.get(y, SITE_WALK_UNHEARD)
+                    if max(sx, sy) < SITE_WALK_WEAK:
+                        continue
+                    pairs.setdefault(f"{x}|{y}", []).append(abs(sx - sy))
             b = bands.setdefault(band, {"moments": 0, "best": Counter(), "overlap": Counter(), "floors": {}, "aps": {}})
             heard = sorted(m.items(), key=lambda kv: -kv[1])
             top = heard[0][1]
@@ -3102,6 +3128,8 @@ def site_walks_publish():
         return v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
     for b in bands.values():
         b["best"], b["overlap"] = dict(b["best"]), dict(b["overlap"])
+        b["pairs"] = {k: {"spots": len(g), "close": sum(1 for x in g if x < SITE_WALK_APART), "median": round(median(g), 1), "least": round(min(g), 1)}
+                      for k, g in (b.get("pairs") or {}).items()}
         for fl in b["floors"].values():
             fl["best_median"] = round(median(fl.pop("best_signals")), 1)
         for a in b["aps"].values():
