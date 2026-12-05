@@ -704,6 +704,14 @@ def wifi_status_worker():
                 record["health_verdict"] = equipment_health_verdict(asset_uid)
 
             state["access_points"] = access_points
+            # Site walks right after a restart (owner, 5 Dec 2026): as soon as
+            # the access points are first read, not at the next client sample.
+            if not wifi_clients["walks_published"]:
+                wifi_clients["walks_published"] = time.time()
+                try:
+                    site_walks_publish()
+                except Exception as exc:
+                    print("Site walk summary error:", exc)
 
             state["wifi_last_update"] = time.time()
 
@@ -2866,7 +2874,7 @@ def wifi_clients_summary(d, now):
                 o = week.setdefault(mac, {}).setdefault(key, [0, 0.0])
                 o[0] += v[0]
                 o[1] += v[1]
-    pulled = {}
+    pulled, border = {}, {}
     for mac, keys in week.items():
         if mac in moving:
             continue
@@ -2874,6 +2882,13 @@ def wifi_clients_summary(d, now):
             mine = {k: v for k, v in keys.items() if k.endswith("|" + band) and v[0] >= 60}
             if len(mine) < 2:
                 continue
+            # Border clients (owner, 5 Dec 2026, D-1290): an hour or more on
+            # two APs in 7 days, heard within SITE_WALK_BORDER dB on both. It
+            # sits between them; no AP's power is set for it.
+            avg = {k: v[1] / v[0] for k, v in mine.items()}
+            for k in mine:
+                if any(abs(avg[k] - avg[o]) < SITE_WALK_BORDER for o in mine if o != k):
+                    border.setdefault(k, []).append(mac)
             on = max(mine, key=lambda k: mine[k][0])
             here = mine[on][1] / mine[on][0]
             k2, v2 = max(((k, v) for k, v in mine.items() if k != on), key=lambda kv: kv[1][1] / kv[1][0])
@@ -2890,7 +2905,7 @@ def wifi_clients_summary(d, now):
                      "down_best": round(best[(key, mac)], 1) if best.get((key, mac)) else None,
                      "moving": mac in moving}
                     for mac, o in macs.items() if o[0]]
-    return {"since": d.get("since"), "covered_hours": round(min(24, (now - (d.get("since") or now)) / 3600), 1), "radios": out, "pulled": pulled}
+    return {"since": d.get("since"), "covered_hours": round(min(24, (now - (d.get("since") or now)) / 3600), 1), "radios": out, "pulled": pulled, "border": border}
 
 
 # ------------------------------------------------------------
@@ -2911,6 +2926,7 @@ SITE_WALK_MAX_ROWS = 20000
 SITE_WALK_MAX_WALKS = 12
 SITE_WALK_MOMENT = 5
 SITE_WALK_STRONG = -67
+SITE_WALK_BORDER = 3   # dB: closer than this, a spot or client sits between two APs (D-1290)
 SITE_WALK_WEAK = -75
 SITE_WALK_BANDS = {"2.4GHz": "2g", "2.4 GHz": "2g", "5GHz": "5g", "5 GHz": "5g", "6GHz": "6g", "6 GHz": "6g"}
 site_walks = {"walks": None}
@@ -3040,13 +3056,30 @@ def site_walks_publish():
             fl["spots"] += 1
             fl[grade] += 1
             fl["best_signals"].append(top)
+            # A border spot (D-1290): the strongest leads the next by under
+            # SITE_WALK_BORDER dB. A client there sits between two APs; it is
+            # counted (border) but drives no verdict.
+            edge = len(heard) > 1 and top - heard[1][1] < SITE_WALK_BORDER
             for i, (ap, v) in enumerate(heard):
                 a = b["aps"].setdefault(ap, {"levels": {}})
                 for slot in (a, a["levels"].setdefault(level, {})):
-                    for k in ("heard", "best", "strong", "crowd", "weak_best", "strong_not_best"):
+                    for k in ("heard", "best", "strong", "crowd", "weak_best", "strong_not_best", "border"):
                         slot.setdefault(k, 0)
                     slot.setdefault("signals", []).append(v)
                     slot["heard"] += 1
+                    if i == 0:
+                        # Where it serves (D-1289), border spots too: its
+                        # signal, and its lead over the next of your APs
+                        # (none heard: alone).
+                        slot.setdefault("served", []).append(v)
+                        if len(heard) > 1:
+                            slot.setdefault("leads", []).append(v - heard[1][1])
+                        else:
+                            slot["alone"] = slot.get("alone", 0) + 1
+                    if edge and i < 2:
+                        slot["border"] += 1
+                    if edge:
+                        continue
                     if i == 0:
                         slot["best"] += 1
                         slot["weak_best"] += v < SITE_WALK_STRONG
@@ -3074,6 +3107,10 @@ def site_walks_publish():
         for a in b["aps"].values():
             for slot in [a] + list(a["levels"].values()):
                 slot["median"] = round(median(slot.pop("signals")), 1)
+                served, leads = slot.pop("served", []), slot.pop("leads", [])
+                slot["served_median"] = round(median(served), 1) if served else None
+                slot["lead_median"] = round(median(leads), 1) if leads else None
+                slot.setdefault("alone", 0)
     nb = {}
     for n in neighbours.values():
         s = n.pop("signals")

@@ -5926,40 +5926,28 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     function radioPulled(data, r) {
         return new Map((((data.wifi_clients || {}).pulled || {})[`${r.id}|${r.band}`] || []).map(x => [x.mac, x]));
     }
-    // Site walk results for one AP on one band (owner, 5 Dec 2026, D-1283,
-    // floors D-1284), from every walk (older ones too, D-1286); null under
-    // RADIO_WALK.moments spots. Counts are spots (scan moments):
+    // Site walk results for one AP on one band (owner, 5 Dec 2026, D-1283),
+    // from every walk (older ones too, D-1286); null under RADIO_WALK.moments
+    // spots. Judged by the AP's area, never its floor (D-1290): the spots
+    // where it is the strongest, on any floor. Counts are spots (scan
+    // moments), border spots left out (the strongest leads the next by under
+    // 3 dB: a client there sits between two APs, and no AP is set for it):
     //   strong      heard at -67 dBm or better    crowd   strong where 3+ of your APs were
     //   best        the strongest of your APs     weak_best   the strongest but under -67
-    //   strong_not_best   strong while another AP was stronger
-    // Floors: own = the AP's own floor (all floors while its floor is unknown),
-    // other = the other floors walked; serves = floors with no AP of their own
-    // where it is the strongest at 30% or more of the spots (never lowered).
-    // kind: crowd (strong in crowds, seldom the strongest: down), bleed
-    // (strong on other floors where an AP there is stronger: down), gap (the
-    // strongest on its own floor where even it is under -67: up), fine.
-    const RADIO_WALK = { moments: 10, min: 5, crowd: 0.5, servesLittle: 0.5, weakBest: 0.3, bleed: 0.5, serves: 0.3 };
+    // kind: crowd (strong in crowds, seldom the strongest: down), gap (the
+    // strongest where even it is under -67: up), fine.
+    const RADIO_WALK = { moments: 10, min: 5, crowd: 0.5, servesLittle: 0.5, weakBest: 0.3 };
     const WALK_LEVELS = [["B", "Basement"], ["1", "1st Floor (Ground)"], ["2", "2nd Floor"]];
     const walkLevelName = lv => (WALK_LEVELS.find(x => x[0] === lv) || [null, "Floor Not Set"])[1];
     function radioWalkJudge(data, band, id) {
-        const sw = data.site_walk || {}, b = (sw.bands || {})[band];
+        const b = ((data.site_walk || {}).bands || {})[band];
         if (!b || b.moments < RADIO_WALK.moments) return null;
         const a = (b.aps || {})[id];
         if (!a) return null;
-        const floors = sw.ap_floors || {}, mine = floors[id]?.level || null, levels = a.levels || {};
-        const hasAp = lv => Object.values(floors).some(f => f.level === lv);
-        const keys = ["heard", "best", "strong", "crowd", "weak_best", "strong_not_best"], zero = () => Object.fromEntries(keys.map(k => [k, 0]));
-        const own = !mine ? a : levels[mine] || zero();
-        const other = zero();
-        if (mine) Object.entries(levels).forEach(([lv, s]) => { if (lv !== mine) keys.forEach(k => { other[k] += s[k] || 0; }); });
-        const otherLevels = mine ? Object.keys(levels).filter(lv => lv !== mine && lv !== "?") : [];
-        const serves = mine ? Object.entries(levels).filter(([lv, s]) => lv !== mine && lv !== "?" && !hasAp(lv) && (b.floors?.[lv]?.spots || 0) > 0
-            && s.best / b.floors[lv].spots >= RADIO_WALK.serves).map(([lv]) => lv) : [];
         const W = RADIO_WALK;
-        const kind = !serves.length && a.strong >= W.min && a.crowd / a.strong >= W.crowd && a.best / a.strong < W.servesLittle ? "crowd"
-            : !serves.length && mine && other.strong >= W.min && other.strong_not_best / other.strong >= W.bleed ? "bleed"
-            : own.best >= W.min && own.weak_best / own.best >= W.weakBest ? "gap" : "fine";
-        return { kind, a, own, other, mine, otherLevels, serves };
+        const kind = a.strong >= W.min && a.crowd / a.strong >= W.crowd && a.best / a.strong < W.servesLittle ? "crowd"
+            : a.best >= W.min && a.weak_best / a.best >= W.weakBest ? "gap" : "fine";
+        return { kind, a };
     }
     // The strongest neighbour network a walk heard on a stretch of air.
     function radioNeighbourOn(data, band, air) {
@@ -6012,8 +6000,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             }
         }
         if ((wc.covered_hours ?? 0) < 24) return { act: "pending", text: `collecting a day of client signal and speeds (${wc.covered_hours ?? 0} of 24 hours so far)`, tone: "muted" };
-        const rows = radioClients(data, r).filter(c => c.minutes >= (c.moving ? 10 : 60));
-        if (!rows.length) return { act: "pending", text: "no clients in the last 24 hours: nothing to judge", tone: "muted" };
+        // Border clients (D-1290): on this AP and another for an hour or more
+        // in 7 days, heard within 3 dB on both. They sit between two APs;
+        // the power isn't set for them (chasing them throws off the rest).
+        const borderMacs = new Set(((wc.border || {})[`${r.id}|${r.band}`]) || []);
+        const all = radioClients(data, r).filter(c => c.minutes >= (c.moving ? 10 : 60));
+        const rows = all.filter(c => !borderMacs.has(c.mac)), borders = all.length - rows.length;
+        if (!rows.length) return { act: "pending", text: all.length ? `only border clients (between this AP and another) in the last 24 hours: nothing to judge` : "no clients in the last 24 hours: nothing to judge", tone: "muted" };
         const now = Number(r.power), [lo, hi] = RADIO_PWR_RANGE[r.band] || [6, 25], floor = Math.max(lo, RADIO_PWR_FLOOR[r.band] || lo);
         if (!Number.isFinite(now)) return { act: "keep", text: "its power isn't reported", tone: "muted" };
         const mid = radioMiddle(data, r.band) ?? now, E = RADIO_EDGE;
@@ -6034,7 +6027,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         // client has margin.
         const estimated = RADIO_CLIENT_TX[r.band] != null;
         const room = pw => estimated ? rows.every(c => { const h = radioHears(c, r.band, pw); return h == null || h >= RADIO_HEARS_MIN; }) : margin;
-        const edge = rows[0], about = `${rows.length} client${rows.length === 1 ? "" : "s"} in 24 hours, weakest ${edge.name} at ${dbm(edge.rssi)} dBm${edge.snr != null ? `, SNR ${Math.round(edge.snr)}` : ""}`;
+        const edge = rows[0], about = `${rows.length} client${rows.length === 1 ? "" : "s"} in 24 hours, weakest ${edge.name} at ${dbm(edge.rssi)} dBm${edge.snr != null ? `, SNR ${Math.round(edge.snr)}` : ""}${borders ? `; ${borders} border client${borders === 1 ? "" : "s"} left out` : ""}`;
         const roomText = estimated ? `every fixed client should still hear it at −70 dBm or better (${about})` : `Its clients have margin (${about})`;
         if (slow.length && up > now)
             return { act: "up", target: up, text: `the AP's speed to ${names(slow)} runs under 40% of its best here while the AP hears ${slow.length === 1 ? "it" : "them"} well: the AP is too quiet for ${slow.length === 1 ? "it" : "them"}. ${up} dBm, then judge again`, tone: "warn" };
@@ -6061,14 +6054,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const gap = pairs.filter(p => p.verdict === "gap" && (!Number.isFinite(p.power) || now <= p.power));
         if (gap.length && up > now)
             return { act: "up", target: up, text: `clients leave it and join ${gap.map(p => p.name).join(", ")} (or the other way) under −72 dBm on both sides (${gap[0].roams} roams in 7 days, typical ${dbm(gap[0].left)} to ${dbm(gap[0].joined)} dBm): a gap between them, and it is the quieter. ${up} dBm, then judge again`, tone: "warn" };
-        // Site walk evidence (D-1283, floors D-1284), 2.4 and 5 GHz.
+        // Site walk evidence (D-1283; by area, not floor, D-1290), 2.4 and 5 GHz.
         const wj = r.band !== "6g" ? radioWalkJudge(data, r.band, r.id) : null;
         if (wj?.kind === "crowd" && room(down) && down < now)
             return { act: "down", target: down, text: `on your site walks it was heard at −67 dBm or better at ${wj.a.strong} spots, ${wj.a.crowd} of them where 3 or more of your APs were that strong, and it was the strongest at only ${wj.a.best}: it adds overlap more than coverage. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
-        if (wj?.kind === "bleed" && room(down) && down < now)
-            return { act: "down", target: down, text: `on your site walks it reaches ${wj.otherLevels.map(walkLevelName).join(" and ")} at −67 dBm or better at ${wj.other.strong} spots, ${wj.other.strong_not_best} of them where an AP there is stronger: it spills onto a floor that has its own coverage. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
         if (wj?.kind === "gap" && up > now)
-            return { act: "up", target: up, text: `on your site walks it was the strongest of your APs at ${wj.own.best} spots${wj.mine ? ` on its own floor (${walkLevelName(wj.mine)})` : ""}, and at ${wj.own.weak_best} of them under −67 dBm: a coverage gap it should fill. ${up} dBm, then judge again`, tone: "warn" };
+            return { act: "up", target: up, text: `on your site walks it was the strongest of your APs at ${wj.a.best} spots (any floor, border spots left out), and at ${wj.a.weak_best} of them under −67 dBm: a gap in its own area. ${up} dBm, then judge again`, tone: "warn" };
         const toTop = tied ? Math.max(floor, now - E.step, top) : down;   // 2.4 GHz: back to 3 dB under its 5 GHz
         if (now > top && room(toTop) && toTop < now)
             return { act: "down", target: toTop, text: six
@@ -6265,12 +6256,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     const j = radioWalkJudge(data, b, id);
                     const v = !j ? ["Too few spots", "muted"]
                         : j.kind === "crowd" ? ["Adds overlap: can come down", "warn"]
-                        : j.kind === "bleed" ? [`Spills onto ${j.otherLevels.map(walkLevelName).join(", ")}: can come down`, "warn"]
-                        : j.kind === "gap" ? ["Gap on its floor: can go up", "warn"]
-                        : j.serves.length ? [`Serves ${j.serves.map(walkLevelName).join(", ")} (no AP there)`, "muted"] : ["Fine", "muted"];
-                    const tip = [`Spots heard: ${a.heard}`, `Strongest at: ${a.best}`, `Strong at: ${a.strong}`, `Crowded: ${a.crowd}`,
-                        `Other floors strong at: ${j && j.mine ? j.other.strong : "--"}`, `Weak when strongest: ${j ? j.own.weak_best : a.weak_best}`].join(" · ");
-                    return `<td data-sort="${a.median}" data-tip="${F.esc(tip)}">${dB(a.median)} dBm · <span class="${v[1]}">${F.esc(v[0])}</span></td>`; }).join("");
+                        : j.kind === "gap" ? ["Gap in its area: can go up", "warn"] : ["Fine", "muted"];
+                    const tip = [`Strongest at: ${a.best} spots, ${a.border || 0} border spots more (under 3 dB ahead or behind)`, `Alone there (no other AP heard): ${a.alone || 0}`,
+                        `Heard at: ${a.heard} spots (median ${dB(a.median)} dBm)`, `Strong at: ${a.strong}`, `Crowded: ${a.crowd}`, `Weak when strongest: ${a.weak_best}`].join(" · ");
+                    // Where it serves (D-1289): its signal and lead where it is the strongest.
+                    const served = a.served_median == null ? `<span class="muted">Never the strongest</span>`
+                        : `${dB(a.served_median)} dBm · ${a.lead_median == null ? "alone" : `${Math.round(a.lead_median)} dB ahead`}`;
+                    return `<td data-sort="${a.served_median ?? -999}" data-tip="${F.esc(tip)}">${served}<div class="small ${v[1]}">${F.esc(v[0])}</div></td>`; }).join("");
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(id)}">${F.esc(names[id] || id)}</a></td>
                     <td>${levelPick("sw-ap-floor", id, fl?.how === "set" ? fl.level : "", fl?.how === "walks" ? `${walkLevelName(fl.level)} (from walks)` : "Not Set")}</td>${cells}</tr>`; }).join("");
             const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2><span class="small muted">made with NetLens · one walk per floor, every band at once</span></div>
@@ -6279,8 +6271,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <div class="small muted">A band is marked older once any AP on it changes channel or power after the walk (hover for what changed). Older walks keep counting: a power change is allowed for (that AP's readings move by the change); after channel moves, neighbouring networks still count but your APs' overlap is as it was. Walk that floor again now and then. A house without a basement or a 2nd floor just leaves that row empty.</div>
                 ${coverRows ? `<h3 class="rr-band-title">Coverage</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Floor</th><th class="num">Spots</th><th class="num">Best −67 or Better</th><th class="num">−67 to −75</th><th class="num">Under −75</th><th class="num">Typical Best (dBm)</th><th class="num">3+ APs Strong (Band)</th></tr></thead><tbody>${coverRows}</tbody></table></div>
                     <div class="small muted">Spots: scan moments (5 seconds) on every walk, older ones too (power changes allowed for). Best: the strongest of your APs at each spot, as the phone heard it. 3+ APs Strong: spots on that band, all floors, where 3 or more of your APs were −67 or better at once (too much overlap).</div>` : ""}
-                ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor</th>${bandsWalked.map(b => `<th>${F.esc(F.band(b))}</th>`).join("")}</tr></thead><tbody>${apRows}</tbody></table></div>
-                    <div class="small muted">Its Floor: each AP is on one floor; set it, or it is read from the walks (where the AP is heard strongest) once two floors are walked. Each band shows the AP's typical signal and its verdict; hover for the counts. Strong: −67 or better. Crowded: strong where 3 or more APs were. Other Floors Strong At: strong on a floor other than its own. Weak When Strongest: on its own floor, the strongest but under −67. An AP that is the strongest on a floor with no AP of its own serves that floor and is never lowered. The verdicts feed the 2.4 and 5 GHz power advice below; 6 GHz keeps its own rule. Neighbouring networks heard on the walks (not shown) steer the channel plan below.</div>` : ""}
+                ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="small muted">Per band, this table shows both the median signal strength for the clients that the AP is serving and the difference in median signal strength from the next strongest AP.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor<div class="small muted">set it, or from the walks</div></th>${bandsWalked.map(b => `<th>${F.esc(F.band(b))}<div class="small muted">Signal · lead over next AP</div></th>`).join("")}</tr></thead><tbody>${apRows}</tbody></table></div>
+                    <div class="small muted">Serving: the spots where it is the strongest of your APs, on any floor (signal decides which AP serves a spot, not distance or floor). Signal: its median there. Lead: how far ahead of your next-strongest AP (alone: no other AP heard). Under it, the verdict; hover for the counts. Spots where the strongest leads by under 3 dB are border spots: a client there sits between two APs, so they drive no verdict. Its Floor is a label only. The verdicts feed the 2.4 and 5 GHz power advice below; 6 GHz keeps its own rule. Neighbouring networks heard on the walks (not shown) steer the channel plan below.</div>` : ""}
 </section>`;
             // AP Pairs (owner, 5 Dec 2026, D-1280): where neighbouring APs'
             // coverage meets on this band, from the signal at each roam, 7 days.
