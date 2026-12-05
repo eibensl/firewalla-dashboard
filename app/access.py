@@ -216,7 +216,7 @@ def access_target_list_side(rule):
     return None
 
 
-access_list_parsed = {}   # id of a list's lines -> (the lines, their entries)
+access_list_parsed = {}   # id of a list's lines -> (the lines, their entries, where each address or network line is)
 
 
 def access_list_entries(rule):
@@ -224,20 +224,33 @@ def access_list_entries(rule):
     [{"net": address or network (None for a domain), "protocol", "ports":
     [(low, high)] or None for every port}], or None while the list isn't
     known (no MSP data yet)."""
+    kept = access_list_kept(rule)
+    return kept and kept[1]
+
+
+def access_list_kept(rule):
+    """A target-list rule's lines as access_list_read keeps them, or None
+    while the list isn't known."""
     listed = access_target_list_side(rule)
     # Show Me How tries out lists that don't exist yet (sim_targets).
     tl = ({"targets": rule["sim_targets"]} if rule.get("sim_targets") is not None
           else msp["lists"].get(str((rule.get(listed) or {}).get("id"))))
-    if tl is None:
-        return None
     # A list's lines are read once and kept for as long as that list is in
     # use (20 Nov 2026): this is asked for every rule on every pair, and an
     # Access Test of two groups read the same addresses thousands of times.
-    kept = access_list_parsed.get(id(tl["targets"]))
-    if kept and kept[0] is tl["targets"]:
-        return kept[1]
-    entries = []
-    for text in tl["targets"]:
+    return None if tl is None else access_list_read(tl["targets"])
+
+
+def access_list_read(targets):
+    """A list's lines as entries, with where to look for one address:
+    {(IP version, prefix length): {the network's leading bits: [places in
+    the entries]}}, a single address being a network of one. Asked once
+    per list and kept (access_list_parsed)."""
+    kept = access_list_parsed.get(id(targets))
+    if kept and kept[0] is targets:
+        return kept
+    entries, where = [], {}
+    for text in targets:
         address, _, ports = str(text).partition(",")
         protocol, _, numbers = ports.partition(":")
         try:
@@ -249,12 +262,40 @@ def access_list_entries(rule):
             low, _, high = part.partition("-")
             if low.strip().isdigit():
                 ranges.append((int(low), int(high) if high.strip().isdigit() else int(low)))
+        if net is not None:
+            lead = int(net.network_address) >> (net.max_prefixlen - net.prefixlen)
+            where.setdefault((net.version, net.prefixlen), {}).setdefault(lead, []).append(len(entries))
         entries.append({"net": net, "protocol": protocol.strip().lower() or None, "ports": ranges or None,
                         "text": str(text)})
     if len(access_list_parsed) > 500:
         access_list_parsed.clear()
-    access_list_parsed[id(tl["targets"])] = (tl["targets"], entries)
-    return entries
+    access_list_parsed[id(targets)] = kept = (targets, entries, where)
+    return kept
+
+
+def access_list_near(rule, side):
+    """The entries of a target-list rule that can hold this device's
+    address, in the list's order: the address and network lines one of its
+    addresses falls in; None while the list isn't known. The
+    same answer as trying every line (access_entry_covers still decides),
+    without walking a long list of other addresses for every pair (5 Dec
+    2026: the two Second Opinion Hostile lists, 2,099 public addresses on
+    All Devices rules, made every reach check over 100 times slower: Can
+    Talk To took 5 minutes, an Access Test 74 s)."""
+    kept = access_list_kept(rule)
+    if kept is None:
+        return None
+    _, entries, where = kept
+    places = set()
+    for ip in side.get("ips") or [side.get("ip")]:
+        try:
+            address = ipaddress.ip_address(ip) if ip else None
+        except ValueError:
+            continue   # access_entry_covers says what an unreadable address means
+        for (version, prefix), leads in where.items() if address else ():
+            if version == address.version:
+                places.update(leads.get(int(address) >> (address.max_prefixlen - prefix), ()))
+    return [entries[i] for i in sorted(places)]
 
 
 def access_entry_covers(entry, side, port):
@@ -289,7 +330,6 @@ def access_target_list_match(rule, a, b, port=None):
     (and the port, when the entry names ports)."""
     listed = access_target_list_side(rule)
     named = rule.get("applies_on" if listed == "matching" else "matching")
-    entries = access_list_entries(rule)
     # applies_on is the starting side for an outbound rule.
     starter_is_named = listed == "matching"
     direction = rule.get("direction") or "bidirection"
@@ -302,9 +342,10 @@ def access_target_list_match(rule, a, b, port=None):
     for named_side, listed_side in ways:
         if not access_covers(named, named_side):
             continue
-        if entries is None:
+        near = access_list_near(rule, listed_side)
+        if near is None:
             answer = "maybe"
-        elif any(access_entry_covers(e, listed_side, port) for e in entries):
+        elif any(access_entry_covers(e, listed_side, port) for e in near):
             return "yes"
     return answer
 
@@ -315,7 +356,7 @@ def access_list_ports(rule, side):
     none. Every line for the device counts (4 Dec 2026: only the first was
     named, so "TCP 80, 443, 9100" hid the printer's UDP line)."""
     said = []
-    for e in access_list_entries(rule) or []:
+    for e in access_list_near(rule, side) or []:
         if access_entry_covers(e, side, None):
             if not e["ports"]:
                 return ""
