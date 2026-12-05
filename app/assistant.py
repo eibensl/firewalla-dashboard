@@ -38,7 +38,7 @@ from access import (
     access_also_on_counts, access_sides, api_access_check, recent_changes,
 )
 from policy import (
-    policy_data, policy_decided_rows, policy_lock, policy_review_result, policy_state_load,
+    policy_data, policy_decided_rows, policy_review_result, policy_state_load,
 )
 from connections import (
     details_load, details_lock, need_answer_text, need_clean, need_facts, need_message, need_store_assessment,
@@ -47,7 +47,7 @@ from blockpatterns import bp_cleared, bp_facts, bp_item
 from portforwards import pf_facts, pf_item
 from routes import route_facts, route_item
 from traffic import (
-    OUTBOUND_STATE_FILE, alarm_lock, alarms_page_build, api_alarms_page, api_internet_page,
+    OUTBOUND_STATE_FILE, alarms_page_kept, api_alarms_page, api_internet_page,
     api_outbound, dest_asn, dest_classify, device_activity_detail, outbound_base,
     outbound_data, site_test_load, site_test_lock, site_test_results, traffic_bytes,
     traffic_companions_of, traffic_device_name, traffic_loaded_by, traffic_rule_name,
@@ -313,8 +313,7 @@ def claude_policy_facts(ref):
     def decided_before(macs):
         """Decisions already made for any of these devices (Decided, owner
         19 Nov 2026): what, how and why, so an answer can build on them."""
-        with policy_lock:
-            st = policy_state_load()
+        st = policy_state_load()
         return [{"connection": f"{r['src']['name']} -> {r['dst']['name']} ({r['port']})", "decision": r["decision"],
                  "when": stamp(r["at"]), "why_lines": [x.get("text") for x in ((r.get("why") or {}).get("lines") or [])][:3],
                  "done_in_firewalla": (r.get("done") or {}).get("lines") or None,
@@ -454,8 +453,7 @@ The owner's choices (only pick one of those in "choices"):
 - act_in_app: something should change in the Firewalla app (say exactly what: block a destination, check the device, etc.).""" + claude_reply_format()
 
 def claude_alarm_facts(ref):
-    with alarm_lock:
-        page = alarms_page_build()
+    page = alarms_page_kept()
     row = next((r for r in page["alarms"] if r["aid"] == ref), None)
     if not row:
         return None
@@ -743,8 +741,7 @@ def claude_batch_candidates(st, now):
             return True   # found again after it was answered
         return bool(basis and a.get("basis") and basis >= 2 * a["basis"])
 
-    with alarm_lock:
-        alarms = alarms_page_build(now)["alarms"]
+    alarms = alarms_page_kept()["alarms"]
     for r in sorted(alarms, key=lambda r: -(r.get("ts") or 0)):
         if (r.get("ts") or 0) >= now - CLAUDE_BATCH_ALARM_DAYS * 86400 and r.get("state") not in ("muted", "selftest") and want(f"alarm:{r['aid']}"):
             (first if r.get("severity") in ("critical", "high") else rest).append((f"alarm:{r['aid']}", None, r.get("ts") or 0))
@@ -1462,8 +1459,7 @@ def question_item(kind, ref):
     if kind == "policy":
         # A connection you decided is on Decisions & Silences now: Go to Item
         # goes there and opens its row (owner, 5 Dec 2026, D-1304).
-        with policy_lock:
-            st = policy_state_load()
+        st = policy_state_load()
         row = next((r for r in policy_decided_rows(policy_data(), st) if str(ref) in r["refs"]), None)
         if row:
             return f"{row['src']['name']} → {row['dst']['name']}, {row['port']}, {row['decision']}", F_target("decided", focus=row["key"])
@@ -1543,8 +1539,7 @@ def question_items_cleared(threads):
         try:
             if kind == "alarm":
                 if alarms is None:
-                    with alarm_lock:
-                        alarms = {str(r["aid"]): r for r in alarms_page_build()["alarms"]}
+                    alarms = {str(r["aid"]): r for r in alarms_page_kept()["alarms"]}
                 row = alarms.get(str(ref))
                 cleared = bool(row) and not row.get("flag") and ("Acknowledged" if row.get("acked") else "Muted" if row.get("state") == "muted"
                                                                  else "Archived" if row.get("state") == "archived" else "Needs No Review")
@@ -1848,8 +1843,7 @@ def questions_worker():
                     kind, ref = t["item_kind"], t["item_ref"]
                     if kind == "alarm":
                         if alarm_ids is None:
-                            with alarm_lock:
-                                alarm_ids = {r["aid"] for r in alarms_page_build()["alarms"]}
+                            alarm_ids = {r["aid"] for r in alarms_page_kept()["alarms"]}
                         gone = ref not in alarm_ids
                     elif kind == "traffic" and ref.startswith("a") and ref.count("|") == 2:
                         # A Device Activity lasts as long as its flow records.
@@ -2614,8 +2608,7 @@ def policy_digest_line(now=None):
     data = policy_data()
     waiting = [c.get("first_seen") for c in data["triage"]] + [r.get("decided_at") or r.get("since") for r in data["review"]]
     oldest = max((int((now - t) // 86400) for t in waiting if t), default=0)
-    with policy_lock:
-        settled = sum(1 for x in policy_state_load()["settled"] if now - x["at"] < 86400)
+    settled = sum(1 for x in policy_state_load()["settled"] if now - x["at"] < 86400)
     n = data["counts"]
     line = (f"Policy: {n['triage']} new connection{'s' if n['triage'] != 1 else ''}, {n.get('review_items', 0)} in Review"
             + (f", {n['action'] + n['confirm']} pending" if n.get("action", 0) + n.get("confirm", 0) else "")

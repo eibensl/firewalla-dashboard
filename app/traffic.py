@@ -2093,15 +2093,22 @@ ALARMS_PAGE_KEEP_SECONDS = 20
 alarms_page_cache = {"at": 0, "page": None}
 
 
-@app.get("/api/alarms-page")
-def api_alarms_page():
-    # Built at most every 20 seconds (and again after any action on it): the
-    # page asks every few seconds while Claude is answering, and each build
-    # went through up to 2,500 alarms and a year of daily traffic.
+def alarms_page_kept():
+    """The Alarms page as last built: built at most every 20 seconds (and
+    again after any action on it). Everyone who wants the alarms' levels and
+    states reads this (5 Dec 2026: Questions, Claude's facts and the nightly
+    tidy each built their own, up to 2,500 alarms and a year of daily
+    traffic, on every load of the Questions page). Read only: the page asks
+    for a copy."""
     with alarm_lock:
         if not alarms_page_cache["page"] or time.time() - alarms_page_cache["at"] > ALARMS_PAGE_KEEP_SECONDS:
             alarms_page_cache.update(page=alarms_page_build(), at=time.time())
-        page = dict(alarms_page_cache["page"])
+        return alarms_page_cache["page"]
+
+
+@app.get("/api/alarms-page")
+def api_alarms_page():
+    page = dict(alarms_page_kept())
     with claude_lock:
         page["claude"] = claude_public(claude_load(), "alarm")
     return page
@@ -2118,7 +2125,7 @@ def api_alarms_act(payload: dict = Body(default={})):
     fields = Fields(payload)
     aids = fields.strings("aids", 500, 100)
     with alarm_lock:
-        alarms_page_cache["at"] = 0   # the page is built again after this
+        alarms_page_cache["at"] = 0   # whatever happens below, the kept page is no longer right
         st = alarm_state_load()
         now = time.time()
         by_aid = {str(a.get("aid")): a for a in msp.get("alarms") or []}
@@ -2153,7 +2160,8 @@ def api_alarms_act(payload: dict = Body(default={})):
             st["dismissed"] = {aid: d for aid, d in st["dismissed"].items() if aid in by_aid or (d.get("at") or now) >= gone_before}
         st["pinned"] = {}
         alarm_state_save(st)
-        return {"ok": True, "page": alarms_page_build(now)}
+        alarms_page_cache.update(page=alarms_page_build(now), at=time.time())
+        return {"ok": True, "page": alarms_page_cache["page"]}
 
 
 def rule_target_entry(text, by_ip):

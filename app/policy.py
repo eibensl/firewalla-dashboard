@@ -670,6 +670,11 @@ def policy_remove(st, key, now):
     open items; only traffic after now brings it back, as new."""
     st["removed"][key] = now
     st["decisions"].pop(key, None)
+    # Its random-port copies go with it (5 Dec 2026): the pair's other
+    # direction was decided only because this one was (D-1265).
+    for copy in [k for k, d in st["decisions"].items() if d.get("kind") == "random_pair" and d.get("from") == key]:
+        st["removed"][copy] = now
+        del st["decisions"][copy]
     for item_key in [k for k in st["items"] if k == key or k.startswith(f"v|{key}|")]:
         del st["items"][item_key]
 
@@ -917,6 +922,16 @@ def policy_build(now=None):
         dirty = True
 
     decisions = st["decisions"]
+    # A random-ports copy (D-1265) lasts as long as the decision it was copied
+    # from (5 Dec 2026: Undo took back only the row asked, and the next build
+    # decided it again from its own copy, with no Undo left). Without that
+    # decision, or with it changed, the copy goes back to New Connections.
+    for key, d in list(decisions.items()):
+        source = decisions.get(d.get("from")) if d.get("kind") == "random_pair" else None
+        if d.get("kind") == "random_pair" and not (source and source.get("kind") != "random_pair" and source.get("status") == "decided"
+                                                   and source.get("intent") == d.get("intent")):
+            del decisions[key]
+            dirty = True
     # A row's Allow / Block and the Claude refs it
     # carries go with the connection: once it is off the page (no traffic
     # left in the recorder) they were kept for ever. Internet rows aren't in
@@ -1067,7 +1082,7 @@ def policy_build(now=None):
         # your rules for this one say the opposite (then it is a real choice).
         siblings = policy_random_siblings(key)
         if not decision and siblings:
-            sib = next((k for k in siblings if (decisions.get(k) or {}).get("status") == "decided"), None)
+            sib = next((k for k in siblings if (decisions.get(k) or {}).get("status") == "decided" and decisions[k].get("kind") != "random_pair"), None)
             if sib and not rules_match("block" if decisions[sib]["intent"] == "allow" else "allow", seen_rules):
                 decision = decisions[key] = {"intent": decisions[sib]["intent"], "at": now, "label": label(c), "kind": "random_pair",
                                              "status": "decided", "from": sib}
@@ -2111,7 +2126,7 @@ def blocked_pattern_rows():
             "src": {"mac": srcs[0]["mac"] if len(srcs) == 1 else "", "name": ", ".join(s["name"] for s in srcs[:3]) + (f" +{len(srcs) - 3}" if len(srcs) > 3 else "") or "--"},
             "dst": {"mac": "", "name": (", ".join(dests[:2]) + (f" +{len(dests) - 2}" if len(dests) > 2 else "")) or "--"},
             "port": p.get("port") or "--", "intent": "pattern", "decision": "Acknowledged" if p["status"] == "watching" else "Dismissed",
-            "status": p["status"], "title": p.get("title"), "kind_word": p.get("kind_word"), "covers": p.get("covers"), "hint": p.get("hint"),
+            "status": p["status"], "title": p.get("title"), "kind_word": p.get("kind_word"), "covers_text": p.get("covers"), "hint": p.get("hint"),
             "history": p.get("history") or [], "flows": p.get("tries") or 0, "last_seen": p.get("last_seen"),
             "covers": [{"scope": "client", "id": m} for m in dict.fromkeys([x["mac"] for x in srcs] + targets.get(p["id"], []))],
             "first_seen": p.get("first_seen")})
@@ -3286,8 +3301,11 @@ def api_policy_page():
     with claude_lock:
         claude = claude_public(claude_load(), "policy")
     data = policy_data()
-    with policy_lock:
-        monitor = dict(policy_monitor(policy_state_load()))
+    # Read without policy_lock (5 Dec 2026): the lock is held for a whole
+    # build, so the page waited 4 to 64 seconds for one small setting, and a
+    # Silence that "leaves at once" (D-1278) waited with it. The state file
+    # is swapped in whole (policy_state_save), so a read is always complete.
+    monitor = dict(policy_monitor(policy_state_load()))
     monitor.pop("listed", None)
     return {**{k: data.get(k) for k in ("loading", "updated_at", "recording_since", "counts", "page", "rule_pids", "left_out", "internet_error")},
             "claude": claude, "monitor": monitor}
@@ -3394,8 +3412,7 @@ def api_decided_page():
     with claude_lock:
         claude = claude_public(claude_load(), "policy")
     data = policy_data()
-    with policy_lock:
-        st = policy_state_load()
+    st = policy_state_load()   # no lock to read: see api_policy_page
     # One table (owner, 4 Dec 2026, D-1266): your decisions and your silences.
     # Quieted Patterns from Violations too (D-1268): their one list is here now.
     # And the Alarm Mutes from Alarms (D-1269).

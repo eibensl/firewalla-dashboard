@@ -2676,11 +2676,18 @@ def wifi_roams_note(stations, now):
     def median(v):
         v = sorted(v)
         return v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
+    # Only the roams since the later of the two radios' last power change
+    # (5 Dec 2026: seven days of roams from before a change said "overlap"
+    # again after it, so the same radio was lowered 3 dB a day down to the
+    # floor: the fault of D-1005, by another road).
     signal = {}
     for x in log:
         if len(x) > 7 and x[4] is not None and x[5] is not None and x[6] and x[6] == x[7]:
             k = "|".join(sorted((x[1], x[2])))
-            b = signal.setdefault(k, {}).setdefault(x[6], {"left": [], "joined": [], "from": Counter()})
+            changed = max(wifi_power_changed(f"{x[1]}|{x[6]}") or 0, wifi_power_changed(f"{x[2]}|{x[6]}") or 0)
+            if x[0] < changed:
+                continue
+            b = signal.setdefault(k, {}).setdefault(x[6], {"left": [], "joined": [], "from": Counter(), "since": changed or None})
             b["left"].append(x[4])
             b["joined"].append(x[5])
             b["from"][x[1]] += 1
@@ -2695,7 +2702,7 @@ def wifi_roams_note(stations, now):
             verdict = ("few" if n < WIFI_ROAM_SIGNAL_MIN else "overlap" if left >= WIFI_ROAM_HEAVY and joined >= WIFI_ROAM_HEAVY
                        else "gap" if left < WIFI_ROAM_GAP_DBM and joined < WIFI_ROAM_GAP_DBM else "normal")
             p["bands"][band] = {"roams": n, "left": round(left, 1), "joined": round(joined, 1), "hung": hung, "verdict": verdict,
-                                "from": dict(b["from"])}
+                                "from": dict(b["from"]), "since": b["since"]}
     for p in pairs.values():
         p["weight"] = p["roams"] + p["fixed"]
         p["flippers"] = [{"mac": m, "name": names.get(m) or m, "roams": n} for m, n in p.pop("clients").most_common(3) if n >= WIFI_FLIP_MIN]
@@ -2920,6 +2927,19 @@ def wifi_clients_summary(d, now):
                 o = week.setdefault(mac, {}).setdefault(key, [0, 0.0])
                 o[0] += v[0]
                 o[1] += v[1]
+    def pulled_by(mine):
+        """{radio: [minutes, signal sum]} of one client on one band -> (the
+        radio that holds it, the figures), or None when no radio pulls it."""
+        if len(mine) < 2:
+            return None
+        on = max(mine, key=lambda k: mine[k][0])
+        here = mine[on][1] / mine[on][0]
+        k2, v2 = max(((k, v) for k, v in mine.items() if k != on), key=lambda kv: kv[1][1] / kv[1][0])
+        better = v2[1] / v2[0]
+        if better - here >= 6 and mine[on][0] >= 2 * v2[0]:
+            return on, {"rssi": round(here, 1), "minutes": mine[on][0], "better": k2.split("|")[0], "better_rssi": round(better, 1), "better_minutes": v2[0]}
+        return None
+
     pulled, border = {}, {}
     for mac, keys in week.items():
         if mac in moving:
@@ -2935,13 +2955,25 @@ def wifi_clients_summary(d, now):
             for k in mine:
                 if any(abs(avg[k] - avg[o]) < SITE_WALK_BORDER for o in mine if o != k):
                     border.setdefault(k, []).append(mac)
-            on = max(mine, key=lambda k: mine[k][0])
-            here = mine[on][1] / mine[on][0]
-            k2, v2 = max(((k, v) for k, v in mine.items() if k != on), key=lambda kv: kv[1][1] / kv[1][0])
-            better = v2[1] / v2[0]
-            if better - here >= 6 and mine[on][0] >= 2 * v2[0]:
-                pulled.setdefault(on, []).append({"mac": mac, "rssi": round(here, 1), "minutes": mine[on][0],
-                                                  "better": k2.split("|")[0], "better_rssi": round(better, 1), "better_minutes": v2[0]})
+            found = pulled_by(mine)
+            # The radio holding it changed power since: judged on the whole
+            # hours after that only (5 Dec 2026). How the AP hears a client
+            # doesn't move with the AP's power, so the days before the change
+            # said "pulled" again after it and the radio went down 3 dB a day.
+            changed = wifi_power_changed(found[0]) if found else None
+            if changed:
+                start = (int(changed // 3600) + 1) * 3600
+                after = {}
+                for h, macs in d["hours"].items():
+                    for key, v in (macs.get(mac) or {}).items() if int(h) >= start else ():
+                        if key.endswith("|" + band):
+                            o = after.setdefault(key, [0, 0.0])
+                            o[0] += v[0]
+                            o[1] += v[1]
+                again = pulled_by({k: v for k, v in after.items() if v[0] >= 60})
+                found = (again[0], {**again[1], "since": start}) if again and again[0] == found[0] else None
+            if found:
+                pulled.setdefault(found[0], []).append({"mac": mac, **found[1]})
     out = {}
     for key, macs in radios.items():
         out[key] = [{"mac": mac, "minutes": o[0], "rssi": round(o[1] / o[0], 1), "weakest": o[2],

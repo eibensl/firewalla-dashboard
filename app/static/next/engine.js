@@ -272,6 +272,7 @@
             if (c.viewShown === view && c.dataset.viewHtml !== undefined) {
                 const next = document.createElement("template");
                 next.innerHTML = linkRules(html);
+                matchRowOrder(c, next.content);
                 morphChildren(c, next.content);
             } else c.innerHTML = linkRules(html);
             c.viewShown = view;
@@ -417,6 +418,28 @@
         const over = (pointerAt && e.target.closest?.("table, .table")) || null;
         if (overTable && overTable !== over) sortAll();
         overTable = over;
+    }
+    // A redraw is patched in place by place. The page draws its rows in its
+    // own order; a table you sorted (or one held under the pointer) shows them
+    // in another. So before the patch, the new rows are put in the order on
+    // screen: each row is then patched with itself (5 Dec 2026: every redraw
+    // turned every row into another row and moved them all back, and an
+    // opened fold-out, typed text or a dropdown's choice stayed with the
+    // place, not the row). New rows go last; applySort then puts them right.
+    function matchRowOrder(from, to) {
+        const shown = [...from.querySelectorAll("table, .table")], drawn = [...to.querySelectorAll("table, .table")];
+        if (shown.length !== drawn.length) return;
+        const idsOf = parts => { const seen = {}; return rowGroups(parts).map(g => { const id = rowId(parts, g); seen[id] = (seen[id] || 0) + 1; return [`${id}#${seen[id]}`, g]; }); };
+        shown.forEach((table, t) => {
+            if (table.dataset.nosort !== undefined) return;
+            const was = sortParts(table), now = sortParts(drawn[t]);
+            if (!was || !now || was.heads.length !== now.heads.length) return;
+            if (!(tableSorts[sortKeyOf(table, was)] || []).length && !held(table)) return;   // shown in the page's own order
+            const place = new Map(idsOf(was).map(([id], i) => [id, i]));
+            const ranked = idsOf(now).map(([id, g], n) => ({ g, n, p: place.has(id) ? place.get(id) : place.size + n })).sort((a, b) => a.p - b.p);
+            if (ranked.every((r, i) => r.n === i)) return;
+            ranked.forEach(r => r.g.forEach(row => now.body.appendChild(row)));
+        });
     }
     function applySort(table, now) {
         if (table.dataset.nosort !== undefined) return;

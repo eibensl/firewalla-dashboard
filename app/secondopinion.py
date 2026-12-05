@@ -188,12 +188,35 @@ def so_token_forget():
 # Reading a block list, and matching against it
 # ------------------------------------------------------------------
 
+# A PAGE ADDRESS IS NOT A SITE (5 Dec 2026). OpenPhish lists pages
+# ("https://host/path"). Only the host can be matched against traffic, so a
+# page on docs.google.com made every visit to Google Docs a hit, and Block
+# sent docs.google.com and *.docs.google.com to All Devices. Now: the host of
+# a page address is kept as that one name ("=host": names under it don't
+# match, and the Seen list gets no "*.host" line), and a page on one of these
+# shared hosts, or on a name under them, is left out. A short list, not a
+# complete one: a hit on any other shared host still asks you first.
+SO_SHARED_HOSTS = frozenset("""
+google.com googleapis.com googleusercontent.com withgoogle.com youtube.com microsoft.com office.com live.com
+microsoftonline.com onedrive.com 1drv.ms dropbox.com dropboxusercontent.com box.com wetransfer.com mediafire.com
+github.com githubusercontent.com gitlab.com bitbucket.org apple.com icloud.com amazon.com facebook.com fb.com
+instagram.com whatsapp.com twitter.com x.com t.co linkedin.com reddit.com discord.com discordapp.com t.me telegram.org
+canva.com notion.so adobe.com archive.org ipfs.io bit.ly tinyurl.com is.gd cutt.ly rebrand.ly linktr.ee qrco.de
+""".split())
+
+
+def so_shared_host(name):
+    parts = str(name).split(".")
+    return any(".".join(parts[i:]) in SO_SHARED_HOSTS for i in range(len(parts) - 1))
+
+
 def so_parse(lines):
     """Any common block-list layout -> (networks, names). Understood: one
     address, range or name a line; a hosts file ("0.0.0.0 name"); an ad-block
     filter ("||name^"); a wildcard ("*.name"); a page address (its site);
     "address<tab>count". Comment lines and your own networks' kind of
-    addresses (private, loopback) are left out."""
+    addresses (private, loopback) are left out. The host of a page address
+    comes back as "=host" (see SO_SHARED_HOSTS)."""
     nets, names = set(), set()
     for line in lines:
         text = line.strip()
@@ -205,16 +228,18 @@ def so_parse(lines):
         token = fields[0]
         if token in ("0.0.0.0", "127.0.0.1", "::", "::1") and len(fields) > 1 and fields[1]:
             token = fields[1]
+        page = False
         if "://" in token:
-            token = urlparse(token).hostname or ""
+            address = urlparse(token)
+            token, page = address.hostname or "", bool((address.path or "").strip("/") or address.query)
         token = token.lower().lstrip("*").strip(".")
         if not token:
             continue
         try:
             net = ipaddress.ip_network(token, strict=False)
         except ValueError:
-            if SO_NAME.match(token):
-                names.add(token)
+            if SO_NAME.match(token) and not (page and so_shared_host(token)):
+                names.add("=" + token if page else token)
             continue
         if not (net.is_private or net.is_loopback or net.is_multicast or net.is_unspecified or net.is_link_local or net.is_reserved):
             nets.add(net)
@@ -224,8 +249,9 @@ def so_parse(lines):
 def so_build(parsed):
     """{key: (networks, names)} -> what a destination is matched against:
     networks by version and prefix length ({whole network as a number: which
-    sources}), names ({name: which sources})."""
-    table = {"nets": {4: {}, 6: {}}, "names": {}}
+    sources}), names ({name: which sources}: a site and everything under
+    it), exact (the same for the host of a page address: that name only)."""
+    table = {"nets": {4: {}, 6: {}}, "names": {}, "exact": {}}
     for key, (nets, names) in parsed.items():
         bit = so_bit(key)
         for net in nets:
@@ -233,7 +259,8 @@ def so_build(parsed):
             number = int(net.network_address)
             by_prefix[number] = by_prefix.get(number, 0) | bit
         for name in names:
-            table["names"][name] = table["names"].get(name, 0) | bit
+            where, name = (table["exact"], name[1:]) if name.startswith("=") else (table["names"], name)
+            where[name] = where.get(name, 0) | bit
     return table
 
 
@@ -258,15 +285,18 @@ def so_match_ip(table, text):
 
 
 def so_match_name(table, text):
-    """A site name, or a site it is under ("a.b.evil.com" under "evil.com")
-    -> (which sources, the name listed) or (0, None)."""
-    parts = str(text or "").lower().strip(".").split(".")
+    """A site name, or a site it is under ("a.b.evil.com" under "evil.com"),
+    or the host of a listed page -> (which sources, the name listed) or
+    (0, None)."""
+    whole = str(text or "").lower().strip(".")
+    parts = whole.split(".")
     for i in range(len(parts) - 1):
         name = ".".join(parts[i:])
         found = table["names"].get(name)
         if found:
-            return found, name
-    return 0, None
+            return found | (table["exact"].get(whole, 0) if i == 0 else 0), name
+    found = table["exact"].get(whole) if len(parts) > 1 else None
+    return (found, whole) if found else (0, None)
 
 
 def so_keys(mask):
@@ -362,7 +392,7 @@ def so_load_sets(settings):
     hostile = so_hostile_lines({k: v for k, v in parsed.items() if k in SO_SOURCES and SO_SOURCES[k][3] == "ip"}, settings)
     table = so_build(parsed)
     so_sets.update(match=table, counts=counts, loaded_at=time.time(), hostile=hostile,
-                   hostile_match=so_build({"hostile": so_parse(hostile)}), names_n=len(table["names"]),
+                   hostile_match=so_build({"hostile": so_parse(hostile)}), names_n=len(table["names"].keys() | table["exact"].keys()),
                    addresses=sum(len(d) for version in (4, 6) for d in table["nets"][version].values()))
 
 
@@ -421,9 +451,12 @@ def so_matches(rows, table):
 
 def so_scan(full=False):
     """Look at the traffic since the last look; add to the hits; publish.
-    full: the last 7 days again, for a source just added: hits it finds are
-    new ones, and a hit already kept only learns who names it (its hours
-    were counted before)."""
+    full: the last 7 days again, for a source just added or a download that
+    brought new lines (5 Dec 2026: a threat list names an address after it
+    misbehaved, so a connection that morning to an address listed that
+    afternoon was never matched: only the last hour or two were read). Hits
+    it finds are new ones, and a hit already kept only learns who names it
+    (its hours were counted before)."""
     if not internet_traffic_stats.get("ready") or so_sets["match"] is None:
         return
     now = time.time()
@@ -445,6 +478,8 @@ def so_scan(full=False):
                                          "clients": {}, "names": [], "ports": [], "directions": []}
                 found_now.add(hid)
             hit["entry"], hit["sources"] = line, so_keys(mask)
+            # Named only by a page on it: this name alone is blocked, not what is under it.
+            hit["page_only"] = kind == "name" and line not in so_sets["match"]["names"]
             # Dismissed, and a source that didn't name it then names it now: back to To Decide.
             fresh = [k for k in hit["sources"] if k not in (hit.get("dismissed_sources") or [])]
             if hit["state"] == "dismissed" and fresh:
@@ -526,7 +561,7 @@ def so_seen_lines(st):
         if hit.get("elsewhere") or not (hit["state"] in ("queued", "blocked") or (hit["state"] == "new" and hit.get("was_listed"))) or now - (hit.get("listed_at") or hit["found_at"]) > SO_KEEP_DAYS * 86400:
             continue
         if hit["kind"] == "name":
-            out += [hit["target"], "*." + hit["target"]]
+            out += [hit["target"]] if hit.get("page_only") else [hit["target"], "*." + hit["target"]]
         elif ":" not in hit["target"] and not (so_sets["hostile_match"] and so_match_ip(so_sets["hostile_match"], hit["target"])[0]):
             out.append(hit["target"])
     return out
@@ -768,7 +803,7 @@ def second_opinion_worker():
             with so_lock:
                 st = so_load()
             changed = so_refresh(st["settings"])
-            so_scan()
+            so_scan(full=changed)
             # Automatic, with the token kept on Settings: the lists upload by
             # themselves, once a day after the sources came in, and within
             # minutes of an Add to Pending Upload. A new target list is never
@@ -811,7 +846,7 @@ def api_second_opinion_page():
                      "clients": clients, "n": sum(c["n"] for c in clients), "first_seen": h["first_seen"], "last_seen": h["last_seen"], "found_at": h["found_at"],
                      "state": "dismissed" if h["state"] == "acked" else h["state"], "state_at": h["state_at"], "names": h["names"], "ports": h["ports"], "directions": h["directions"],
                      "back": ({"dismissed_at": h["back"]["dismissed_at"], "sources": [names.get(k, k) for k in h["back"]["sources"]]} if h.get("back") else None),
-                     "was_listed": h.get("was_listed"), "elsewhere": h.get("elsewhere"),
+                     "was_listed": h.get("was_listed"), "elsewhere": h.get("elsewhere"), "page_only": bool(h.get("page_only")),
                      "up_front": bool(h["kind"] == "ip" and so_sets["hostile_match"] and so_match_ip(so_sets["hostile_match"], h["target"])[0])})
     sources = []
     for key, source in all_sources.items():
@@ -933,8 +968,7 @@ def api_second_opinion_refresh():
     def run():
         with so_lock:
             st = so_load()
-        so_refresh(st["settings"], force=True)
-        so_scan()
+        so_scan(full=so_refresh(st["settings"], force=True))
     threading.Thread(target=run, daemon=True).start()
     return {"ok": True}
 

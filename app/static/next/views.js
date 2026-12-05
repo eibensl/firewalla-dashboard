@@ -1913,7 +1913,7 @@
         const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
         return `<div class="dc-details">
             ${line("Pattern", `${F.esc(r.kind_word || "")}: ${F.esc(r.title || "")} · ${F.go("open it on Blocked Traffic Patterns →", F.target("blockedpatterns", { pick: r.key }))}`)}
-            ${line("Covers", F.esc(r.covers || ""))}
+            ${line("Covers", F.esc(r.covers_text || ""))}
             ${line("Tries", `${F.count(r.flows || 0)} · first ${F.dateTime(r.first_seen)} · last ${F.dateTime(r.last_seen)}`)}
             ${line("History", (r.history || []).slice().reverse().map(h => `${F.dateTime(h.at)}: ${F.esc(h.text)}`).join("<br>"))}
             ${dcConvo("blockpattern", r.key, "Reason:")}
@@ -3624,7 +3624,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
                 : h.was_listed ? `<div class="small warn" data-tip="Firewalla allowed it again after it went on your list: the list or its Block rule may be gone or switched off">Was on your MSP list (sent ${F.dateTime(h.was_listed)})</div>` : "";
             const newSources = h => new Set(h.back?.sources || []);
             const hitRow = h => `<tr>
-                <td><b>${F.esc(h.target)}</b>${h.entry && h.entry !== h.target ? `<div class="small muted">in ${F.esc(h.entry)}</div>` : ""}${h.names.length ? `<div class="small muted">${h.names.map(F.esc).join(", ")}</div>` : ""}${why(h)}</td>
+                <td><b>${F.esc(h.target)}</b>${h.entry && h.entry !== h.target ? `<div class="small muted">in ${F.esc(h.entry)}</div>` : ""}${h.names.length ? `<div class="small muted">${h.names.map(F.esc).join(", ")}</div>` : ""}${h.page_only ? `<div class="small muted">a page on this site is listed, not the whole site: Block covers this one name</div>` : ""}${why(h)}</td>
                 <td>${h.kind === "ip" ? "Address" : "Site"}</td>
                 <td data-sort="${h.sources.length}">${h.sources.map(x => newSources(h).has(x) ? `<b class="warn">${F.esc(x)} (new)</b>` : F.esc(x)).join("<br>")}${h.up_front ? `<div class="small muted" data-tip="Enough sources agree on it: it is in the Hostile list">in the Hostile list</div>` : ""}${h.elsewhere ? `<div class="small muted">on your list ${F.esc(h.elsewhere)}</div>` : ""}</td>
                 <td data-sort="${h.clients.length}">${h.clients.slice(0, 4).map(client).join("<br>")}${h.clients.length > 4 ? `<div class="small muted">and ${h.clients.length - 4} more</div>` : ""}</td>
@@ -4834,16 +4834,21 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
     }
     const RG_ACT = { block: "bad", allow: "good", qos: "info", address: "info" };
     const rgFetched = new Map();   // url -> {at, data}: a page's own fetches, asked again after 30 s
+    // One request per address at a time, given up after 90 s (5 Dec 2026: a
+    // slow answer was asked for again every 15 s; six unanswered requests
+    // are all Chrome allows one site, so the whole dashboard then waited).
+    const rgAsking = new Set();
     function rgFetch(url) {
         const hit = rgFetched.get(url);
-        if (hit && (hit.data || Date.now() - hit.at < 15000) && Date.now() - hit.at < 30000) return hit.data;
+        if (rgAsking.has(url) || (hit && (hit.data || Date.now() - hit.at < 15000) && Date.now() - hit.at < 30000)) return hit?.data || null;
         rgFetched.set(url, { at: Date.now(), data: hit?.data || null });
-        fetch(url, { cache: "no-store" }).then(r => r.json()).then(data => {
+        rgAsking.add(url);
+        fetch(url, { cache: "no-store", signal: AbortSignal.timeout(90000) }).then(r => r.json()).then(data => {
             const same = hit?.data && JSON.stringify(hit.data) === JSON.stringify(data);
             rgFetched.set(url, { at: Date.now(), data });
             // Redraw only when something changed (owner, 20 Nov 2026: the page flashed every 30 s).
             if (!same) window.FirewallaDashboard?.refresh?.();
-        }).catch(() => { /* shown as still working */ });
+        }).catch(() => { /* shown as still working */ }).finally(() => rgAsking.delete(url));
         return hit?.data || null;
     }
     // Show Me How's Every Pair is worked out once per pick, not again every
@@ -6146,15 +6151,15 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const pulled = [...radioPulled(data, r).values()];
         if (pulled.length && margin && room(down) && down < now) {
             const x = pulled[0], who = names(pulled.map(c => ({ name: (rows.find(y => y.mac === c.mac) || {}).name || (data.devices || []).find(d => String(d.mac || "").toUpperCase() === c.mac)?.name || c.mac })));
-            return { act: "down", target: down, text: `it holds ${who} although ${apName(x.better)} hears ${pulled.length === 1 ? "it" : "the first"} ${Math.round(x.better_rssi - x.rssi)} dB better (${dbm(x.better_rssi)} against ${dbm(x.rssi)} dBm over 7 days): this AP draws clients from its neighbours. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
+            return { act: "down", target: down, text: `it holds ${who} although ${apName(x.better)} hears ${pulled.length === 1 ? "it" : "the first"} ${Math.round(x.better_rssi - x.rssi)} dB better (${dbm(x.better_rssi)} against ${dbm(x.rssi)} dBm ${x.since ? "since its power last changed" : "over 7 days"}): this AP draws clients from its neighbours. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
         }
         const pairs = radioPairs(data, r).filter(p => p.verdict !== "few");
         const heavy = pairs.filter(p => p.verdict === "overlap" && (!Number.isFinite(p.power) || now >= p.power));
         if (heavy.length && room(down) && down < now)
-            return { act: "down", target: down, text: `clients roam between it and ${heavy.map(p => p.name).join(", ")} at ${dbm(Math.min(heavy[0].left, heavy[0].joined))} dBm or stronger on both sides (${heavy[0].roams} roams in 7 days): their cells overlap heavily and it is the louder. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
+            return { act: "down", target: down, text: `clients roam between it and ${heavy.map(p => p.name).join(", ")} at ${dbm(Math.min(heavy[0].left, heavy[0].joined))} dBm or stronger on both sides (${heavy[0].roams} roams ${heavy[0].since ? "since the last power change of the two" : "in 7 days"}): their cells overlap heavily and it is the louder. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
         const gap = pairs.filter(p => p.verdict === "gap" && (!Number.isFinite(p.power) || now <= p.power));
         if (gap.length && up > now)
-            return { act: "up", target: up, text: `clients leave it and join ${gap.map(p => p.name).join(", ")} (or the other way) under −72 dBm on both sides (${gap[0].roams} roams in 7 days, typical ${dbm(gap[0].left)} to ${dbm(gap[0].joined)} dBm): a gap between them, and it is the quieter. ${up} dBm, then judge again`, tone: "warn" };
+            return { act: "up", target: up, text: `clients leave it and join ${gap.map(p => p.name).join(", ")} (or the other way) under −72 dBm on both sides (${gap[0].roams} roams ${gap[0].since ? "since the last power change of the two" : "in 7 days"}, typical ${dbm(gap[0].left)} to ${dbm(gap[0].joined)} dBm): a gap between them, and it is the quieter. ${up} dBm, then judge again`, tone: "warn" };
         // Site walk evidence (D-1283; by area, not floor, D-1290), 2.4 and 5 GHz.
         const wj = r.band !== "6g" ? radioWalkJudge(data, r.band, r.id) : null;
         if (wj?.kind === "crowd" && room(down) && down < now)
@@ -6240,7 +6245,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const macs = new Set([...keys.flatMap(k => data.wifi_clients.radios[k].map(c => c.mac)),
                     ...Object.entries(data.wifi_stations || {}).filter(([, st]) => st.band === b).map(([m]) => String(m).toUpperCase())]);
                 const mine = radios.filter(r => r.band === b);
-                return mine.length && mine.every(r => Number(r.busy ?? 0) < 10) ? macs.size : null; };
+                // (An AP with no busy reading is not "under 10%": 5 Dec 2026, it counted as 0.)
+                return mine.length && mine.every(r => r.busy != null && Number(r.busy) < 10) ? macs.size : null; };
             ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null) return;
                 plans[b] = plans[b].map(p => p.follows ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });

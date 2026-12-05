@@ -897,6 +897,11 @@ def groups_reach():
     only one. A device is good (every member of the group talks to it both
     ways), bad (none does, either way) or warn; a group likewise from its
     devices, and one no member can reach is left out. Kept 2 minutes."""
+    # While another request works it out, the last answer is given at once
+    # (5 Dec 2026: every request waited in line, each holding a request
+    # thread, and the Groups page asked again every 15 seconds).
+    if groups_reach_cache["data"] and groups_reach_lock.locked():
+        return groups_reach_cache["data"]
     with groups_reach_lock:
         if groups_reach_cache["data"] and time.time() - groups_reach_cache["at"] < GROUPS_REACH_SECONDS:
             return groups_reach_cache["data"]
@@ -1357,6 +1362,70 @@ def open_unused_directions(r, on, other, used, cut, sides):
     return out
 
 
+def open_unused_one_way_lines(way, sides):
+    """The target-list lines Make It One Way writes: each answering client's
+    address with the ports used. A port used that isn't a number (random
+    ports) can't be a list line, so the lines then carry no port: every port,
+    that way only (5 Dec 2026: such a way got a line for its numbered ports
+    alone, and its random-port traffic would have been cut while the last
+    step said it stays). -> (lines, the clients with no reserved address,
+    every port?)"""
+    by_proto, every_port = {}, not way["ports"]
+    for label in way["ports"]:
+        proto, _, port = str(label).partition(" ")
+        if proto.lower() in ("tcp", "udp") and re.fullmatch(r"\d+(-\d+)?", port):
+            by_proto.setdefault(proto.lower(), set()).add(port)
+        else:
+            every_port = True
+    lines, unreserved = [], []
+    for mac in way["answerers"]:
+        s = sides.get(mac)
+        if not s:
+            continue
+        reserved = howto_reserved(mac)
+        if not reserved:
+            unreserved.append(s["name"])
+        for ip in dict.fromkeys(reserved or [ip for ip in (s.get("ips") or [s.get("ip")]) if ip]):
+            if every_port:
+                lines.append(ip)
+            else:
+                for proto, ports in sorted(by_proto.items()):
+                    lines.append(f"{ip},{proto}:{','.join(sorted(ports, key=lambda p: int(p.split('-')[0])))}")
+    return lines, unreserved, every_port
+
+
+def open_unused_one_way_holds(r, used_way, way, sides, groups):
+    """True when Make It One Way leaves every client that reaches the other
+    side today still reaching it, by the dashboard's own checker with the
+    entry gone and the new list rule in (5 Dec 2026: a group member on the
+    answering side's own network went from allowed to blocked, because a list
+    allow doesn't open VqLAN or Isolation on one network; the router never
+    sees that traffic, so the row read One Way Used)."""
+    start_obj = (r.get("applies_on") if used_way == 0 else r.get("matching")) or {}
+    if start_obj.get("kind") == "device":
+        grp = (sides.get(str(start_obj.get("id") or "").upper()) or {}).get("groups") or []
+        if grp:
+            start_obj = {"kind": "group", "id": grp[0]}
+    lines = open_unused_one_way_lines(way, sides)[0]
+    today = access_local_rules()
+    after = [x for x in today if str(x.get("pid")) != str(r.get("pid"))] + [
+        {"pid": "one-way", "action": "allow", "type": "category", "direction": "outbound", "applies_on": start_obj,
+         "matching": {"kind": "target_list", "id": "one-way"}, "sim_targets": lines}]
+    ports = []
+    for label in way["ports"]:
+        proto, _, port = str(label).partition(" ")
+        if proto.lower() in ("tcp", "udp"):
+            ports.append((proto.lower(), int(port.split("-")[0]) if port[:1].isdigit() else "high"))
+    for a in way["starters"]:
+        for b in way["answerers"]:
+            if a == b or a not in sides or b not in sides:
+                continue
+            for port in ports or [None]:
+                if check_local_access(sides[a], sides[b], groups, today, port=port)["verdict"] == "allowed"                         and check_local_access(sides[a], sides[b], groups, after, port=port)["verdict"] != "allowed":
+                    return False
+    return True
+
+
 def open_unused_one_way_steps(row, sides):
     """Make It One Way (D-1204): an Allowed Devices entry used only one way
     becomes an allow on the ports used, that way only. Groups can't be a
@@ -1374,24 +1443,7 @@ def open_unused_one_way_steps(row, sides):
         if grp:
             g = (access_sides()[1].get(grp[0]) or {}).get("name") or "its group"
             on_name, on_note = g, f" ({start_name} is in {g}, and a client in a group can't be picked on its own: this opens it for all of {g})"
-    by_proto = {}
-    for label in way["ports"]:
-        proto, _, port = str(label).partition(" ")
-        if proto.lower() in ("tcp", "udp") and port[:1].isdigit():
-            by_proto.setdefault(proto.lower(), set()).add(port)
-    lines, unreserved = [], []
-    for mac in way["answerers"]:
-        s = sides.get(mac)
-        if not s:
-            continue
-        reserved = howto_reserved(mac)
-        if not reserved:
-            unreserved.append(s["name"])
-        for ip in dict.fromkeys(reserved or [ip for ip in (s.get("ips") or [s.get("ip")]) if ip]):
-            for proto, ports in sorted(by_proto.items()):
-                lines.append(f"{ip},{proto}:{','.join(sorted(ports, key=lambda p: int(p.split('-')[0])))}")
-            if not by_proto:
-                lines.append(ip)
+    lines, unreserved, every_port = open_unused_one_way_lines(way, sides)
     # The starting side's own list on an allow rule, if it has one: one its
     # own rules use, whatever it is called (D-1237).
     prefix = howto_group_list_prefix(on_name)
@@ -1408,14 +1460,14 @@ def open_unused_one_way_steps(row, sides):
             nm = (msp["lists"].get(str(lst.get("id"))) or {}).get("name") or lst.get("name") or ""
             own = (nm, x.get("pid"), access_rule_text(x))
             break
-    ports_words = ", ".join(way["ports"]) or "the ports used"
+    ports_words = "every port (it uses random ports, which a list line can't name)" if every_port and way["ports"] else ", ".join(way["ports"]) or "the ports used"
     steps = []
     if own:
         steps.append(f"MSP › Target Lists › \"{own[0]}\" (rule #{own[1]} {own[2]} uses it): add these lines: {' · '.join(lines)} › Save & Apply")
     else:
         list_name = howto_fit([howto_short_name(on_name), howto_short_name(way["to"])], joiner=" to ", prefix=prefix)
         steps.append(f"MSP › Target Lists › Create Target List: List Name \"{list_name}\", Category Private, Targets: {' · '.join(lines)} › Save & Apply")
-        steps.append(f"MSP › Rules › Create Rule: Name \"{howto_list_rule_name(on_name, list_name)}\", Action Allow, Matching Target List \"{list_name}\", On {on_name}{on_note}, Schedule Always › Create")
+        steps.append(f"MSP › Rules › Create Rule: Name \"{howto_list_rule_name(on_name, list_name)}\", Action Allow, Matching Target List \"{list_name}\", On {on_name}{on_note}, Direction Outbound only (it appears once Matching is set), Schedule Always › Create")
     if unreserved:
         steps.append(f"Give {', '.join(unreserved)} a reserved address first (Firewalla app › Devices › the device › Reserved IP), so the list's lines stay right")
     # Whose Allowed Devices list holds the entry, from the rule's own words
@@ -1423,8 +1475,8 @@ def open_unused_one_way_steps(row, sides):
     holder, _, entry = row["rule"].partition(":")
     holder, entry = holder.replace("Allowed Devices of ", "").strip(), entry.strip() or row["allowed"].split("↔")[-1].strip()
     steps.append(f"Firewalla app › {holder} › Allowed Devices › press and hold {entry} › Delete (MSP: {holder} › Allowed Devices, untick {entry} › Save)")
-    steps.append(f"{start_name} then still reaches {way['to']} on {ports_words}; {way['to']} can no longer start connections to {start_name}, "
-                 f"and every other port between them is closed (VqLAN and Isolation keep them apart again)")
+    steps.append(f"{start_name} then still reaches {way['to']} on {ports_words}; {way['to']} can no longer start connections to {start_name}"
+                 + ("" if every_port and way["ports"] else ", and every other port between them is closed") + " (VqLAN and Isolation keep them apart again)")
     undo = ["Add the entry back to Allowed Devices", "Take the lines added above off the list (or delete the list and its rule if it was made for this)"]
     return steps, undo
 
@@ -1464,15 +1516,24 @@ def open_unused_grants(r):
         return "any port, both ways", None
     if access_target_list_side(r):
         entries = access_list_entries(r) or []
+        # A list with your own addresses and web sites (an Own Allow List with
+        # NAS or printer lines) is judged here on its own-address lines only
+        # (5 Dec 2026: one site line made the whole rule "any port", so it
+        # would read Partly Used with "limit it to TCP 443", or Unused with
+        # "delete it", sites and all).
+        sites = open_unused_site_lines(r)
+        if sites:
+            entries = [e for e in entries if e["net"] is not None and e["net"].is_private]
+        also = f" · plus {sites} site line{'s' if sites != 1 else ''}, not judged here" if sites else ""
         labels = set()
         for e in entries:
             if not e["ports"] or not e["protocol"]:
-                return "any port (its target list)", None
+                return "any port (its target list)" + also, None
             for low, high in e["ports"]:
                 labels.add(f"{e['protocol'].upper()} {low}" if low == high else f"{e['protocol'].upper()} {low}-{high}")
         if not labels:
-            return "the ports in its target list", None
-        return ", ".join(sorted(labels)), (labels if all("-" not in x for x in labels) else None)
+            return "the ports in its target list" + also, None
+        return ", ".join(sorted(labels)) + also, (labels if all("-" not in x for x in labels) else None)
     if r.get("remote_port"):   # a rule limited to ports (22 Nov 2026)
         proto = str(r.get("protocol") or "tcp").upper()
         labels = {f"{proto} {p.strip()}" for p in str(r["remote_port"]).split(",") if p.strip()}
@@ -1480,6 +1541,15 @@ def open_unused_grants(r):
     if r.get("type") == "dns" or (r.get("matching") or {}).get("kind") == "domain":
         return f"{r.get('target') or 'the site'}, any port", None
     return "any port", None
+
+
+def open_unused_site_lines(r):
+    """How many lines of a Local rule's target list are not your own
+    addresses (web sites, public addresses): 0 for a list of only your own
+    addresses, a list of only sites (an Internet rule) and any other rule."""
+    entries = (access_list_entries(r) or []) if access_target_list_side(r) else []
+    own = sum(1 for e in entries if e["net"] is not None and e["net"].is_private)
+    return len(entries) - own if own else 0
 
 
 # NARROW IT CHOICES (owner, 23 Nov 2026, D-920): before a Partly Used or
@@ -1544,12 +1614,17 @@ def open_unused_rows(now=None):
         # 30 days means used, on the port of its last hit. Which clients use it
         # isn't known then, so no client rows for it.
         by_router = False
-        if not recent and (r.get("last_hit_ts") or 0) >= cut:
+        grants, exact = open_unused_grants(r)
+        sites = open_unused_site_lines(r) if local else 0
+        # (A list that also holds sites: the router's last hit may be a site's,
+        # so it counts only on a port the own-address lines grant.)
+        hit_port = str((r.get("last_hit") or {}).get("port") or "")
+        hit_label = local_port_label(str((r.get("last_hit") or {}).get("protocol") or ""), hit_port, (r.get("last_hit") or {}).get("dst_mac"))[1] if hit_port else ""
+        if not recent and (r.get("last_hit_ts") or 0) >= cut and not (sites and exact and hit_label not in exact):
             hit = r.get("last_hit") or {}
             recent = [local_port_label(str(hit.get("protocol") or ""), str(hit.get("port")), hit.get("dst_mac"))[1] if hit.get("port") else "any port"]
             used = {**used, "last": max(used["last"] or 0, r["last_hit_ts"])}
             by_router = True
-        grants, exact = open_unused_grants(r)
         sig = str(r.get("updated_at") or r.get("created_at") or "")
         text = access_rule_text(r)
         where = (r.get("applies_on") or {}).get("label") or "--"
@@ -1574,7 +1649,8 @@ def open_unused_rows(now=None):
             dirs = open_unused_directions(r, on, other, used, cut, sides)
             if not by_router and recent:
                 ways = [i for i, w in enumerate(dirs) if w["ports"]]
-                if len(ways) == 1:
+                # (Offered only where it cuts nothing that works today.)
+                if len(ways) == 1 and open_unused_one_way_holds(r, ways[0], dirs[ways[0]], sides, groups):
                     state_, used_way = "One Way Used", ways[0]
         # A rule younger than 30 days isn't judged yet (D-1204, owner 29 Nov
         # 2026: two Allowed Devices entries made that day read Unused, Never).
@@ -1586,7 +1662,7 @@ def open_unused_rows(now=None):
             ports_rows.append({"id": f"r|{pid}", "pid": pid, "kind": kind, "rule": text, "where": where, "allowed": allowed,
                                "grants": grants, "used": recent, "unused": unused if exact else (["every other port"] if recent else ["all"]), "state": state_, "last": used["last"] or None,
                                "since": since, "sig": sig, "ap_allow": r.get("purpose") == "ap_allow", "dirs": dirs, "used_way": used_way,
-                               "made": made or None, "judge_at": judge_at,
+                               "made": made or None, "judge_at": judge_at, "sites": sites,
                                # The two sides by name, each shown with its members or lines on hover (D-1205).
                                "sides": [[(r.get("applies_on") or {}).get("name") or "all clients", (r.get("applies_on") or {}).get("kind") or ""],
                                          [target, match.get("kind") or ""]],
@@ -1697,6 +1773,15 @@ def open_unused_steps(row, sides):
     if row.get("ap_allow"):
         return ([f"Firewalla app › {row['rule'].split(':')[0].replace('Allowed Devices of ', '')} › Allowed Devices › press and hold the entry › Delete",
                  "Only these clients lose this access: VqLAN and Isolation keep them apart again"], ["Add the entry back to Allowed Devices"])
+    if row.get("sites"):
+        # Its list also holds web sites: only its own-address lines change.
+        lst, n = row["sides"][1][0], row["sites"]
+        stay = f"its {n} site line{'s' if n != 1 else ''} and rule #{pid} stay as they are"
+        if row["state"] == "Partly Used" and row["used"]:
+            return ([f"MSP › Target Lists › \"{lst}\": on the lines with your own addresses keep only {', '.join(row['used'])} ({stay})",
+                     "Traffic to those addresses on other ports is then decided by your other rules"], [f"Put the lines back on \"{lst}\""])
+        return ([f"MSP › Target Lists › \"{lst}\": take out the lines with your own addresses ({stay})",
+                 "Traffic to those addresses is then decided by your other rules"], [f"Put the lines back on \"{lst}\""])
     if row["state"] == "Partly Used" and row["used"]:
         return ([f"MSP › Rules › #{pid} {row['rule']}: limit it to {', '.join(row['used'])} (a target list with only those ports, or a port on the rule)",
                  "Traffic on its other ports is then decided by your other rules"], [f"Put rule #{pid} back to any port"])
@@ -1802,6 +1887,10 @@ def open_unused_narrow_steps(row, grid, names, keep, drop, everyone):
     who = ", ".join(names)
     shared = (lst or {}).get("shared") or []
     warn = [f"Your target list \"{lst['name']}\" is also used by {', '.join(shared)}: editing the list changes that rule too, so copy the list instead"] if lst and shared else []
+    if everyone and not keep and row.get("sites") and lst:
+        n = row["sites"]
+        return ([f"MSP › Target Lists › \"{lst['name']}\": take out the lines with your own addresses (its {n} site line{'s' if n != 1 else ''} and rule #{pid} stay as they are)",
+                 *warn, "Traffic to those addresses is then decided by your other rules"], [f"Put the lines back on \"{lst['name']}\""])
     if everyone and not keep:
         return ([f"MSP › Rules › #{pid} {rule}: delete it (or pause it first to try)", "What it allowed is then decided by your other rules"],
                 [f"Create rule #{pid} again, or unpause it"])
@@ -2205,7 +2294,11 @@ def howto_asked_probes(port, suffix, want=None, rules=()):
         for r in rules:
             if r.get("disabled") is True:
                 continue
-            named += howto_rule_ports(r)
+            # Every port the list names: those outside the range are dropped just
+            # below, before the count is cut (5 Dec 2026: a list's first 12
+            # were taken first, so a 13th inside the range was never tried and
+            # a Block on the range read done while the list opened it).
+            named += howto_rule_ports(r, most=None)
             own = re.fullmatch(r"(\d{1,5})(?:-(\d{1,5}))?", str(r.get("remote_port") or "").strip())
             if own:
                 for p in [str(r["protocol"]).lower()] if str(r.get("protocol") or "").lower() in ("tcp", "udp") else ["tcp", "udp"]:
@@ -2224,9 +2317,10 @@ def howto_asked_probes(port, suffix, want=None, rules=()):
     return out or [port]
 
 
-def howto_rule_ports(rule):
+def howto_rule_ports(rule, most=HOWTO_PROBES_MAX):
     """The ports a rule's target list names: [(protocol, number)], both ends
-    of each range, TCP and UDP when a line names no protocol."""
+    of each range, TCP and UDP when a line names no protocol; the first
+    `most` of them (None: all)."""
     out = []
     for e in (access_list_entries(rule) or []) if access_target_list_side(rule) else []:
         for low, high in e.get("ports") or []:
@@ -2234,7 +2328,7 @@ def howto_rule_ports(rule):
                 for n in dict.fromkeys((low, high)):
                     if (proto, n) not in out:
                         out.append((proto, n))
-    return out[:HOWTO_PROBES_MAX]
+    return out[:most]
 
 
 def howto_addresses(side):
@@ -5027,8 +5121,7 @@ def recent_changes(macs=(), group_ids=(), days=CHANGE_DAYS, now=None):
     touches = lambda ms, gs: bool(macs & set(ms)) or bool(gids & set(gs))
     when = lambda t: datetime.fromtimestamp(t).strftime("%d %b %H:%M")
     out = []
-    with policy_lock:
-        st = policy_state_load()
+    st = policy_state_load()
     for key, d in st["decisions"].items():
         if (d.get("at") or 0) < since or key.count("|") != 2:
             continue
