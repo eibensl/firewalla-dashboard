@@ -2812,7 +2812,16 @@ def wifi_clients_note(stations, now):
         gear = {str(m).upper() for m in state.get("access_points") or {}}
         hour = str(int(now // 3600 * 3600))
         bucket = d["hours"].setdefault(hour, {})
-        sampled = set()
+        # Every radio's power period (owner, 5 Dec 2026, D-1300), clients or
+        # not: when each power started and ended, and its minutes.
+        for ap_id, a in (state.get("access_points") or {}).items():
+            for band_, r in (a.get("radios_live") or {}).items():
+                pw = safe_number((r or {}).get("tx_power"))
+                if pw is None:
+                    continue
+                at = d.setdefault("by_power", {}).setdefault(f"{ap_id}|{band_}", {}).setdefault(f"{pw:g}", {"since": round(now), "last": round(now), "samples": 0, "clients": {}})
+                at["samples"] += 1
+                at["last"] = round(now)
         for mac, st in stations.items():
             mac = str(mac).upper()
             ap, band, rssi, snr = st.get("ap_id"), st.get("band"), safe_number(st.get("rssi")), safe_number(st.get("snr"))
@@ -2842,10 +2851,6 @@ def wifi_clients_note(stations, now):
             if pw is not None:
                 rk = f"{ap}|{band}"
                 at = d.setdefault("by_power", {}).setdefault(rk, {}).setdefault(f"{pw:g}", {"since": round(now), "last": round(now), "samples": 0, "clients": {}})
-                if rk not in sampled:
-                    sampled.add(rk)
-                    at["samples"] += 1
-                    at["last"] = round(now)
                 cl = at["clients"].setdefault(mac, [0, 0.0, 0.0, 0, 0, 0.0])
                 cl[0] += 1
                 cl[1] += rssi
