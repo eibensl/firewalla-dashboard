@@ -5820,7 +5820,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // follows: APs on Backhaul Mode Automatic (D-997): on 6 GHz they follow a
     // neighbouring AP's channel, so none of their own holds; left out of the
     // placing, each told to set Wired Only first.
-    function radioPlan(band, radios, weight, plan = RADIO_PLAN[band], follows = new Set()) {
+    // nearby: (air) -> the strongest neighbour network a site walk heard there (D-1283).
+    function radioPlan(band, radios, weight, plan = RADIO_PLAN[band], follows = new Set(), nearby = null) {
         const away = band === "6g" ? radios.filter(r => r.band === band && follows.has(r.id)) : [];
         const mine = radios.filter(r => r.band === band && !away.includes(r));
         const k = plan.options.length;
@@ -5833,7 +5834,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const chBusy = new Array(k).fill(null);
         if (band === "2g") mine.forEach((r, i) => { const u = Number(r.busy); if (cur[i] >= 0 && Number.isFinite(u)) chBusy[cur[i]] = chBusy[cur[i]] == null ? u : Math.min(chBusy[cur[i]], u); });
         const shared = w.flatMap((row, i) => row.slice(i + 1)), typical = shared.length ? shared.reduce((t, x) => t + x, 0) / shared.length : 1;
-        const busyCost = b => Math.round((chBusy[b] ?? 0) / 100 * typical);
+        // Site walks (D-1283): a neighbour network on the block, from 0 at
+        // -85 dBm to a full typical neighbour at -55 or stronger; the larger
+        // of that and the measured busy counts (busy already holds some of it).
+        const nbr = plan.options.map(ch => nearby ? nearby(radioAir(band, ch, plan.width)) : null);
+        const nbrShare = b => nbr[b] ? Math.min(1, Math.max(0, (nbr[b].strongest + 85) / 30)) : 0;
+        const busyCost = b => Math.round(Math.max((chBusy[b] ?? 0) / 100, nbrShare(b)) * typical);
         let best = null, bestCost = [Infinity, Infinity];
         const pick = new Array(mine.length);
         const walk = (i, overlap, moves) => {
@@ -5855,7 +5861,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Its own channel when that already sits in the block (only the width changes).
             const to = inBlock ? r.channel : block, keep = inBlock && Number(r.width) === plan.width;
             const sharing = mine.filter(o => o !== r && placed[o.id] === block).map(o => o.name);
-            return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing, chBusy: chBusy[plan.options.indexOf(block)] };
+            return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing, chBusy: chBusy[plan.options.indexOf(block)], nbr: nbr[plan.options.indexOf(block)] };
         }).concat(away.map(r => ({ ...r, follows: true, keep: false, sharing: [] }))).sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
     }
     // Power advice for one radio (owner, 5 Dec 2026, D-1279; it replaces
@@ -5919,6 +5925,47 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // 6 dB or more better (D-1280), by MAC.
     function radioPulled(data, r) {
         return new Map((((data.wifi_clients || {}).pulled || {})[`${r.id}|${r.band}`] || []).map(x => [x.mac, x]));
+    }
+    // Site walk results for one AP on one band (owner, 5 Dec 2026, D-1283,
+    // floors D-1284), from walks still current for the band; null under
+    // RADIO_WALK.moments spots. Counts are spots (scan moments):
+    //   strong      heard at -67 dBm or better    crowd   strong where 3+ of your APs were
+    //   best        the strongest of your APs     weak_best   the strongest but under -67
+    //   strong_not_best   strong while another AP was stronger
+    // Floors: own = the AP's own floor (all floors while its floor is unknown),
+    // other = the other floors walked; serves = floors with no AP of their own
+    // where it is the strongest at 30% or more of the spots (never lowered).
+    // kind: crowd (strong in crowds, seldom the strongest: down), bleed
+    // (strong on other floors where an AP there is stronger: down), gap (the
+    // strongest on its own floor where even it is under -67: up), fine.
+    const RADIO_WALK = { moments: 10, min: 5, crowd: 0.5, servesLittle: 0.5, weakBest: 0.3, bleed: 0.5, serves: 0.3 };
+    const WALK_LEVELS = [["B", "Basement"], ["1", "1st Floor (Ground)"], ["2", "2nd Floor"]];
+    const walkLevelName = lv => (WALK_LEVELS.find(x => x[0] === lv) || [null, "Floor Not Set"])[1];
+    function radioWalkJudge(data, band, id) {
+        const sw = data.site_walk || {}, b = (sw.bands || {})[band];
+        if (!b || b.moments < RADIO_WALK.moments) return null;
+        const a = (b.aps || {})[id];
+        if (!a) return null;
+        const floors = sw.ap_floors || {}, mine = floors[id]?.level || null, levels = a.levels || {};
+        const hasAp = lv => Object.values(floors).some(f => f.level === lv);
+        const keys = ["heard", "best", "strong", "crowd", "weak_best", "strong_not_best"], zero = () => Object.fromEntries(keys.map(k => [k, 0]));
+        const own = !mine ? a : levels[mine] || zero();
+        const other = zero();
+        if (mine) Object.entries(levels).forEach(([lv, s]) => { if (lv !== mine) keys.forEach(k => { other[k] += s[k] || 0; }); });
+        const otherLevels = mine ? Object.keys(levels).filter(lv => lv !== mine && lv !== "?") : [];
+        const serves = mine ? Object.entries(levels).filter(([lv, s]) => lv !== mine && lv !== "?" && !hasAp(lv) && (b.floors?.[lv]?.spots || 0) > 0
+            && s.best / b.floors[lv].spots >= RADIO_WALK.serves).map(([lv]) => lv) : [];
+        const W = RADIO_WALK;
+        const kind = !serves.length && a.strong >= W.min && a.crowd / a.strong >= W.crowd && a.best / a.strong < W.servesLittle ? "crowd"
+            : !serves.length && mine && other.strong >= W.min && other.strong_not_best / other.strong >= W.bleed ? "bleed"
+            : own.best >= W.min && own.weak_best / own.best >= W.weakBest ? "gap" : "fine";
+        return { kind, a, own, other, mine, otherLevels, serves };
+    }
+    // The strongest neighbour network a walk heard on a stretch of air.
+    function radioNeighbourOn(data, band, air) {
+        return ((data.site_walk || {}).neighbours?.[band] || [])
+            .filter(n => { const a = radioAir(band, n.channel, n.width || 20); return a && air && radioOverlap(a, air); })
+            .sort((x, y) => y.strongest - x.strongest)[0] || null;
     }
     // This radio's neighbours on its band, from the roams' signal (D-1280):
     // [{other, name, power, roams, left, joined, hung, verdict}].
@@ -6014,6 +6061,14 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const gap = pairs.filter(p => p.verdict === "gap" && (!Number.isFinite(p.power) || now <= p.power));
         if (gap.length && up > now)
             return { act: "up", target: up, text: `clients leave it and join ${gap.map(p => p.name).join(", ")} (or the other way) under −72 dBm on both sides (${gap[0].roams} roams in 7 days, typical ${dbm(gap[0].left)} to ${dbm(gap[0].joined)} dBm): a gap between them, and it is the quieter. ${up} dBm, then judge again`, tone: "warn" };
+        // Site walk evidence (D-1283, floors D-1284), 2.4 and 5 GHz.
+        const wj = r.band !== "6g" ? radioWalkJudge(data, r.band, r.id) : null;
+        if (wj?.kind === "crowd" && room(down) && down < now)
+            return { act: "down", target: down, text: `on your site walks it was heard at −67 dBm or better at ${wj.a.strong} spots, ${wj.a.crowd} of them where 3 or more of your APs were that strong, and it was the strongest at only ${wj.a.best}: it adds overlap more than coverage. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
+        if (wj?.kind === "bleed" && room(down) && down < now)
+            return { act: "down", target: down, text: `on your site walks it reaches ${wj.otherLevels.map(walkLevelName).join(" and ")} at −67 dBm or better at ${wj.other.strong} spots, ${wj.other.strong_not_best} of them where an AP there is stronger: it spills onto a floor that has its own coverage. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
+        if (wj?.kind === "gap" && up > now)
+            return { act: "up", target: up, text: `on your site walks it was the strongest of your APs at ${wj.own.best} spots${wj.mine ? ` on its own floor (${walkLevelName(wj.mine)})` : ""}, and at ${wj.own.weak_best} of them under −67 dBm: a coverage gap it should fill. ${up} dBm, then judge again`, tone: "warn" };
         const toTop = tied ? Math.max(floor, now - E.step, top) : down;   // 2.4 GHz: back to 3 dB under its 5 GHz
         if (now > top && room(toTop) && toTop < now)
             return { act: "down", target: toTop, text: six
@@ -6036,6 +6091,35 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
 
     views.radios = {
         every: 30,
+        // Site Walks (D-1283): Add Walk… picks a NetLens CSV; Delete removes one.
+        async onAction(action, value) {
+            if (action === "sw-upload") {
+                const pick = document.createElement("input");
+                pick.type = "file";
+                pick.accept = ".csv,text/csv";
+                const file = await new Promise(done => { pick.addEventListener("change", () => done(pick.files[0] || null)); pick.click(); });
+                if (!file) return null;
+                if (file.size > 2_300_000) { say("That file is too large (over 2.3 MB): export one floor at a time."); return null; }
+                const r = await post("/api/site-walk/upload", { file: file.name, csv: await file.text() });
+                say(r.ok ? `Added ${file.name}: ${r.readings} readings${r.level ? `, ${walkLevelName(r.level)}` : "; set its floor in Site Walks"}${(r.replaced || []).length ? ` (replaces ${r.replaced.join(", ")})` : ""}.` : (r.error || "Couldn't add the walk."));
+                return r.ok ? r : null;
+            }
+            // Floors (D-1284): a walk's floor (another walk on it is replaced), an AP's floor.
+            if (action === "sw-floor" || action === "sw-ap-floor") {
+                const [key, level] = String(value).split("|");
+                const r = action === "sw-floor" ? await post("/api/site-walk/floor", { id: Number(key), level }) : await post("/api/site-walk/ap-floor", { ap: key, level });
+                if (!r.ok) { say(r.error || "Couldn't set the floor."); return null; }
+                if ((r.replaced || []).length) say(`Replaced the older walk on that floor (${r.replaced.join(", ")}).`);
+                return r;
+            }
+            if (action === "sw-delete") {
+                if (!window.confirm("Delete this site walk? Its readings can't be brought back; you can add the CSV again.")) return null;
+                const r = await post("/api/site-walk/delete", { id: Number(value) });
+                if (!r.ok) { say(r.error || "Couldn't delete it."); return null; }
+                return r;
+            }
+            return null;
+        },
         render(data) {
             const radios = radioList(data);
             if (!radios.length) return F.empty("Waiting for the access points…");
@@ -6048,7 +6132,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const dfsOn = data.wifi_settings?.dfs_on !== false;
             const follows = new Set(Object.entries(data.access_points || {}).filter(([, a]) => a.backhaul_mode === "automatic").map(([id]) => id));
             const planDefs = { "2g": RADIO_PLAN["2g"], "5g": dfsOn ? RADIO_PLAN["5g"] : RADIO_PLAN_5G_NO_DFS, "6g": RADIO_PLAN["6g"] };
-            const plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weight, planDefs[b], follows)]));
+            const nearby = b => b === "6g" ? null : air => radioNeighbourOn(data, b, air);
+            const plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weight, planDefs[b], follows, nearby(b))]));
             // A nearly idle band (owner, 5 Dec 2026, D-1282): under 3 clients
             // in 24 hours (or now, before a day is kept) and every AP under
             // 10% busy: sharing a channel costs nothing that matters, so no
@@ -6062,7 +6147,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 plans[b] = plans[b].map(p => p.follows ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
             const alt5Def = dfsOn ? RADIO_PLAN_5G_NO_DFS : RADIO_PLAN["5g"];
-            const alt5 = radioPlan("5g", radios, weight, alt5Def);
+            const alt5 = radioPlan("5g", radios, weight, alt5Def, new Set(), nearby("5g"));
             // Channel changes: each AP's Radio History summary (only bands that changed).
             const rh = data.equipment_health?.radio_history || {};
             const changes = Object.entries(rh).flatMap(([id, h]) => (h.bands || []).filter(b => /channel change/.test(b.lines[0] || "") && !/^0 channel/.test(b.lines[0]))
@@ -6096,7 +6181,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     : p.keep ? (p.sharing.length ? `Shares with ${p.sharing.join(", ")} in the plan` : "Already on its own block")
                     : (p.sharing.length ? `Shares its block with ${p.sharing.join(", ")}${Object.keys(pairs).length ? " (they hear each other least)" : " (no roaming data yet to choose who shares)"}` : "A block of its own");
                 const busyNote = b === "2g" && p.chBusy != null && !p.follows ? ` Channel ${p.keep || p.widthOnly ? p.channel : p.to} is about ${Math.round(p.chBusy)}% busy where your APs on it now measure it.` : "";
-                const tip = F.esc(`${why}.${busyNote} Power: ${pw.text}.`);
+                const nbrNote = p.nbr && !p.follows ? ` Strongest neighbour network on that channel on your site walks: ${p.nbr.network || "a hidden one"} at ${String(Math.round(p.nbr.strongest)).replace("-", "−")} dBm.` : "";
+                const tip = F.esc(`${why}.${busyNote}${nbrNote} Power: ${pw.text}.`);
                 const same = `<span class="muted">—</span>`;
                 const ch = p.follows ? `<span class="warn">Wired Only first</span>` : !p.keep && !p.widthOnly ? `<strong>${F.esc(String(p.to))}</strong>` : same;
                 const wd = !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
@@ -6140,6 +6226,54 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     ${rows ? `<div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Client</th><th>Kind</th><th class="num">Signal (dBm)</th><th class="num">Weakest (dBm)</th><th class="num">SNR (dB)</th><th class="num">AP to Client (Mb/s)</th><th class="num">Best AP to Client (Mb/s)</th><th class="num">Client to AP (Mb/s)</th><th class="num">Hours</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>
                     <div class="small muted">Signal and SNR: how the AP hears the client. AP to Client: the AP's speed to it while data flowed, the only sign of how well the client hears the AP; Best: its best hour on this AP in 7 days. -- = no data flowed that way.</div>`
                         : `<div class="small muted">${(data.wifi_clients || {}).radios ? "No clients on this band in the last 24 hours." : "Collecting: the first figures come within 5 minutes."}</div>`}</details>`; };
+            // Site Walks (owner, 5 Dec 2026, D-1283, floors D-1284): one
+            // section for every band. NetLens is the tool: one walk per floor
+            // (basement, 1st, 2nd), each sampling every band the phone hears.
+            const sw = data.site_walk || {}, pct = (n, d) => d ? `${Math.round(100 * n / d)}%` : "--", dB = x => x == null ? "--" : String(Math.round(x)).replace("-", "−");
+            const levelPick = (action, key, value, auto) => `<select data-view-action="${action}" data-value="${F.esc(key)}" aria-label="Floor">
+                <option value=""${!value ? " selected" : ""}>${F.esc(auto)}</option>${WALK_LEVELS.map(([lv, nm]) => `<option value="${lv}"${value === lv ? " selected" : ""}>${F.esc(nm)}</option>`).join("")}</select>`;
+            const walkRows = (sw.walks || []).slice().sort((x, y) => "B12?".indexOf(x.level || "?") - "B12?".indexOf(y.level || "?")).map(w => {
+                const states = (w.bands || []).map(b => (w.stale || {})[b]
+                    ? `<span class="warn" data-tip="${F.esc(w.stale[b].join(" · "))}">${F.esc(F.band(b))} stale</span>`
+                    : `<span class="good">${F.esc(F.band(b))} current</span>`).join(" · ");
+                return `<tr><td>${levelPick("sw-floor", String(w.id), w.level || "", "Floor Not Set")}</td><td>${F.esc(w.file)}</td><td>${F.esc((w.floors || []).join(", ") || "--")}</td>
+                    <td data-sort="${w.start}">${F.dateTime(w.start)}</td><td class="num" data-sort="${w.end - w.start}">${Math.max(1, Math.round((w.end - w.start) / 60))} min</td>
+                    <td class="num">${w.readings}</td><td>${states || "--"}</td><td>${btn("plain", "sw-delete", String(w.id), "Delete")}</td></tr>`; }).join("");
+            const bandsWalked = ["2g", "5g", "6g"].filter(b => (sw.bands || {})[b]?.moments);
+            const apFloors = sw.ap_floors || {}, hasAp = lv => Object.values(apFloors).some(f => f.level === lv);
+            // Coverage: per band and floor.
+            const coverRows = bandsWalked.flatMap(b => { const w = sw.bands[b], ov = w.overlap || {};
+                return Object.entries(w.floors || {}).sort((x, y) => "B12?".indexOf(x[0]) - "B12?".indexOf(y[0])).map(([lv, f]) => {
+                    const noAp = lv !== "?" && !hasAp(lv) && Object.keys(apFloors).length;
+                    return `<tr><td>${F.esc(F.band(b))}</td><td>${F.esc(walkLevelName(lv))}${noAp ? ` <span class="small muted">· no AP of its own</span>` : ""}</td><td class="num">${f.spots}</td>
+                        <td class="num" data-sort="${f.strong / f.spots}">${pct(f.strong, f.spots)}</td><td class="num">${pct(f.fair, f.spots)}</td><td class="num ${f.weak / f.spots > 0.1 ? "warn" : ""}">${pct(f.weak, f.spots)}</td>
+                        <td class="num" data-sort="${f.best_median}">${dB(f.best_median)}</td><td class="num">${pct(ov["3"] || 0, w.moments)}</td></tr>`; }); }).join("");
+            // Access points: one row per AP and band.
+            const apRows = bandsWalked.flatMap(b => Object.entries(sw.bands[b].aps || {}).map(([id, a]) => {
+                const j = radioWalkJudge(data, b, id), fl = apFloors[id];
+                const v = !j ? ["Too few spots to judge", "muted"]
+                    : j.kind === "crowd" ? ["Adds overlap: can come down", "warn"]
+                    : j.kind === "bleed" ? [`Spills onto ${j.otherLevels.map(walkLevelName).join(", ")}: can come down`, "warn"]
+                    : j.kind === "gap" ? ["Gap on its floor: can go up", "warn"]
+                    : j.serves.length ? [`Serves ${j.serves.map(walkLevelName).join(", ")} (no AP there)`, "muted"] : ["Fine", "muted"];
+                return `<tr><td><a href="#" data-gear="ap:${F.esc(id)}">${F.esc(names[id] || id)}</a></td>
+                    <td>${levelPick("sw-ap-floor", id, fl?.how === "set" ? fl.level : "", fl?.how === "walks" ? `${walkLevelName(fl.level)} (from walks)` : "Not Set")}</td>
+                    <td>${F.esc(F.band(b))}</td><td class="num">${a.heard}</td><td class="num" data-sort="${a.median}">${dB(a.median)}</td><td class="num">${a.best}</td><td class="num">${a.strong}</td>
+                    <td class="num">${a.crowd}</td><td class="num">${j && j.mine ? j.other.strong : "--"}</td><td class="num">${j ? j.own.weak_best : a.weak_best}</td><td class="${v[1]}">${F.esc(v[0])}</td></tr>`; })).join("");
+            const nbRows = ["2g", "5g", "6g"].flatMap(b => ((sw.neighbours || {})[b] || []).slice(0, 12)).sort((x, y) => y.strongest - x.strongest).map(x => `<tr><td>${F.esc(F.band(x.band))}</td>
+                <td>${x.network ? F.esc(x.network) : `<span class="muted">Hidden</span>`}</td><td>${F.esc(x.vendor || "--")}</td><td class="num">${x.channel}</td><td class="num">${x.width ?? "--"}</td>
+                <td class="num" data-sort="${x.strongest}">${dB(x.strongest)}</td><td class="num" data-sort="${x.median}">${dB(x.median)}</td><td>${F.esc((x.levels || []).map(walkLevelName).join(", "))}</td><td class="num">${x.readings}</td></tr>`).join("");
+            const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2><span>${btn("plain", "sw-upload", "1", "Add Walk…")} <span class="small muted">made with NetLens · one walk per floor, every band at once</span></span></div>
+                <div class="small">Site walks use <strong>NetLens</strong> (netlens.fyi), the Wi-Fi scanner app the dashboard reads. Walk each floor slowly at today's settings (basement, 1st floor (ground), 2nd floor), set its Floor in NetLens, export the CSV and press <strong>Add Walk…</strong>. One walk samples 2.4, 5 and 6 GHz together (6 GHz needs a Wi-Fi 6E or 7 phone); use the same phone each time. A new walk on a floor replaces that floor's older one. On Android, turning off Wi-Fi scan throttling (Developer options) gives many more readings.</div>
+                ${walkRows ? `<div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Floor</th><th>File</th><th>NetLens Floor</th><th>Walked</th><th class="num">Length</th><th class="num">Readings</th><th>Bands</th><th></th></tr></thead><tbody>${walkRows}</tbody></table></div>
+                    <div class="small muted">A band's results from a walk go stale once any AP on it changes channel or power after the walk (hover for why): walk that floor again after a round of changes.</div>` : ""}
+                ${coverRows ? `<h3 class="rr-band-title">Coverage</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Floor</th><th class="num">Spots</th><th class="num">Best −67 or Better</th><th class="num">−67 to −75</th><th class="num">Under −75</th><th class="num">Typical Best (dBm)</th><th class="num">3+ APs Strong (Band)</th></tr></thead><tbody>${coverRows}</tbody></table></div>
+                    <div class="small muted">Spots: scan moments (5 seconds) on walks still current for that band. Best: the strongest of your APs at each spot, as the phone heard it. 3+ APs Strong: spots on that band, all floors, where 3 or more of your APs were −67 or better at once (too much overlap).</div>` : ""}
+                ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor</th><th>Band</th><th class="num">Spots Heard</th><th class="num">Typical (dBm)</th><th class="num">Strongest At</th><th class="num">Strong At</th><th class="num">Crowded</th><th class="num">Other Floors Strong At</th><th class="num">Weak When Strongest</th><th>Verdict</th></tr></thead><tbody>${apRows}</tbody></table></div>
+                    <div class="small muted">Its Floor: set it, or it is read from the walks (where the AP is heard strongest) once two floors are walked. Strong: −67 or better. Crowded: strong where 3 or more APs were. Other Floors Strong At: strong on a floor other than its own. Weak When Strongest: on its own floor, the strongest but under −67. An AP that is the strongest on a floor with no AP of its own serves that floor and is never lowered. The verdicts feed the 2.4 and 5 GHz power advice below; 6 GHz keeps its own rule.</div>` : ""}
+                ${nbRows ? `<h3 class="rr-band-title">Neighbour Networks</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Network</th><th>Maker</th><th class="num">Channel</th><th class="num">Width (MHz)</th><th class="num">Strongest (dBm)</th><th class="num">Typical (dBm)</th><th>Floors</th><th class="num">Readings</th></tr></thead><tbody>${nbRows}</tbody></table></div>
+                    <div class="small muted">Networks that aren't yours, from walks still current for their band. The channel plan counts the strongest one on each channel (2.4 and 5 GHz).</div>` : ""}
+                ${(sw.walks || []).length && !bandsWalked.length ? `<div class="small muted">Every band of every walk is stale: walk again at today's settings.</div>` : ""}</section>`;
             // AP Pairs (owner, 5 Dec 2026, D-1280): where neighbouring APs'
             // coverage meets on this band, from the signal at each roam, 7 days.
             const pairVerdict = { overlap: ["Heavy overlap: the louder can come down", "warn"], gap: ["Gap: the quieter can go up", "warn"], normal: ["Normal", "muted"], few: ["Too few roams to judge", "muted"] };
@@ -6178,10 +6312,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     ${changeRows ? `<table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Band</th><th class="num">Changes, 24 h</th><th>Pattern</th><th>Same Channel Space Now As</th></tr></thead><tbody>${changeRows}</tbody></table>`
                         : `<div class="muted">No channel changes recorded yet.</div>`}
                 </section>
+                ${walkSection}
                 <section class="st-box" id="rr-plan">
                     <div class="st-head"><h2>Recommendations</h2><span class="small muted">${toChange ? `${toChange} radio${toChange === 1 ? "" : "s"} to change` : "nothing to change"} · read only: you make the changes in the Firewalla app</span></div>
                     <!-- What the plan rests on and can't see (owner, 24 Nov 2026, D-993). -->
-                    <div class="small rr-basis"><strong>Based On:</strong> your APs' channels, the clients that move between them, each fixed client's home AP, how each AP hears its clients (signal and SNR) and its speed to them while data flows. It can't see your neighbours' networks, how well each AP hears the others, how strongly a client hears an AP (the AP's speed to it stands in), radar (DFS) hits or where things sit in the house. Trust the 2.4 GHz plan and the power hints; treat the 5 GHz and 6 GHz plans as a draft.</div>
+                    <div class="small rr-basis"><strong>Based On:</strong> your APs' channels, the clients that move between them, each fixed client's home AP, how each AP hears its clients (signal and SNR) and its speed to them while data flows, and your Site Walks: how a phone heard each AP and your neighbours' networks around the house. Without a current walk it can't see your neighbours' networks or how strongly a client hears an AP (the AP's speed to it, and on 2.4 GHz an estimate, stand in). It never sees how well each AP hears the others, radar (DFS) hits or exactly where things sit. Trust the 2.4 GHz plan and the power hints; treat the 5 GHz and 6 GHz plans as a draft.</div>
                     ${learnLine}
                     ${fixRows ? `<div class="rr-band-block"><h3 class="rr-band-title">Client Fixes <span class="small warn">· ${(ch.fixes || []).length} fixed client${(ch.fixes || []).length === 1 ? "" : "s"} bouncing between APs</span></h3>
                         <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Client</th><th>Home AP</th><th>Also Joins</th><th>Fix</th></tr></thead><tbody>${fixRows}</tbody></table></div></div>` : ""}

@@ -1,6 +1,8 @@
 # Access points and switches: their collectors and the year-long equipment
 # health record.
 
+import csv
+import io
 import json
 import os
 import re
@@ -2821,6 +2823,10 @@ def wifi_clients_note(stations, now):
         if now - wifi_clients["published"] >= 300:
             wifi_clients["published"] = now
             state["wifi_clients"] = wifi_clients_summary(d, now)
+            try:
+                site_walks_publish()   # stale bands follow channel and power changes (D-1283)
+            except Exception as exc:
+                print("Site walk summary error:", exc)
 
 
 def wifi_clients_summary(d, now):
@@ -2881,6 +2887,291 @@ def wifi_clients_summary(d, now):
                      "moving": mac in moving}
                     for mac, o in macs.items() if o[0]]
     return {"since": d.get("since"), "covered_hours": round(min(24, (now - (d.get("since") or now)) / 3600), 1), "radios": out, "pulled": pulled}
+
+
+# ------------------------------------------------------------
+# SITE WALKS (owner, 5 Dec 2026, D-1283): readings from a phone's Wi-Fi
+# scanner (NetLens, exported as CSV) walked through the house. The access
+# points only say how they hear their own clients; a walk adds the other
+# two views: how a client hears each of your APs (downlink), how many of
+# them it hears at once, and your neighbours' networks per channel.
+# Each scan moment (SITE_WALK_MOMENT seconds) is one spot; no location is
+# needed: coverage and overlap are counted over the whole walk.
+# Kept in the health database's meta ("site_walks"), at most
+# SITE_WALK_MAX_WALKS walks of SITE_WALK_MAX_ROWS readings each; published
+# as state["site_walk"]. A band's results from a walk go stale once any of
+# your APs on it changes channel, or its power changes after the walk.
+# ------------------------------------------------------------
+SITE_WALK_MAX_ROWS = 20000
+SITE_WALK_MAX_WALKS = 12
+SITE_WALK_MOMENT = 5
+SITE_WALK_STRONG = -67
+SITE_WALK_WEAK = -75
+SITE_WALK_BANDS = {"2.4GHz": "2g", "2.4 GHz": "2g", "5GHz": "5g", "5 GHz": "5g", "6GHz": "6g", "6 GHz": "6g"}
+site_walks = {"walks": None}
+site_walks_lock = threading.Lock()
+
+
+def site_walks_load():
+    if site_walks["walks"] is None:
+        with eh_lock, eh_db() as c:
+            site_walks["walks"] = eh_meta(c, "site_walks") or []
+    return site_walks["walks"]
+
+
+def site_walk_parse(text):
+    """NetLens CSV -> [[time, bssid, band, channel, width, rssi, network, vendor, floor]]."""
+    rows = list(csv.DictReader(io.StringIO(text.lstrip("﻿"))))
+    need = {"Time", "BSSID", "Signal (dBm)", "Band", "Channel"}
+    if not rows or not need <= set(rows[0]):
+        raise ValueError("This isn't a NetLens export: it needs the columns Time, BSSID, Signal (dBm), Band and Channel.")
+    out = []
+    for r in rows[:SITE_WALK_MAX_ROWS]:
+        band = SITE_WALK_BANDS.get((r.get("Band") or "").strip())
+        bssid = (r.get("BSSID") or "").strip().upper()
+        if not band or not re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}", bssid):
+            continue
+        try:
+            t = datetime.strptime((r.get("Time") or "").strip(), "%Y-%m-%d %H:%M:%S").timestamp()
+            rssi, ch = int(float(r["Signal (dBm)"])), int(float(r["Channel"]))
+        except (ValueError, TypeError):
+            continue
+        width = safe_number(r.get("Channel Width (MHz)"))
+        out.append([round(t), bssid, band, ch, int(width) if width else None, rssi,
+                    (r.get("Network") or "").strip()[:64], (r.get("Vendor") or "").strip()[:40], (r.get("Floor") or "").strip()[:60]])
+    if not out:
+        raise ValueError("No Wi-Fi readings found in the file.")
+    return out
+
+
+def site_walk_ap(bssid, macs):
+    """Which of your APs broadcasts this BSSID: an AP7's networks use
+    addresses just above its own (its MAC + 1 to + 8)."""
+    n = int(bssid.replace(":", ""), 16)
+    best = None
+    for a, ap in macs.items():
+        d = n - a
+        if 0 <= d <= 8 and (best is None or d < best[0]):
+            best = (d, ap)
+    return best[1] if best else None
+
+
+# Floors (owner, 5 Dec 2026, D-1284): one walk per floor, up to three:
+# "B" basement, "1" the 1st (ground) floor, "2" the 2nd floor. A walk's
+# floor is read from NetLens's Floor field or the file name, and can be
+# set on the page; a new walk on a floor replaces that floor's older walk.
+# Each AP's floor is set on the page, or read from the walks (the floor
+# where it is heard strongest, once two floors are walked).
+SITE_WALK_LEVELS = ("B", "1", "2")
+
+
+def site_walk_level(text):
+    t = re.sub(r"2\.4\s*(ghz|g)?|\b[56]\s*(ghz|g)\b", " ", str(text or "").lower())
+    if re.search(r"basement|cellar|lower level|\bbsmt\b|\bll\b|\bb\b", t):
+        return "B"
+    if re.search(r"\b(first|1st|ground|main)\b|\b1\b", t):
+        return "1"
+    if re.search(r"\b(second|2nd|upper|upstairs)\b|\b2\b", t):
+        return "2"
+    return None
+
+
+def site_walks_publish():
+    walks = site_walks_load()
+    aps = state.get("access_points") or {}
+    macs = {int(k.replace(":", ""), 16): k for k in aps if re.fullmatch(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}", k)}
+    changed = (state.get("wifi_power") or {}).get("changed") or {}
+    name = lambda ap: (aps.get(ap) or {}).get("name") or ap
+    out_walks, bands, neighbours, heard_at = [], {}, {}, {}
+    for w in walks:
+        rd = w["readings"]
+        start, end = min(x[0] for x in rd), max(x[0] for x in rd)
+        level = w.get("level") or "?"
+        tagged = [(x, site_walk_ap(x[1], macs)) for x in rd]
+        # Stale bands: an AP's channel then and now differ, or its power changed since.
+        seen, stale = {}, {}
+        for x, ap in tagged:
+            if ap:
+                seen[(ap, x[2])] = x[3]
+        for (ap, band), ch in seen.items():
+            live = ((aps.get(ap) or {}).get("radios_live") or {}).get(band) or {}
+            if live.get("channel") is not None and int(live["channel"]) != ch:
+                stale.setdefault(band, []).append(f"{name(ap)} channel {ch} then, {live['channel']} now")
+            ts = changed.get(f"{ap}|{band}")
+            if ts and ts > end:
+                stale.setdefault(band, []).append(f"{name(ap)} power changed since")
+        floors = sorted({x[8] for x in rd if x[8]})
+        out_walks.append({"id": w["id"], "file": w["file"], "uploaded_at": w["uploaded_at"], "start": start, "end": end,
+                          "readings": len(rd), "floors": floors, "level": w.get("level"), "stale": stale,
+                          "bands": sorted({b for (_, b) in seen})})
+        # Moments: per band, the strongest reading of each of your APs.
+        moments = {}
+        for x, ap in tagged:
+            if not ap:
+                continue
+            heard_at.setdefault(ap, {}).setdefault(level, []).append(x[5])   # for the AP's floor, stale or not
+            if x[2] in stale:
+                continue
+            m = moments.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), {})
+            m[ap] = max(x[5], m.get(ap, -200))
+        for (_, band), m in moments.items():
+            b = bands.setdefault(band, {"moments": 0, "best": Counter(), "overlap": Counter(), "floors": {}, "aps": {}})
+            heard = sorted(m.items(), key=lambda kv: -kv[1])
+            top = heard[0][1]
+            strong = sum(1 for _, v in heard if v >= SITE_WALK_STRONG)
+            grade = "strong" if top >= SITE_WALK_STRONG else "fair" if top >= SITE_WALK_WEAK else "weak"
+            b["moments"] += 1
+            b["best"][grade] += 1
+            b["overlap"][str(min(strong, 3))] += 1
+            fl = b["floors"].setdefault(level, {"spots": 0, "strong": 0, "fair": 0, "weak": 0, "best_signals": []})
+            fl["spots"] += 1
+            fl[grade] += 1
+            fl["best_signals"].append(top)
+            for i, (ap, v) in enumerate(heard):
+                a = b["aps"].setdefault(ap, {"levels": {}})
+                for slot in (a, a["levels"].setdefault(level, {})):
+                    for k in ("heard", "best", "strong", "crowd", "weak_best", "strong_not_best"):
+                        slot.setdefault(k, 0)
+                    slot.setdefault("signals", []).append(v)
+                    slot["heard"] += 1
+                    if i == 0:
+                        slot["best"] += 1
+                        slot["weak_best"] += v < SITE_WALK_STRONG
+                    if v >= SITE_WALK_STRONG:
+                        slot["strong"] += 1
+                        slot["crowd"] += strong >= 3
+                        slot["strong_not_best"] += i > 0
+        # Neighbours: every network that isn't one of your APs, from walks
+        # still current for the band (they steer the channel plan).
+        for x, ap in tagged:
+            if ap or x[2] in stale:
+                continue
+            k = (x[2], x[6], x[7], x[3], x[4])
+            n = neighbours.setdefault(k, {"band": x[2], "network": x[6], "vendor": x[7], "channel": x[3], "width": x[4], "signals": [], "bssids": set(), "levels": set()})
+            n["signals"].append(x[5])
+            n["bssids"].add(x[1])
+            n["levels"].add(level)
+    def median(v):
+        v = sorted(v)
+        return v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
+    for b in bands.values():
+        b["best"], b["overlap"] = dict(b["best"]), dict(b["overlap"])
+        for fl in b["floors"].values():
+            fl["best_median"] = round(median(fl.pop("best_signals")), 1)
+        for a in b["aps"].values():
+            for slot in [a] + list(a["levels"].values()):
+                slot["median"] = round(median(slot.pop("signals")), 1)
+    nb = {}
+    for n in neighbours.values():
+        s = n.pop("signals")
+        n.update(strongest=max(s), median=round(median(s), 1), readings=len(s), bssids=len(n.pop("bssids")), levels=sorted(n.pop("levels")))
+        nb.setdefault(n["band"], []).append(n)
+    for band in nb:
+        nb[band] = sorted(nb[band], key=lambda n: -n["strongest"])[:60]
+    # Each AP's floor: set on the page, else where the walks hear it strongest
+    # (its typical signal over every band), once two floors are walked.
+    with eh_lock, eh_db() as c:
+        set_floors = eh_meta(c, "site_walk_ap_floors") or {}
+    ap_floors = {}
+    for ap in aps:
+        if set_floors.get(ap) in SITE_WALK_LEVELS:
+            ap_floors[ap] = {"level": set_floors[ap], "how": "set"}
+            continue
+        lv = {k: median(v) for k, v in (heard_at.get(ap) or {}).items() if k in SITE_WALK_LEVELS and len(v) >= 3}
+        if len(lv) >= 2:
+            ap_floors[ap] = {"level": max(lv, key=lv.get), "how": "walks"}
+    state["site_walk"] = {"walks": out_walks, "bands": bands, "neighbours": nb, "ap_floors": ap_floors, "published": time.time()}
+
+
+@app.post("/api/site-walk/upload")
+def api_site_walk_upload(payload: dict = Body(default={})):
+    """Add a NetLens CSV export as a site walk (all bands the phone hears).
+    A walk on a floor replaces that floor's older walk (D-1284)."""
+    text, file = payload.get("csv"), str(payload.get("file") or "walk.csv")[:120]
+    if not isinstance(text, str) or not text.strip():
+        return {"ok": False, "error": "The file was empty."}
+    try:
+        readings = site_walk_parse(text)
+    except ValueError as exc:
+        return {"ok": False, "error": str(exc)}
+    except csv.Error:
+        return {"ok": False, "error": "The file couldn't be read as a CSV."}
+    named = Counter(site_walk_level(x[8]) for x in readings if x[8])
+    level = (named.most_common(1)[0][0] if named else None) or site_walk_level(re.sub(r"[_\-.]", " ", file))
+    with site_walks_lock:
+        walks = site_walks_load()
+        replaced = [w for w in walks if level and w.get("level") == level]
+        walks[:] = [w for w in walks if w not in replaced]
+        walks.append({"id": max([w["id"] for w in walks + replaced] + [0]) + 1, "file": file, "uploaded_at": time.time(),
+                      "level": level, "readings": readings})
+        del walks[:-SITE_WALK_MAX_WALKS]
+        with eh_lock, eh_db() as c:
+            eh_meta(c, "site_walks", walks)
+        site_walks_publish()
+    return {"ok": True, "readings": len(readings), "level": level, "replaced": [w["file"] for w in replaced]}
+
+
+@app.post("/api/site-walk/floor")
+def api_site_walk_floor(payload: dict = Body(default={})):
+    """Set a walk's floor ("B", "1", "2", or "" for not set); another walk
+    already on that floor is replaced (D-1284)."""
+    level = str(payload.get("level") or "") or None
+    if level is not None and level not in SITE_WALK_LEVELS:
+        return {"ok": False, "error": "Unknown floor."}
+    try:
+        wid = int(payload.get("id"))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Which walk?"}
+    with site_walks_lock:
+        walks = site_walks_load()
+        w = next((w for w in walks if w["id"] == wid), None)
+        if not w:
+            return {"ok": False, "error": "That walk is gone."}
+        replaced = [o for o in walks if level and o is not w and o.get("level") == level]
+        walks[:] = [o for o in walks if o not in replaced]
+        w["level"] = level
+        with eh_lock, eh_db() as c:
+            eh_meta(c, "site_walks", walks)
+        site_walks_publish()
+    return {"ok": True, "replaced": [o["file"] for o in replaced]}
+
+
+@app.post("/api/site-walk/ap-floor")
+def api_site_walk_ap_floor(payload: dict = Body(default={})):
+    """Set which floor an AP is on ("" = read it from the walks) (D-1284)."""
+    ap, level = str(payload.get("ap") or "").upper(), str(payload.get("level") or "")
+    if ap not in (state.get("access_points") or {}):
+        return {"ok": False, "error": "Unknown access point."}
+    if level and level not in SITE_WALK_LEVELS:
+        return {"ok": False, "error": "Unknown floor."}
+    with site_walks_lock:
+        with eh_lock, eh_db() as c:
+            floors = eh_meta(c, "site_walk_ap_floors") or {}
+            if level:
+                floors[ap] = level
+            else:
+                floors.pop(ap, None)
+            eh_meta(c, "site_walk_ap_floors", floors)
+        site_walks_publish()
+    return {"ok": True}
+
+
+@app.post("/api/site-walk/delete")
+def api_site_walk_delete(payload: dict = Body(default={})):
+    try:
+        wid = int(payload.get("id"))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Which walk?"}
+    with site_walks_lock:
+        walks = site_walks_load()
+        keep = [w for w in walks if w["id"] != wid]
+        if len(keep) == len(walks):
+            return {"ok": False, "error": "That walk is already gone."}
+        walks[:] = keep
+        with eh_lock, eh_db() as c:
+            eh_meta(c, "site_walks", walks)
+        site_walks_publish()
+    return {"ok": True}
 
 
 # ------------------------------------------------------------
