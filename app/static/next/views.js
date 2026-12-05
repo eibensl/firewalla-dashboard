@@ -6003,6 +6003,24 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const p = Object.values(data.access_points || {}).map(a => Number((a.radios_live || {})[band]?.tx_power)).filter(Number.isFinite).sort((x, y) => x - y);
         return p.length ? (p.length % 2 ? p[(p.length - 1) / 2] : (p[p.length / 2 - 1] + p[p.length / 2]) / 2) : null;
     }
+    // Band gaps measured on the walks (owner, 5 Dec 2026, D-1297): at the
+    // spots an AP serves on 5 GHz, its 5 GHz minus its 2.4 GHz should be 0 to
+    // +5 dB (phones stay on 5 GHz) and its 6 GHz minus its 5 GHz -3 to +2 dB
+    // (phones stay on 6 GHz). Not shown; null under RADIO_WALK.moments spots.
+    // A measured gap replaces the power rule of thumb (D-1281, D-1282).
+    const RADIO_BAND_GAP = { "2g": ["5-2", 0, 5], "6g": ["6-5", -3, 2] };
+    function radioBandGap(data, id, band) {
+        const k = RADIO_BAND_GAP[band], g = k && (((data.site_walk || {}).band_gaps || {})[id] || {})[k[0]];
+        return g && g.spots >= RADIO_WALK.moments ? { ...g, lo: k[1], hi: k[2], band } : null;
+    }
+    // The power range that brings the gap into its target: [bottom, top].
+    const radioGapRange = (g, now) => g.band === "2g"
+        ? [Math.ceil(now + g.median - g.hi), Math.floor(now + g.median - g.lo)]
+        : [Math.ceil(now + g.lo - g.median), Math.floor(now + g.hi - g.median)];
+    const radioGapSays = g => {
+        const d = Math.abs(g.median), way = g.band === "2g" ? (g.median > 0 ? `${d} dB under` : g.median < 0 ? `${d} dB over` : "level with") : (g.median > 0 ? `${d} dB over` : g.median < 0 ? `${d} dB under` : "level with");
+        return `on your site walks, where this AP serves on 5 GHz, its ${F.band(g.band)} is heard ${way} its 5 GHz (median of ${g.spots} spots); ${g.band === "2g" ? "2.4 GHz should be level with it to 5 dB under, so phones stay on 5 GHz" : "6 GHz should be from 3 dB under it to 2 dB over, so phones stay on 6 GHz"}`;
+    };
     function radioPower(data, r) {
         const wp = data.wifi_power || {}, wc = data.wifi_clients || {}, dbm = x => String(Math.round(x)).replace("-", "−");
         const changed = (wp.changed || {})[`${r.id}|${r.band}`];
@@ -6025,15 +6043,26 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             if (Number.isFinite(p6) && Number.isFinite(o5)) {
                 if (m5 != null && o5 > m5 + RADIO_EDGE.spread)
                     return { act: "keep", text: `waits for its 5 GHz: ${o5} dBm there is more than ${RADIO_EDGE.spread} dB over your APs' middle of ${m5} dBm; 6 GHz is set from 5 GHz once that settles`, tone: "muted" };
-                const t = Math.max(fl6, p6 - st, o5 + 3);
-                if (p6 > o5 + 3 && t < p6)
-                    return { act: "down", target: t, text: `${p6} dBm on 6 GHz is more than 3 dB over its own 5 GHz power of ${o5} dBm: 6 GHz should sit from level with it to 3 dB over, so its cell matches the 5 GHz one and a phone isn't held on a distant AP's 6 GHz. ${t} dBm, then judge again`, tone: "good" };
-                const u = Math.min(hi6, p6 + st, o5);
-                if (p6 < o5 && u > p6)
-                    return { act: "up", target: u, text: `${p6} dBm on 6 GHz is under its own 5 GHz power of ${o5} dBm: 6 GHz fades a little faster, so it should sit from level with 5 GHz to 3 dB over. ${u} dBm, then judge again`, tone: "warn" };
-                const seen = radioClients(data, r).length;
-                if (!seen || (wc.covered_hours ?? 0) < 24)
-                    return { act: "keep", text: `6 GHz sits ${p6 - o5} dB over its own 5 GHz power (${o5} dBm): about right${seen ? "" : "; no 6 GHz clients to judge further"}`, tone: "muted" };
+                const g6 = radioBandGap(data, r.id, "6g");
+                if (g6) {
+                    const [b6, t6] = radioGapRange(g6, p6), dn = Math.max(fl6, p6 - st, t6), upTo = Math.min(hi6, p6 + st, b6);
+                    if (p6 > t6 && dn < p6) return { act: "down", target: dn, text: `${radioGapSays(g6)}. ${dn} dBm, then judge again`, tone: "good" };
+                    if (p6 < b6 && upTo > p6) return { act: "up", target: upTo, text: `${radioGapSays(g6)}. ${upTo} dBm, then judge again`, tone: "warn" };
+                    if (p6 < b6) return { act: "keep", text: `${radioGapSays(g6)}; it is already at the ${hi6} dBm cap for 6 GHz: keep it`, tone: "muted" };
+                    if (!radioClients(data, r).length || (wc.covered_hours ?? 0) < 24)
+                        return { act: "keep", text: `${radioGapSays(g6)}: about right`, tone: "muted" };
+                }
+                else {
+                    const t = Math.max(fl6, p6 - st, o5 + 3);
+                    if (p6 > o5 + 3 && t < p6)
+                        return { act: "down", target: t, text: `${p6} dBm on 6 GHz is more than 3 dB over its own 5 GHz power of ${o5} dBm: 6 GHz should sit from level with it to 3 dB over, so its cell matches the 5 GHz one and a phone isn't held on a distant AP's 6 GHz. ${t} dBm, then judge again`, tone: "good" };
+                    const u = Math.min(hi6, p6 + st, o5);
+                    if (p6 < o5 && u > p6)
+                        return { act: "up", target: u, text: `${p6} dBm on 6 GHz is under its own 5 GHz power of ${o5} dBm: 6 GHz fades a little faster, so it should sit from level with 5 GHz to 3 dB over. ${u} dBm, then judge again`, tone: "warn" };
+                    const seen = radioClients(data, r).length;
+                    if (!seen || (wc.covered_hours ?? 0) < 24)
+                        return { act: "keep", text: `6 GHz sits ${p6 - o5} dB over its own 5 GHz power (${o5} dBm): about right${seen ? "" : "; no 6 GHz clients to judge further"}`, tone: "muted" };
+                }
             }
         }
         if ((wc.covered_hours ?? 0) < 24) return { act: "pending", text: `collecting a day of client signal and speeds (${wc.covered_hours ?? 0} of 24 hours so far)`, tone: "muted" };
@@ -6057,7 +6086,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         // has no 5 GHz power, the band's middle as on the other bands.
         // 6 GHz (D-1282): from its own 5 GHz power to 3 dB over.
         const own5 = r.band === "2g" || r.band === "6g" ? Number((data.access_points?.[r.id]?.radios_live || {})["5g"]?.tx_power) : NaN, tied = Number.isFinite(own5);
-        const six = r.band === "6g", top = !tied ? mid + E.spread : six ? own5 + 3 : own5 - 3, bottom = !tied ? mid - E.spread : six ? own5 : own5 - 6;
+        const six = r.band === "6g", bg = r.band !== "5g" ? radioBandGap(data, r.id, r.band) : null, [gBottom, gTop] = bg ? radioGapRange(bg, now) : [];
+        const top = bg ? gTop : !tied ? mid + E.spread : six ? own5 + 3 : own5 - 3, bottom = bg ? gBottom : !tied ? mid - E.spread : six ? own5 : own5 - 6;
         const up = Math.min(hi, now + E.step, top), down = Math.max(floor, now - E.step, bottom);
         // Room to come down: on 2.4 GHz every fixed client should still hear
         // the AP at -70 dBm or better at the lower power; elsewhere every
@@ -6097,9 +6127,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             return { act: "down", target: down, text: `on your site walks it was heard at −67 dBm or better at ${wj.a.strong} spots, ${wj.a.crowd} of them where 3 or more of your APs were that strong, and it was the strongest at only ${wj.a.best}: it adds overlap more than coverage. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
         if (wj?.kind === "gap" && up > now)
             return { act: "up", target: up, text: `on your site walks it was the strongest of your APs at ${wj.a.best} spots (any floor, border spots left out), and at ${wj.a.weak_best} of them under −67 dBm: a gap in its own area. ${up} dBm, then judge again`, tone: "warn" };
-        const toTop = tied ? Math.max(floor, now - E.step, top) : down;   // 2.4 GHz: back to 3 dB under its 5 GHz
+        const toTop = tied || bg ? Math.max(floor, now - E.step, top) : down;   // 2.4 GHz: back to 3 dB under its 5 GHz
         if (now > top && room(toTop) && toTop < now)
-            return { act: "down", target: toTop, text: six
+            return { act: "down", target: toTop, text: bg ? `${radioGapSays(bg)}. ${roomText}: ${toTop} dBm, then judge again` : six
                 ? `${now} dBm on 6 GHz is more than 3 dB over its own 5 GHz power of ${own5} dBm: 6 GHz should sit from level with it to 3 dB over. ${roomText}: ${toTop} dBm, then judge again`
                 : tied
                 ? `${now} dBm on 2.4 GHz is less than 3 dB under its own 5 GHz power of ${own5} dBm: 2.4 GHz should sit 3 to 6 dB under it, so phones prefer 5 GHz and the 2.4 GHz cell stays small. ${roomText}: ${toTop} dBm, then judge again`
@@ -6107,14 +6137,14 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         if (room(down) && busy && (r.sharing || []).length && down < now)
             return { act: "down", target: down, text: `it shares its channel with ${r.sharing.join(", ")} on a busy band (${used}% used). ${roomText}: ${down} dBm, then judge again`, tone: "good" };
         if (now < bottom && !margin && up > now)
-            return { act: "up", target: up, text: six
+            return { act: "up", target: up, text: bg ? `${radioGapSays(bg)}, and not every client has margin (${about}): ${up} dBm, then judge again` : six
                 ? `${now} dBm on 6 GHz is under its own 5 GHz power of ${own5} dBm and not every client has margin (${about}): ${up} dBm, then judge again`
                 : tied
                 ? `${now} dBm on 2.4 GHz is more than 6 dB under its own 5 GHz power of ${own5} dBm and not every client has margin (${about}): ${up} dBm, then judge again`
                 : `${now} dBm is more than ${E.spread} dB under your APs' middle of ${mid} dBm and not every client has margin (${about}): ${up} dBm, then judge again`, tone: "warn" };
         if (quiet.length)
             return { act: "keep", text: `${names(quiet)} probably hear${quiet.length === 1 ? "s" : ""} the AP under −70 dBm, but ${tied ? `2.4 GHz is already at its own 5 GHz power (${own5} dBm)` : `it is already ${E.spread} dB over your APs' middle`}: keep it; move the client or an AP closer${tied ? ", or raise the AP's 5 GHz first" : ""}`, tone: "warn" };
-        return { act: "keep", text: `the power is about right: ${about}${margin ? ", all with margin" : ""}${tied ? (six ? `; 6 GHz sits ${now - own5} dB over its 5 GHz` : `; 2.4 GHz sits ${own5 - now} dB under its 5 GHz`) : ""}`, tone: "muted" };
+        return { act: "keep", text: `the power is about right: ${about}${margin ? ", all with margin" : ""}${bg ? `; ${radioGapSays(bg)}` : tied ? (six ? `; 6 GHz sits ${now - own5} dB over its 5 GHz` : `; 2.4 GHz sits ${own5 - now} dB under its 5 GHz`) : ""}`, tone: "muted" };
     }
 
     views.radios = {

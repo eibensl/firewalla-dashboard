@@ -2934,6 +2934,7 @@ SITE_WALK_GRADES = (("excellent", -50, 999), ("very_good", -60, -50), ("good", -
                     ("fair", -70, -67), ("weak", -80, -70), ("unusable", -999, -80))
 SITE_WALK_BORDER = 3   # dB: closer than this, a spot or client sits between two APs (D-1290)
 SITE_WALK_WEAK = -75
+SITE_WALK_GAP_LOG = 200   # band-gap entries kept (D-1297)
 SITE_WALK_BANDS = {"2.4GHz": "2g", "2.4 GHz": "2g", "5GHz": "5g", "5 GHz": "5g", "6GHz": "6g", "6 GHz": "6g"}
 site_walks = {"walks": None}
 site_walks_lock = threading.Lock()
@@ -3019,7 +3020,7 @@ def site_walks_publish():
     macs = {int(k.replace(":", ""), 16): k for k in aps if re.fullmatch(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}", k)}
     changed = (state.get("wifi_power") or {}).get("changed") or {}
     name = lambda ap: (aps.get(ap) or {}).get("name") or ap
-    out_walks, bands, neighbours, heard_at = [], {}, {}, {}
+    out_walks, bands, neighbours, heard_at, gaps_all = [], {}, {}, {}, {}
     for w in walks:
         rd = w["readings"]
         start, end = min(x[0] for x in rd), max(x[0] for x in rd)
@@ -3057,6 +3058,27 @@ def site_walks_publish():
             heard_at.setdefault(ap, {}).setdefault(level, []).append(sig)   # for the AP's floor
             m = moments.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), {})
             m[ap] = max(sig, m.get(ap, -200))
+        # Band gaps at one AP (owner, 5 Dec 2026, D-1297): at each spot an AP
+        # serves on 5 GHz (-75 dBm or better, border spots left out), its
+        # 5 GHz minus its own 2.4 GHz ("5-2") and its 6 GHz minus its own
+        # 5 GHz ("6-5") at that moment. Not shown: the 2.4 and 6 GHz power
+        # advice aims at 0 to +5 and -3 to +2 dB.
+        wgaps = {}
+        for (t, band), m in moments.items():
+            if band != "5g" or not m:
+                continue
+            heard = sorted(m.items(), key=lambda kv: -kv[1])
+            ap, s5 = heard[0]
+            if s5 < SITE_WALK_WEAK or (len(heard) > 1 and s5 - heard[1][1] < SITE_WALK_BORDER):
+                continue
+            for other, kind, sign in (("2g", "5-2", 1), ("6g", "6-5", -1)):
+                so = (moments.get((t, other)) or {}).get(ap)
+                if so is not None:
+                    wgaps.setdefault(ap, {}).setdefault(kind, []).append(sign * (s5 - so))
+        for ap, kinds in wgaps.items():
+            for kind, v in kinds.items():
+                gaps_all.setdefault(ap, {}).setdefault(kind, []).extend(v)
+        out_walks[-1]["band_gaps"] = wgaps
         # How far apart each pair of your APs is (owner, 5 Dec 2026, D-1291,
         # after ibWave: two APs on the same channel should be 20 dB or more
         # apart wherever either serves). At every spot where the stronger of
@@ -3148,6 +3170,10 @@ def site_walks_publish():
                 slot["served_median"] = round(median(served), 1) if served else None
                 slot["lead_median"] = round(median(leads), 1) if leads else None
                 slot.setdefault("alone", 0)
+    gap_sum = lambda g: {ap: {k: {"spots": len(v), "median": round(median(v), 1)} for k, v in kinds.items()} for ap, kinds in g.items()}
+    for w in out_walks:
+        w["band_gaps"] = gap_sum(w["band_gaps"])
+    band_gaps = gap_sum(gaps_all)
     nb = {}
     for n in neighbours.values():
         s = n.pop("signals")
@@ -3159,6 +3185,12 @@ def site_walks_publish():
     # (its typical signal over every band), once two floors are walked.
     with eh_lock, eh_db() as c:
         set_floors = eh_meta(c, "site_walk_ap_floors") or {}
+        # Tracked (D-1297): a dated entry whenever the medians change.
+        log = eh_meta(c, "site_walk_band_gap_log") or []
+        medians = {ap: {k: g["median"] for k, g in kinds.items()} for ap, kinds in band_gaps.items()}
+        if medians and (not log or log[-1].get("gaps") != medians):
+            log.append({"at": round(time.time()), "gaps": medians})
+            eh_meta(c, "site_walk_band_gap_log", log[-SITE_WALK_GAP_LOG:])
     ap_floors = {}
     for ap in aps:
         if set_floors.get(ap) in SITE_WALK_LEVELS:
@@ -3167,7 +3199,7 @@ def site_walks_publish():
         lv = {k: median(v) for k, v in (heard_at.get(ap) or {}).items() if k in SITE_WALK_LEVELS and len(v) >= 3}
         if len(lv) >= 2:
             ap_floors[ap] = {"level": max(lv, key=lv.get), "how": "walks"}
-    state["site_walk"] = {"walks": out_walks, "bands": bands, "neighbours": nb, "ap_floors": ap_floors, "published": time.time()}
+    state["site_walk"] = {"walks": out_walks, "bands": bands, "neighbours": nb, "ap_floors": ap_floors, "band_gaps": band_gaps, "published": time.time()}
 
 
 @app.post("/api/site-walk/upload")
