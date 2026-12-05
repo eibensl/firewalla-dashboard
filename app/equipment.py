@@ -2778,7 +2778,7 @@ def wifi_signal_note(stations, now):
 WIFI_CLIENTS_KEEP = 7 * 86400
 WIFI_CLIENTS_EVERY = 60
 WIFI_CLIENTS_ACTIVE_MBPS = 0.05   # data moving that way: its link rate is current
-wifi_clients = {"data": None, "sampled": 0, "saved": 0, "published": 0}
+wifi_clients = {"data": None, "sampled": 0, "saved": 0, "published": 0, "walks_published": 0}
 wifi_clients_lock = threading.Lock()
 
 
@@ -2823,8 +2823,12 @@ def wifi_clients_note(stations, now):
         if now - wifi_clients["published"] >= 300:
             wifi_clients["published"] = now
             state["wifi_clients"] = wifi_clients_summary(d, now)
+        # Site walks follow channel and power changes (D-1283); never before
+        # the access points are read, or no reading would match an AP.
+        if now - wifi_clients["walks_published"] >= 300 and state.get("access_points"):
+            wifi_clients["walks_published"] = now
             try:
-                site_walks_publish()   # stale bands follow channel and power changes (D-1283)
+                site_walks_publish()
             except Exception as exc:
                 print("Site walk summary error:", exc)
 
@@ -2901,6 +2905,7 @@ def wifi_clients_summary(d, now):
 # SITE_WALK_MAX_WALKS walks of SITE_WALK_MAX_ROWS readings each; published
 # as state["site_walk"]. A band's results from a walk go stale once any of
 # your APs on it changes channel, or its power changes after the walk.
+# Since D-1286 an older walk keeps counting (power changes allowed for).
 # ------------------------------------------------------------
 SITE_WALK_MAX_ROWS = 20000
 SITE_WALK_MAX_WALKS = 12
@@ -2977,8 +2982,10 @@ def site_walk_level(text):
 
 
 def site_walks_publish():
-    walks = site_walks_load()
     aps = state.get("access_points") or {}
+    if not aps:
+        return   # not read yet: keep the last results (no reading would match an AP)
+    walks = site_walks_load()
     macs = {int(k.replace(":", ""), 16): k for k in aps if re.fullmatch(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}", k)}
     changed = (state.get("wifi_power") or {}).get("changed") or {}
     name = lambda ap: (aps.get(ap) or {}).get("name") or ap
@@ -2988,8 +2995,12 @@ def site_walks_publish():
         start, end = min(x[0] for x in rd), max(x[0] for x in rd)
         level = w.get("level") or "?"
         tagged = [(x, site_walk_ap(x[1], macs)) for x in rd]
-        # Stale bands: an AP's channel then and now differ, or its power changed since.
-        seen, stale = {}, {}
+        # Older bands (owner, 5 Dec 2026, D-1286): an AP's channel then and now
+        # differ, or its power changed since. The walk keeps counting; a power
+        # change is allowed for: the AP's readings move by the change, from
+        # its power when the walk was added (kept with the walk) to now.
+        seen, stale, shift = {}, {}, {}
+        then = w.get("power") or {}
         for x, ap in tagged:
             if ap:
                 seen[(ap, x[2])] = x[3]
@@ -2997,8 +3008,11 @@ def site_walks_publish():
             live = ((aps.get(ap) or {}).get("radios_live") or {}).get(band) or {}
             if live.get("channel") is not None and int(live["channel"]) != ch:
                 stale.setdefault(band, []).append(f"{name(ap)} channel {ch} then, {live['channel']} now")
-            ts = changed.get(f"{ap}|{band}")
-            if ts and ts > end:
+            was, now_p = safe_number(then.get(f"{ap}|{band}")), safe_number(live.get("tx_power"))
+            if was is not None and now_p is not None and was != now_p:
+                shift[(ap, band)] = now_p - was
+                stale.setdefault(band, []).append(f"{name(ap)} power {was:g} then, {now_p:g} now (readings moved {now_p - was:+g} dB)")
+            elif was is None and changed.get(f"{ap}|{band}") and changed[f"{ap}|{band}"] > end:
                 stale.setdefault(band, []).append(f"{name(ap)} power changed since")
         floors = sorted({x[8] for x in rd if x[8]})
         out_walks.append({"id": w["id"], "file": w["file"], "uploaded_at": w["uploaded_at"], "start": start, "end": end,
@@ -3009,11 +3023,10 @@ def site_walks_publish():
         for x, ap in tagged:
             if not ap:
                 continue
-            heard_at.setdefault(ap, {}).setdefault(level, []).append(x[5])   # for the AP's floor, stale or not
-            if x[2] in stale:
-                continue
+            sig = x[5] + shift.get((ap, x[2]), 0)
+            heard_at.setdefault(ap, {}).setdefault(level, []).append(sig)   # for the AP's floor
             m = moments.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), {})
-            m[ap] = max(x[5], m.get(ap, -200))
+            m[ap] = max(sig, m.get(ap, -200))
         for (_, band), m in moments.items():
             b = bands.setdefault(band, {"moments": 0, "best": Counter(), "overlap": Counter(), "floors": {}, "aps": {}})
             heard = sorted(m.items(), key=lambda kv: -kv[1])
@@ -3041,10 +3054,10 @@ def site_walks_publish():
                         slot["strong"] += 1
                         slot["crowd"] += strong >= 3
                         slot["strong_not_best"] += i > 0
-        # Neighbours: every network that isn't one of your APs, from walks
-        # still current for the band (they steer the channel plan).
+        # Neighbours: every network that isn't one of your APs (they steer
+        # the channel plan; your own settings don't change them).
         for x, ap in tagged:
-            if ap or x[2] in stale:
+            if ap:
                 continue
             k = (x[2], x[6], x[7], x[3], x[4])
             n = neighbours.setdefault(k, {"band": x[2], "network": x[6], "vendor": x[7], "channel": x[3], "width": x[4], "signals": [], "bssids": set(), "levels": set()})
@@ -3106,8 +3119,11 @@ def api_site_walk_upload(payload: dict = Body(default={})):
         walks = site_walks_load()
         replaced = [w for w in walks if level and w.get("level") == level]
         walks[:] = [w for w in walks if w not in replaced]
+        # Each radio's power now, so later power changes can be allowed for (D-1286).
+        power = {f"{ap}|{band}": r.get("tx_power") for ap, a in (state.get("access_points") or {}).items()
+                 for band, r in (a.get("radios_live") or {}).items() if r and r.get("tx_power") is not None}
         walks.append({"id": max([w["id"] for w in walks + replaced] + [0]) + 1, "file": file, "uploaded_at": time.time(),
-                      "level": level, "readings": readings})
+                      "level": level, "readings": readings, "power": power})
         del walks[:-SITE_WALK_MAX_WALKS]
         with eh_lock, eh_db() as c:
             eh_meta(c, "site_walks", walks)

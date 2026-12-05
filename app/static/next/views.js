@@ -5927,7 +5927,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         return new Map((((data.wifi_clients || {}).pulled || {})[`${r.id}|${r.band}`] || []).map(x => [x.mac, x]));
     }
     // Site walk results for one AP on one band (owner, 5 Dec 2026, D-1283,
-    // floors D-1284), from walks still current for the band; null under
+    // floors D-1284), from every walk (older ones too, D-1286); null under
     // RADIO_WALK.moments spots. Counts are spots (scan moments):
     //   strong      heard at -67 dBm or better    crowd   strong where 3+ of your APs were
     //   best        the strongest of your APs     weak_best   the strongest but under -67
@@ -6236,7 +6236,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // 2026, D-1285): the button decides the floor, never the file name.
             // A walk without a floor (from before) keeps a Floor picker.
             const walkState = w => (w.bands || []).map(b => (w.stale || {})[b]
-                ? `<span class="warn" data-tip="${F.esc(w.stale[b].join(" · "))}">${F.esc(F.band(b))} stale</span>`
+                ? `<span class="warn" data-tip="${F.esc(w.stale[b].join(" · "))}">${F.esc(F.band(b))} older</span>`
                 : `<span class="good">${F.esc(F.band(b))} current</span>`).join(" · ") || "--";
             const walkCells = w => `<td>${F.esc(w.file)}</td><td data-sort="${w.start}">${F.dateTime(w.start)}</td><td class="num" data-sort="${w.end - w.start}">${Math.max(1, Math.round((w.end - w.start) / 60))} min</td>
                 <td class="num">${w.readings}</td><td>${walkState(w)}</td>`;
@@ -6254,32 +6254,34 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     return `<tr><td>${F.esc(F.band(b))}</td><td>${F.esc(walkLevelName(lv))}${noAp ? ` <span class="small muted">· no AP of its own</span>` : ""}</td><td class="num">${f.spots}</td>
                         <td class="num" data-sort="${f.strong / f.spots}">${pct(f.strong, f.spots)}</td><td class="num">${pct(f.fair, f.spots)}</td><td class="num ${f.weak / f.spots > 0.1 ? "warn" : ""}">${pct(f.weak, f.spots)}</td>
                         <td class="num" data-sort="${f.best_median}">${dB(f.best_median)}</td><td class="num">${pct(ov["3"] || 0, w.moments)}</td></tr>`; }); }).join("");
-            // Access points: one row per AP and band.
-            const apRows = bandsWalked.flatMap(b => Object.entries(sw.bands[b].aps || {}).map(([id, a]) => {
-                const j = radioWalkJudge(data, b, id), fl = apFloors[id];
-                const v = !j ? ["Too few spots to judge", "muted"]
-                    : j.kind === "crowd" ? ["Adds overlap: can come down", "warn"]
-                    : j.kind === "bleed" ? [`Spills onto ${j.otherLevels.map(walkLevelName).join(", ")}: can come down`, "warn"]
-                    : j.kind === "gap" ? ["Gap on its floor: can go up", "warn"]
-                    : j.serves.length ? [`Serves ${j.serves.map(walkLevelName).join(", ")} (no AP there)`, "muted"] : ["Fine", "muted"];
+            // Access points: one row per AP, so each AP has one floor (owner,
+            // 5 Dec 2026, D-1287); a cell per band walked, counts on hover.
+            const apIds = [...new Set(bandsWalked.flatMap(b => Object.keys(sw.bands[b].aps || {})))];
+            const apRows = apIds.map(id => {
+                const fl = apFloors[id];
+                const cells = bandsWalked.map(b => {
+                    const a = (sw.bands[b].aps || {})[id];
+                    if (!a) return `<td class="muted" data-sort="-999">Not heard</td>`;
+                    const j = radioWalkJudge(data, b, id);
+                    const v = !j ? ["Too few spots", "muted"]
+                        : j.kind === "crowd" ? ["Adds overlap: can come down", "warn"]
+                        : j.kind === "bleed" ? [`Spills onto ${j.otherLevels.map(walkLevelName).join(", ")}: can come down`, "warn"]
+                        : j.kind === "gap" ? ["Gap on its floor: can go up", "warn"]
+                        : j.serves.length ? [`Serves ${j.serves.map(walkLevelName).join(", ")} (no AP there)`, "muted"] : ["Fine", "muted"];
+                    const tip = [`Spots heard: ${a.heard}`, `Strongest at: ${a.best}`, `Strong at: ${a.strong}`, `Crowded: ${a.crowd}`,
+                        `Other floors strong at: ${j && j.mine ? j.other.strong : "--"}`, `Weak when strongest: ${j ? j.own.weak_best : a.weak_best}`].join(" · ");
+                    return `<td data-sort="${a.median}" data-tip="${F.esc(tip)}">${dB(a.median)} dBm · <span class="${v[1]}">${F.esc(v[0])}</span></td>`; }).join("");
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(id)}">${F.esc(names[id] || id)}</a></td>
-                    <td>${levelPick("sw-ap-floor", id, fl?.how === "set" ? fl.level : "", fl?.how === "walks" ? `${walkLevelName(fl.level)} (from walks)` : "Not Set")}</td>
-                    <td>${F.esc(F.band(b))}</td><td class="num">${a.heard}</td><td class="num" data-sort="${a.median}">${dB(a.median)}</td><td class="num">${a.best}</td><td class="num">${a.strong}</td>
-                    <td class="num">${a.crowd}</td><td class="num">${j && j.mine ? j.other.strong : "--"}</td><td class="num">${j ? j.own.weak_best : a.weak_best}</td><td class="${v[1]}">${F.esc(v[0])}</td></tr>`; })).join("");
-            const nbRows = ["2g", "5g", "6g"].flatMap(b => ((sw.neighbours || {})[b] || []).slice(0, 12)).sort((x, y) => y.strongest - x.strongest).map(x => `<tr><td>${F.esc(F.band(x.band))}</td>
-                <td>${x.network ? F.esc(x.network) : `<span class="muted">Hidden</span>`}</td><td>${F.esc(x.vendor || "--")}</td><td class="num">${x.channel}</td><td class="num">${x.width ?? "--"}</td>
-                <td class="num" data-sort="${x.strongest}">${dB(x.strongest)}</td><td class="num" data-sort="${x.median}">${dB(x.median)}</td><td>${F.esc((x.levels || []).map(walkLevelName).join(", "))}</td><td class="num">${x.readings}</td></tr>`).join("");
+                    <td>${levelPick("sw-ap-floor", id, fl?.how === "set" ? fl.level : "", fl?.how === "walks" ? `${walkLevelName(fl.level)} (from walks)` : "Not Set")}</td>${cells}</tr>`; }).join("");
             const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2><span class="small muted">made with NetLens · one walk per floor, every band at once</span></div>
-                <div class="small">Site walks use <strong>NetLens</strong> (netlens.fyi), the Wi-Fi scanner app the dashboard reads. Walk each floor slowly at today's settings (basement, 1st floor (ground), 2nd floor), export the CSV and press that floor's <strong>Add Walk…</strong> below (the button sets the floor; the file's name doesn't matter). One walk samples 2.4, 5 and 6 GHz together (6 GHz needs a Wi-Fi 6E or 7 phone); use the same phone each time. Replace Walk… swaps in a new walk for that floor. On Android, turning off Wi-Fi scan throttling (Developer options) gives many more readings.</div>
+                <div class="small">Utilizing <strong>NetLens</strong> (netlens.fyi), per floor scans, at current settings, provide the dashboard with better data in which to analyze and make recommendations. Site Walk scans are not needed after every change, but periodically update them. Walk each floor slowly, export the CSV and press that floor's <strong>Add Walk…</strong>. One walk samples 2.4, 5 and 6 GHz together (6 GHz needs a Wi-Fi 6E or 7 phone); use the same phone each time. <strong>Replace Walk…</strong> swaps in a new walk for that floor. On Android, turning off Wi-Fi scan throttling (Developer options) gives many more readings.</div>
                 <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Floor</th><th>File</th><th>Walked</th><th class="num">Length</th><th class="num">Readings</th><th>Bands</th><th></th></tr></thead><tbody>${walkRows}</tbody></table></div>
-                <div class="small muted">A band's results from a walk go stale once any AP on it changes channel or power after the walk (hover for why): walk that floor again after a round of changes. A house without a basement or a 2nd floor just leaves that row empty.</div>
+                <div class="small muted">A band is marked older once any AP on it changes channel or power after the walk (hover for what changed). Older walks keep counting: a power change is allowed for (that AP's readings move by the change); after channel moves, neighbouring networks still count but your APs' overlap is as it was. Walk that floor again now and then. A house without a basement or a 2nd floor just leaves that row empty.</div>
                 ${coverRows ? `<h3 class="rr-band-title">Coverage</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Floor</th><th class="num">Spots</th><th class="num">Best −67 or Better</th><th class="num">−67 to −75</th><th class="num">Under −75</th><th class="num">Typical Best (dBm)</th><th class="num">3+ APs Strong (Band)</th></tr></thead><tbody>${coverRows}</tbody></table></div>
-                    <div class="small muted">Spots: scan moments (5 seconds) on walks still current for that band. Best: the strongest of your APs at each spot, as the phone heard it. 3+ APs Strong: spots on that band, all floors, where 3 or more of your APs were −67 or better at once (too much overlap).</div>` : ""}
-                ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor</th><th>Band</th><th class="num">Spots Heard</th><th class="num">Typical (dBm)</th><th class="num">Strongest At</th><th class="num">Strong At</th><th class="num">Crowded</th><th class="num">Other Floors Strong At</th><th class="num">Weak When Strongest</th><th>Verdict</th></tr></thead><tbody>${apRows}</tbody></table></div>
-                    <div class="small muted">Its Floor: set it, or it is read from the walks (where the AP is heard strongest) once two floors are walked. Strong: −67 or better. Crowded: strong where 3 or more APs were. Other Floors Strong At: strong on a floor other than its own. Weak When Strongest: on its own floor, the strongest but under −67. An AP that is the strongest on a floor with no AP of its own serves that floor and is never lowered. The verdicts feed the 2.4 and 5 GHz power advice below; 6 GHz keeps its own rule.</div>` : ""}
-                ${nbRows ? `<h3 class="rr-band-title">Neighbour Networks</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Network</th><th>Maker</th><th class="num">Channel</th><th class="num">Width (MHz)</th><th class="num">Strongest (dBm)</th><th class="num">Typical (dBm)</th><th>Floors</th><th class="num">Readings</th></tr></thead><tbody>${nbRows}</tbody></table></div>
-                    <div class="small muted">Networks that aren't yours, from walks still current for their band. The channel plan counts the strongest one on each channel (2.4 and 5 GHz).</div>` : ""}
-                ${(sw.walks || []).length && !bandsWalked.length ? `<div class="small muted">Every band of every walk is stale: walk again at today's settings.</div>` : ""}</section>`;
+                    <div class="small muted">Spots: scan moments (5 seconds) on every walk, older ones too (power changes allowed for). Best: the strongest of your APs at each spot, as the phone heard it. 3+ APs Strong: spots on that band, all floors, where 3 or more of your APs were −67 or better at once (too much overlap).</div>` : ""}
+                ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor</th>${bandsWalked.map(b => `<th>${F.esc(F.band(b))}</th>`).join("")}</tr></thead><tbody>${apRows}</tbody></table></div>
+                    <div class="small muted">Its Floor: each AP is on one floor; set it, or it is read from the walks (where the AP is heard strongest) once two floors are walked. Each band shows the AP's typical signal and its verdict; hover for the counts. Strong: −67 or better. Crowded: strong where 3 or more APs were. Other Floors Strong At: strong on a floor other than its own. Weak When Strongest: on its own floor, the strongest but under −67. An AP that is the strongest on a floor with no AP of its own serves that floor and is never lowered. The verdicts feed the 2.4 and 5 GHz power advice below; 6 GHz keeps its own rule. Neighbouring networks heard on the walks (not shown) steer the channel plan below.</div>` : ""}
+</section>`;
             // AP Pairs (owner, 5 Dec 2026, D-1280): where neighbouring APs'
             // coverage meets on this band, from the signal at each roam, 7 days.
             const pairVerdict = { overlap: ["Heavy overlap: the louder can come down", "warn"], gap: ["Gap: the quieter can go up", "warn"], normal: ["Normal", "muted"], few: ["Too few roams to judge", "muted"] };
