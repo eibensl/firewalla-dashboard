@@ -5850,41 +5850,112 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing };
         }).concat(away.map(r => ({ ...r, follows: true, keep: false, sharing: [] }))).sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
     }
-    // Power advice for one radio (owner, 24 Nov 2026, D-1005), from the
-    // server's day of signal (state.wifi_power): act settling (TX power
-    // changed in the last 24 h), pending (under a day of data, or fewer than
-    // 2 clients in it), weak (the clients it is judged by are under -70 dBm:
-    // keep), down (they are at -55 or stronger: one value, target, that
-    // brings the weakest to about -65 dBm, inside the band's range), keep
-    // (about right, or already at the lowest setting).
-    // Judged by its own clients (D-1010): the fixed clients whose home is
-    // this radio (learned, not reassessing), by their typical signal;
-    // without any, the day's weakest fixed client; with no fixed client at
-    // all, the day's weakest client. A phone carried out of range no longer
-    // holds the power up on a radio that has fixed clients (24 Nov 2026: the
-    // day's weakest of every client was tested first, and it was under
-    // -70 dBm on nearly every radio).
-    const RADIO_PWR_AIM = -65;
+    // Power advice for one radio (owner, 5 Dec 2026, D-1279; it replaces
+    // D-1005's "bring the weakest client to -65 dBm"). The signal the APs
+    // report is how the AP hears each client (uplink: SNR is RSSI over the
+    // AP's own noise floor), which the AP's own power hardly changes; how
+    // well a client hears the AP shows only in the AP's rate to it while data
+    // flows. Read from the radio's clients over 24 hours (state.wifi_clients),
+    // phones and laptops included:
+    //   up         a client the AP hears well whose rate from the AP runs under
+    //              40% of its own best on that radio: the AP is too quiet for it
+    //   placement  a fixed client the AP hears weakly (under -75 dBm or SNR
+    //              under 20): AP power can't fix the client's side
+    //   down       too loud for its neighbours (more than 6 dB over the band's
+    //              middle power, a "client magnet"), or sharing its channel in
+    //              the plan on a busy band (40%+ used), and every client has
+    //              margin (fixed: SNR 30+ and -62 dBm or better; moving: SNR 25+)
+    //   up         too quiet (more than 6 dB under the middle) while a client
+    //              lacks that margin
+    // Roam evidence (owner, 5 Dec 2026, D-1280), checked after placement:
+    //   down       it pulls a fixed client that another AP on the band hears
+    //              6 dB or more better (wifi_clients.pulled), its clients have
+    //              margin
+    //   down       clients roam between it and a neighbour on this band at
+    //              -60 dBm or stronger on both sides (heavy overlap), it is
+    //              the louder of the two (or equal), its clients have margin
+    //   up         they leave and join under -72 dBm (a gap), it is the
+    //              quieter of the two (or equal)
+    // Steps of 3 dB at most, judged again 24 hours after a change, never under
+    // RADIO_PWR_FLOOR, never past 6 dB from the band's middle.
+    const RADIO_PWR_FLOOR = { "2g": 6, "5g": 9, "6g": 9 };
+    const RADIO_EDGE = { rssi: -75, snr: 20, slow: 0.4, fixedRssi: -62, fixedSnr: 30, movingSnr: 25, busy: 40, spread: 6, step: 3 };
+    // A radio's clients over 24 hours, named, weakest first.
+    function radioClients(data, r) {
+        const names = Object.fromEntries((data.devices || []).map(d => [String(d.mac || "").toUpperCase(), d.name]));
+        return (((data.wifi_clients || {}).radios || {})[`${r.id}|${r.band}`] || [])
+            .map(c => ({ ...c, name: names[c.mac] || c.mac })).sort((x, y) => x.rssi - y.rssi);
+    }
+    // One client's state on its radio: weak (the AP hears it weakly), slow
+    // (the AP's rate to it under 40% of its best there), or fine.
+    function radioEdge(c) {
+        if (c.rssi < RADIO_EDGE.rssi || (c.snr != null && c.snr < RADIO_EDGE.snr)) return { kind: "weak", text: c.moving ? "Weak while here" : "Heard weakly: move it or an AP", tone: "warn" };
+        if (c.down != null && c.down_best && c.down_minutes >= 5 && c.down < RADIO_EDGE.slow * c.down_best) return { kind: "slow", text: "AP too quiet for it", tone: "warn" };
+        return { kind: "fine", text: "Fine", tone: "muted" };
+    }
+    // The fixed clients this radio holds that another AP on the band hears
+    // 6 dB or more better (D-1280), by MAC.
+    function radioPulled(data, r) {
+        return new Map((((data.wifi_clients || {}).pulled || {})[`${r.id}|${r.band}`] || []).map(x => [x.mac, x]));
+    }
+    // This radio's neighbours on its band, from the roams' signal (D-1280):
+    // [{other, name, power, roams, left, joined, hung, verdict}].
+    function radioPairs(data, r) {
+        const aps = data.access_points || {};
+        return Object.entries(data.wifi_neighbours?.pairs || {}).flatMap(([k, p]) => {
+            const ids = k.split("|"), b = (p.bands || {})[r.band];
+            if (!b || !ids.includes(r.id)) return [];
+            const other = ids.find(x => x !== r.id) || r.id;
+            return [{ ...b, other, name: aps[other]?.name || other, power: Number((aps[other]?.radios_live || {})[r.band]?.tx_power) }];
+        });
+    }
+    // The band's middle TX power across your APs (the median).
+    function radioMiddle(data, band) {
+        const p = Object.values(data.access_points || {}).map(a => Number((a.radios_live || {})[band]?.tx_power)).filter(Number.isFinite).sort((x, y) => x - y);
+        return p.length ? (p.length % 2 ? p[(p.length - 1) / 2] : (p[p.length / 2 - 1] + p[p.length / 2]) / 2) : null;
+    }
     function radioPower(data, r) {
-        const wp = data.wifi_power || {}, day = (wp.radios || {})[`${r.id}|${r.band}`], dbm = x => String(x).replace("-", "−");
+        const wp = data.wifi_power || {}, wc = data.wifi_clients || {}, dbm = x => String(Math.round(x)).replace("-", "−");
         const changed = (wp.changed || {})[`${r.id}|${r.band}`];
         if (changed && Date.now() / 1000 - changed < 86400)
             return { act: "settling", text: `TX power changed ${F.dateTime(changed)}: judged again 24 hours after`, tone: "muted" };
-        if ((wp.covered_hours ?? 0) < 24) return { act: "pending", text: `collecting a day of client signal (${wp.covered_hours ?? 0} of 24 hours so far)`, tone: "muted" };
-        if (!day || day.clients < 2) return { act: "pending", text: day ? "1 client in the last 24 hours: too few to judge" : "no clients in the last 24 hours: nothing to judge", tone: "muted" };
-        const mine = ((data.client_homes || {}).intended || {})[`${r.id}|${r.band}`];
-        const count = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-        const [w, who] = mine ? [mine.weakest, `its ${count(mine.clients.length, "home client")} (${mine.clients.slice(0, 4).join(", ")}${mine.clients.length > 4 ? ` and ${mine.clients.length - 4} more` : ""}), weakest typically ${dbm(Math.round(mine.weakest))} dBm`]
-            : day.weakest_fixed != null ? [day.weakest_fixed, `${count(day.clients_fixed, "fixed client")} in 24 hours (no home client learned yet), weakest ${dbm(day.weakest_fixed)} dBm`]
-            : [day.weakest, `${count(day.clients, "client")} in 24 hours, none of them fixed, weakest ${dbm(day.weakest)} dBm`];
-        if (w < -70) return { act: "weak", text: `serves ${who}: under −70 dBm, so keep the power`, tone: "warn" };
-        if (w >= -55) {
-            const [lo, hi] = RADIO_PWR_RANGE[r.band] || [6, 25], now = Number(r.power);
-            const target = Math.min(hi, Math.max(lo, Math.round(now - (w - RADIO_PWR_AIM))));
-            if (!Number.isFinite(now) || target >= now) return { act: "keep", text: `already at ${r.power} dBm, the lowest the app allows`, tone: "muted" };
-            return { act: "down", target, text: `serves ${who}: ${target} dBm would bring the weakest to about ${dbm(RADIO_PWR_AIM)} dBm and cut overlap with your other APs`, tone: "good" };
+        if ((wc.covered_hours ?? 0) < 24) return { act: "pending", text: `collecting a day of client signal and speeds (${wc.covered_hours ?? 0} of 24 hours so far)`, tone: "muted" };
+        const rows = radioClients(data, r).filter(c => c.minutes >= (c.moving ? 10 : 60));
+        if (!rows.length) return { act: "pending", text: "no clients in the last 24 hours: nothing to judge", tone: "muted" };
+        const now = Number(r.power), [lo, hi] = RADIO_PWR_RANGE[r.band] || [6, 25], floor = Math.max(lo, RADIO_PWR_FLOOR[r.band] || lo);
+        if (!Number.isFinite(now)) return { act: "keep", text: "its power isn't reported", tone: "muted" };
+        const mid = radioMiddle(data, r.band) ?? now, E = RADIO_EDGE;
+        const names = list => list.slice(0, 3).map(c => c.name).join(", ") + (list.length > 3 ? ` and ${list.length - 3} more` : "");
+        const weak = rows.filter(c => !c.moving && radioEdge(c).kind === "weak"), slow = rows.filter(c => radioEdge(c).kind === "slow");
+        const margin = rows.every(c => c.moving ? (c.snr ?? 99) >= E.movingSnr : (c.snr ?? 0) >= E.fixedSnr && c.rssi >= E.fixedRssi);
+        const used = (data.access_points?.[r.id]?.channel_use || {})[r.band], busy = used != null && used >= E.busy;
+        const up = Math.min(hi, now + E.step, mid + E.spread), down = Math.max(floor, now - E.step, mid - E.spread);
+        const edge = rows[0], about = `${rows.length} client${rows.length === 1 ? "" : "s"} in 24 hours, weakest ${edge.name} at ${dbm(edge.rssi)} dBm${edge.snr != null ? `, SNR ${Math.round(edge.snr)}` : ""}`;
+        if (slow.length && up > now)
+            return { act: "up", target: up, text: `the AP's speed to ${names(slow)} runs under 40% of its best here while the AP hears ${slow.length === 1 ? "it" : "them"} well: the AP is too quiet for ${slow.length === 1 ? "it" : "them"}. ${up} dBm, then judge again`, tone: "warn" };
+        if (weak.length)
+            return { act: "placement", text: `the AP hears ${names(weak)} weakly (under −75 dBm or SNR under 20): more AP power can't reach the client's side. Keep the power; move the client or an AP closer`, tone: "warn" };
+        // Roam evidence (D-1280).
+        const aps = data.access_points || {}, apName = id => aps[id]?.name || id;
+        const pulled = [...radioPulled(data, r).values()];
+        if (pulled.length && margin && down < now) {
+            const x = pulled[0], who = names(pulled.map(c => ({ name: (rows.find(y => y.mac === c.mac) || {}).name || (data.devices || []).find(d => String(d.mac || "").toUpperCase() === c.mac)?.name || c.mac })));
+            return { act: "down", target: down, text: `it holds ${who} although ${apName(x.better)} hears ${pulled.length === 1 ? "it" : "the first"} ${Math.round(x.better_rssi - x.rssi)} dB better (${dbm(x.better_rssi)} against ${dbm(x.rssi)} dBm over 7 days): this AP draws clients from its neighbours. Its clients have margin (${about}): ${down} dBm, then judge again`, tone: "good" };
         }
-        return { act: "keep", text: `serves ${who}: the power is about right`, tone: "muted" };
+        const pairs = radioPairs(data, r).filter(p => p.verdict !== "few");
+        const heavy = pairs.filter(p => p.verdict === "overlap" && (!Number.isFinite(p.power) || now >= p.power));
+        if (heavy.length && margin && down < now)
+            return { act: "down", target: down, text: `clients roam between it and ${heavy.map(p => p.name).join(", ")} at ${dbm(Math.min(heavy[0].left, heavy[0].joined))} dBm or stronger on both sides (${heavy[0].roams} roams in 7 days): their cells overlap heavily and it is the louder. Its clients have margin (${about}): ${down} dBm, then judge again`, tone: "good" };
+        const gap = pairs.filter(p => p.verdict === "gap" && (!Number.isFinite(p.power) || now <= p.power));
+        if (gap.length && up > now)
+            return { act: "up", target: up, text: `clients leave it and join ${gap.map(p => p.name).join(", ")} (or the other way) under −72 dBm on both sides (${gap[0].roams} roams in 7 days, typical ${dbm(gap[0].left)} to ${dbm(gap[0].joined)} dBm): a gap between them, and it is the quieter. ${up} dBm, then judge again`, tone: "warn" };
+        if (now > mid + E.spread && margin && down < now)
+            return { act: "down", target: down, text: `${now} dBm is more than ${E.spread} dB above your APs' middle of ${mid} dBm on this band: a loud AP pulls its neighbours' clients. Its clients have margin (${about}): ${down} dBm, then judge again`, tone: "good" };
+        if (margin && busy && (r.sharing || []).length && down < now)
+            return { act: "down", target: down, text: `it shares its channel with ${r.sharing.join(", ")} on a busy band (${used}% used) and its clients have margin (${about}): ${down} dBm, then judge again`, tone: "good" };
+        if (now < mid - E.spread && !margin && up > now)
+            return { act: "up", target: up, text: `${now} dBm is more than ${E.spread} dB under your APs' middle of ${mid} dBm and not every client has margin (${about}): ${up} dBm, then judge again`, tone: "warn" };
+        return { act: "keep", text: `the power is about right: ${about}${margin ? ", all with margin" : ""}`, tone: "muted" };
     }
 
     views.radios = {
@@ -5941,8 +6012,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const wd = !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
                 // Power (D-1005): the setting to enter, Settling for 24 h after a
                 // change, Pending without a day of data.
-                const pr = pw.act === "down" ? `<strong>${pw.target}</strong>` : pw.act === "settling" ? `<span class="muted">Settling</span>`
-                    : pw.act === "pending" ? `<span class="muted">Pending</span>` : same;
+                const pr = pw.act === "down" || pw.act === "up" ? `<strong>${pw.target}</strong>` : pw.act === "settling" ? `<span class="muted">Settling</span>`
+                    : pw.act === "pending" ? `<span class="muted">Pending</span>` : pw.act === "placement" ? `<span class="warn">Placement</span>` : same;
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td>
                     <td class="num rr-g1">${F.esc(String(p.channel))}</td><td class="num">${F.esc(String(p.width))} MHz</td><td class="num rr-gz">${F.esc(String(p.power ?? "--"))}</td>
                     <td class="num rr-g1 rr-prop" data-tip="${tip}">${ch}</td><td class="num rr-prop" data-tip="${tip}">${wd}</td><td class="num rr-gz rr-prop" data-tip="${tip}">${pr}</td></tr>`;
@@ -5960,12 +6031,46 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <tr><th>Access Point</th><th class="num rr-g1" data-export="Current Channel">Channel</th><th class="num" data-export="Current Width">Width</th><th class="num rr-gz" data-export="Current Power">Power</th>
                 <th class="num rr-g1 rr-prop" data-export="Proposed Channel">Channel</th><th class="num rr-prop" data-export="Proposed Width">Width</th><th class="num rr-gz rr-prop" data-export="Proposed Power">Power</th></tr></thead><tbody>${recRows(b, list)}</tbody></table></div>`;
             // A radio to change: a new channel or width, Wired Only first, or a lower power (D-1001, D-1003).
-            const toDo = p => !p.keep || radioPower(data, p).act === "down";
+            const toDo = p => !p.keep || ["down", "up"].includes(radioPower(data, p).act);
+            // Edge Clients (owner, 5 Dec 2026, D-1279): each radio's clients
+            // the power advice rests on: the ones it hears weakly or sends to
+            // slowly, and its weakest two, from the last 24 hours.
+            const mbps = x => x == null ? `<span class="muted">--</span>` : `${Math.round(x)}`;
+            // A client another AP hears 6 dB or more better shows too (D-1280).
+            const edgeOf = (c, pulled) => { const v = radioEdge(c), x = pulled.get(c.mac);
+                return v.kind === "fine" && x ? { kind: "pulled", text: `${names[x.better] || x.better} hears it ${Math.round(x.better_rssi - x.rssi)} dB better`, tone: "warn" } : v; };
+            const edgeRows = b => plans[b].flatMap(p => { const all = radioClients(data, p), pulled = radioPulled(data, p);
+                return all.filter((c, i) => i < 2 || edgeOf(c, pulled).kind !== "fine").map(c => { const v = edgeOf(c, pulled);
+                    return `<tr><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td><td><a href="#" data-client="${F.esc(c.mac)}">${F.esc(c.name)}</a></td><td>${c.moving ? "Moving" : "Fixed"}</td>
+                        <td class="num" data-sort="${c.rssi}">${String(Math.round(c.rssi)).replace("-", "−")}</td><td class="num" data-sort="${c.weakest}">${String(c.weakest).replace("-", "−")}</td><td class="num">${c.snr == null ? "--" : Math.round(c.snr)}</td>
+                        <td class="num" data-sort="${c.down ?? -1}">${mbps(c.down)}</td><td class="num" data-sort="${c.down_best ?? -1}">${mbps(c.down_best)}</td><td class="num" data-sort="${c.up ?? -1}">${mbps(c.up)}</td>
+                        <td class="num" data-sort="${c.minutes}">${(c.minutes / 60).toFixed(1)}</td><td class="${v.tone}">${F.esc(v.text)}</td></tr>`; }); }).join("");
+            const edgeBox = b => { const rows = edgeRows(b), n = plans[b].reduce((t, p) => { const pl = radioPulled(data, p); return t + radioClients(data, p).filter(c => edgeOf(c, pl).kind !== "fine").length; }, 0);
+                return `<details class="rr-alt"><summary class="small"><strong>Edge Clients</strong> <span class="${n ? "warn" : "muted"}">· ${n ? `${n} to look at` : "none to look at"}</span> <span class="muted">· each AP's two weakest clients and any it hears weakly, sends to slowly or holds while another AP hears it better, last 24 hours</span></summary>
+                    ${rows ? `<div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Client</th><th>Kind</th><th class="num">Signal (dBm)</th><th class="num">Weakest (dBm)</th><th class="num">SNR (dB)</th><th class="num">AP to Client (Mb/s)</th><th class="num">Best AP to Client (Mb/s)</th><th class="num">Client to AP (Mb/s)</th><th class="num">Hours</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>
+                    <div class="small muted">Signal and SNR: how the AP hears the client. AP to Client: the AP's speed to it while data flowed, the only sign of how well the client hears the AP; Best: its best hour on this AP in 7 days. -- = no data flowed that way.</div>`
+                        : `<div class="small muted">${(data.wifi_clients || {}).radios ? "No clients on this band in the last 24 hours." : "Collecting: the first figures come within 5 minutes."}</div>`}</details>`; };
+            // AP Pairs (owner, 5 Dec 2026, D-1280): where neighbouring APs'
+            // coverage meets on this band, from the signal at each roam, 7 days.
+            const pairVerdict = { overlap: ["Heavy overlap: the louder can come down", "warn"], gap: ["Gap: the quieter can go up", "warn"], normal: ["Normal", "muted"], few: ["Too few roams to judge", "muted"] };
+            const pairBox = b => { const seen = new Set(), list = plans[b].flatMap(p => radioPairs(data, p).filter(x => { const k = [p.id, x.other].sort().join("|"); if (seen.has(k)) return false; seen.add(k); return true; }).map(x => ({ ...x, me: p })))
+                    .sort((x, y) => y.roams - x.roams);
+                const n = list.filter(x => x.verdict === "overlap" || x.verdict === "gap").length, d = x => String(Math.round(x)).replace("-", "−");
+                const rows = list.map(x => { const [t, tone] = pairVerdict[x.verdict] || [x.verdict, "muted"], f = x.from || {};
+                    return `<tr><td><a href="#" data-gear="ap:${F.esc(x.me.id)}">${F.esc(x.me.name)}</a> ↔ <a href="#" data-gear="ap:${F.esc(x.other)}">${F.esc(x.name)}</a></td>
+                        <td class="num" data-sort="${x.roams}" data-tip="${F.esc(`From ${x.me.name}: ${f[x.me.id] || 0} · from ${x.name}: ${f[x.other] || 0}`)}">${x.roams}</td>
+                        <td class="num" data-sort="${x.left}">${d(x.left)}</td><td class="num" data-sort="${x.joined}">${d(x.joined)}</td><td class="num">${x.hung}</td><td class="${tone}">${F.esc(t)}</td></tr>`; }).join("");
+                return `<details class="rr-alt"><summary class="small"><strong>AP Pairs</strong> <span class="${n ? "warn" : "muted"}">· ${n ? `${n} to look at` : list.length ? "none to look at" : "no roams with signal yet"}</span> <span class="muted">· where neighbouring APs' coverage meets, from clients' signal as they roam, 7 days</span></summary>
+                    ${rows ? `<div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Points</th><th class="num">Roams</th><th class="num">Leaves At (dBm)</th><th class="num">Joins At (dBm)</th><th class="num">Hung On</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>
+                    <div class="small muted">Leaves At: the client's typical last signal on the AP it left; Joins At: its first on the AP it joined (how each AP heard it). Both −60 or stronger: the cells overlap heavily. Both under −72: a gap. Hung On: roams that left under −75 dBm, a client staying too long. Judged from 5 roams on the band.</div>`
+                        : `<div class="small muted">Collecting: each roam between two APs on this band adds a row.</div>`}</details>`; };
             const bandBlock = b => { const n = plans[b].filter(toDo).length;
                 return `<div class="rr-band-block"><h3 class="rr-band-title">${F.band(b)} <span class="small ${n ? "warn" : "muted"}">· ${n ? `${n} to change` : "nothing to change"}</span></h3>
                     ${b === "5g" ? dfsVerdict : ""}
                     <div class="small muted">${F.esc(planDefs[b].note)}.${b === "6g" ? sixNote : ""}</div>
                     ${recTable(b)}
+                    ${edgeBox(b)}
+                    ${pairBox(b)}
                     ${b === "5g" ? `<details class="rr-alt"><summary class="small"><strong>If DFS Were ${dfsOn ? "Off" : "On"}</strong> <span class="muted">· ${F.esc(alt5Def.note)}</span></summary>${recTable("5g", alt5)}</details>` : ""}</div>`; };
             const toChange = ["6g", "5g", "2g"].reduce((t, b) => t + plans[b].filter(toDo).length, 0);
             return `<div class="status-view network-view radios-view">
@@ -5986,7 +6091,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <section class="st-box" id="rr-plan">
                     <div class="st-head"><h2>Recommendations</h2><span class="small muted">${toChange ? `${toChange} radio${toChange === 1 ? "" : "s"} to change` : "nothing to change"} · read only: you make the changes in the Firewalla app</span></div>
                     <!-- What the plan rests on and can't see (owner, 24 Nov 2026, D-993). -->
-                    <div class="small rr-basis"><strong>Based On:</strong> your APs' channels, the clients that move between them, each fixed client's home AP and your clients' signal. It can't see your neighbours' networks, how well each AP hears the others, radar (DFS) hits or where things sit in the house. Trust the 2.4 GHz plan and the power hints; treat the 5 GHz and 6 GHz plans as a draft.</div>
+                    <div class="small rr-basis"><strong>Based On:</strong> your APs' channels, the clients that move between them, each fixed client's home AP, how each AP hears its clients (signal and SNR) and its speed to them while data flows. It can't see your neighbours' networks, how well each AP hears the others, how strongly a client hears an AP (the AP's speed to it stands in), radar (DFS) hits or where things sit in the house. Trust the 2.4 GHz plan and the power hints; treat the 5 GHz and 6 GHz plans as a draft.</div>
                     ${learnLine}
                     ${fixRows ? `<div class="rr-band-block"><h3 class="rr-band-title">Client Fixes <span class="small warn">· ${(ch.fixes || []).length} fixed client${(ch.fixes || []).length === 1 ? "" : "s"} bouncing between APs</span></h3>
                         <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Client</th><th>Home AP</th><th>Also Joins</th><th>Fix</th></tr></thead><tbody>${fixRows}</tbody></table></div></div>` : ""}
@@ -5996,7 +6101,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <li>First, in Network › Wi-Fi › Wi-Fi Settings (top right), turn off <em>Optimize Wi-Fi Experience</em> for all access points, or it may set the channels back.</li>
                             <li>Open Network › Topology and tap the access point (Locate This Access Point lights it green, to be sure which one).</li>
                             <li>Tap the band (2.4, 5 or 6 GHz), set <em>Channels</em> to the recommended channel instead of automatic, and the width where the app offers it.</li>
-                            <li>For power, set <em>TX Power</em> to the Proposed Power value (dBm) where one is given (the app takes 6-24 dBm on 2.4 GHz, 6-25 on 5 and 6 GHz); "Settling" means its power changed in the last 24 hours, "Pending" that there isn't a day of client signal to judge from yet. Firewalla's own advice: lower power is often better when your APs are close.</li>
+                            <li>For power, set <em>TX Power</em> to the Proposed Power value (dBm) where one is given (the app takes 6-24 dBm on 2.4 GHz, 6-25 on 5 and 6 GHz); "Settling" means its power changed in the last 24 hours, "Pending" that there isn't a day of client signal and speeds to judge from yet, "Placement" that a client is too far for any power to help (see Edge Clients). Power moves 3 dB at a time and is judged again a day later.</li>
                             <li>6 GHz, first: set <em>Backhaul Mode</em> to <em>Wired Only</em> (the AP's detail page › Connection Type › Backhaul Mode) on each cabled AP, or it keeps a standby 6 GHz link to a neighbouring AP and follows that AP's channel (Firewalla support, 24 Nov 2026). An AP on powerline (or any link that can drop) has no wireless fallback with Wired Only if that link drops.</li>
                             <li>6 GHz: the width can't be changed (Firewalla's help pages, 16 Nov 2026), so set the 6 GHz channel only. With only 3 blocks, APs beyond three must share; lowering the 6 GHz power one step on APs that sit close together cuts the overlap further.</li>
                             <li>Change one access point at a time. Each AP's Radio History and the Channel Changes table above show whether the flipping stops.</li>

@@ -689,6 +689,10 @@ def wifi_status_worker():
                 client_homes_note(wifi_stations, time.time())
             except Exception as exc:
                 print("Client homes error:", exc)
+            try:
+                wifi_clients_note(wifi_stations, time.time())
+            except Exception as exc:
+                print("Wi-Fi client signal error:", exc)
 
             # Equipment Health logs every label change; a unit shows red
             # only after 60 s bad (health_shown).
@@ -2589,7 +2593,17 @@ def eh_radio_event_detail(r):
 # and, within WIFI_ROAM_GAP, on another means the two overlap. Kept 7 days
 # in the health database's meta ("wifi_roams": [[time, from AP, to AP]]),
 # saved every 10 minutes; published as state["wifi_neighbours"].
+# Since 5 Dec 2026 (D-1280) each roam also keeps the client's last signal on
+# the AP it left and its first on the AP it joined, and both bands: [time,
+# from, to, client, left at, joined at, from band, to band]. Per pair and
+# band, where their coverage meets: roams at -60 dBm or stronger on both
+# sides = heavy overlap; leaving and joining under -72 = a gap; leaving
+# under -75 = hanging on. The signal is how each AP hears the client.
 # ------------------------------------------------------------
+WIFI_ROAM_HEAVY = -60
+WIFI_ROAM_GAP_DBM = -72
+WIFI_ROAM_HUNG = -75
+WIFI_ROAM_SIGNAL_MIN = 5   # roams with signal on one pair and band before it is judged
 WIFI_ROAM_GAP = 120
 WIFI_ROAM_KEEP = 7 * 86400
 WIFI_ROAM_MAX = 50000
@@ -2609,10 +2623,12 @@ def wifi_roams_note(stations, now):
         ap = st.get("ap_id")
         if not ap:
             continue
-        was = last.get(mac)
+        was, rssi, band = last.get(mac), safe_number(st.get("rssi")), st.get("band")
         if was and was[0] != ap and now - was[1] <= WIFI_ROAM_GAP:
-            log.append([round(now), was[0], ap, str(mac).upper()])   # the client since 24 Nov 2026 (D-992)
-        last[mac] = [ap, now]
+            # The client since 24 Nov 2026 (D-992); its signal on both sides since 5 Dec (D-1280).
+            log.append([round(now), was[0], ap, str(mac).upper(), was[2] if len(was) > 2 else None, rssi,
+                        was[3] if len(was) > 3 else None, band])
+        last[mac] = [ap, now, rssi, band]
     if log and (log[0][0] < now - WIFI_ROAM_KEEP or len(log) > WIFI_ROAM_MAX):
         log[:] = [x for x in log if x[0] >= now - WIFI_ROAM_KEEP][-WIFI_ROAM_MAX:]
     if now - wifi_roam["saved"] >= 600:
@@ -2637,6 +2653,30 @@ def wifi_roams_note(stations, now):
             p["moving" if x[3] in moving else "fixed"] += 1
             if x[3] not in moving:
                 p["clients"][x[3]] += 1
+    # Where each pair's coverage meets, per band (D-1280): same-band roams with signal on both sides.
+    def median(v):
+        v = sorted(v)
+        return v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
+    signal = {}
+    for x in log:
+        if len(x) > 7 and x[4] is not None and x[5] is not None and x[6] and x[6] == x[7]:
+            k = "|".join(sorted((x[1], x[2])))
+            b = signal.setdefault(k, {}).setdefault(x[6], {"left": [], "joined": [], "from": Counter()})
+            b["left"].append(x[4])
+            b["joined"].append(x[5])
+            b["from"][x[1]] += 1
+    for k, bands in signal.items():
+        p = pairs.get(k)
+        if not p:
+            continue
+        p["bands"] = {}
+        for band, b in bands.items():
+            n, left, joined = len(b["left"]), median(b["left"]), median(b["joined"])
+            hung = sum(1 for v in b["left"] if v < WIFI_ROAM_HUNG)
+            verdict = ("few" if n < WIFI_ROAM_SIGNAL_MIN else "overlap" if left >= WIFI_ROAM_HEAVY and joined >= WIFI_ROAM_HEAVY
+                       else "gap" if left < WIFI_ROAM_GAP_DBM and joined < WIFI_ROAM_GAP_DBM else "normal")
+            p["bands"][band] = {"roams": n, "left": round(left, 1), "joined": round(joined, 1), "hung": hung, "verdict": verdict,
+                                "from": dict(b["from"])}
     for p in pairs.values():
         p["weight"] = p["roams"] + p["fixed"]
         p["flippers"] = [{"mac": m, "name": names.get(m) or m, "roams": n} for m, n in p.pop("clients").most_common(3) if n >= WIFI_FLIP_MIN]
@@ -2717,6 +2757,130 @@ def wifi_signal_note(stations, now):
               "weakest_fixed": o["fixed"], "clients_fixed": sum(1 for m in o["macs"] if str(m).upper() not in moving),
               "changed_at": (d["power"].get(key) or {}).get("changed_at")} for key, o in out.items()},
         "changed": {key: v.get("changed_at") for key, v in d["power"].items() if v.get("changed_at")}}
+
+
+# ------------------------------------------------------------
+# WI-FI CLIENTS BY RADIO (owner, 5 Dec 2026, D-1279): every Wi-Fi client,
+# fixed and moving, on the radio ("ap|band") it is on, once a minute: an
+# hour's minutes, RSSI (sum and weakest) and SNR (sum), and the link rates
+# while data moves that way (a held rate of an idle client says nothing):
+# down = the AP's rate to the client (txRate, the client's download), up =
+# the client's rate to the AP. 7 days, in the health database's meta
+# ("wifi_clients"), saved every 10 minutes.
+# The signal the APs report is how the AP hears the client (uplink: SNR is
+# RSSI over the AP's own noise floor); how well the client hears the AP
+# shows only in the AP's rate to it. The power advice reads both
+# (state["wifi_clients"]: each radio's clients over the last 24 hours, with
+# each client's best down rate in the 7 days on that radio).
+# ------------------------------------------------------------
+WIFI_CLIENTS_KEEP = 7 * 86400
+WIFI_CLIENTS_EVERY = 60
+WIFI_CLIENTS_ACTIVE_MBPS = 0.05   # data moving that way: its link rate is current
+wifi_clients = {"data": None, "sampled": 0, "saved": 0, "published": 0}
+wifi_clients_lock = threading.Lock()
+
+
+def wifi_clients_note(stations, now):
+    if now - wifi_clients["sampled"] < WIFI_CLIENTS_EVERY:
+        return
+    wifi_clients["sampled"] = now
+    with wifi_clients_lock:
+        if wifi_clients["data"] is None:
+            with eh_lock, eh_db() as c:
+                wifi_clients["data"] = eh_meta(c, "wifi_clients") or {"hours": {}, "since": now}
+        d = wifi_clients["data"]
+        gear = {str(m).upper() for m in state.get("access_points") or {}}
+        hour = str(int(now // 3600 * 3600))
+        bucket = d["hours"].setdefault(hour, {})
+        for mac, st in stations.items():
+            mac = str(mac).upper()
+            ap, band, rssi, snr = st.get("ap_id"), st.get("band"), safe_number(st.get("rssi")), safe_number(st.get("snr"))
+            if mac in gear or not ap or not band or rssi is None:
+                continue
+            # [minutes, rssi sum, weakest rssi, snr sum, snr minutes, down minutes, down sum, up minutes, up sum]
+            slot = bucket.setdefault(mac, {}).setdefault(f"{ap}|{band}", [0, 0.0, rssi, 0.0, 0, 0, 0.0, 0, 0.0])
+            slot[0] += 1
+            slot[1] += rssi
+            slot[2] = min(slot[2], rssi)
+            if snr is not None:
+                slot[3] += snr
+                slot[4] += 1
+            down, up = safe_number(st.get("tx_rate")), safe_number(st.get("rx_rate"))
+            if down and (safe_number(st.get("traffic_rx_mbps")) or 0) >= WIFI_CLIENTS_ACTIVE_MBPS:
+                slot[5] += 1
+                slot[6] += down
+            if up and (safe_number(st.get("traffic_tx_mbps")) or 0) >= WIFI_CLIENTS_ACTIVE_MBPS:
+                slot[7] += 1
+                slot[8] += up
+        for h in [h for h in d["hours"] if int(h) < now - WIFI_CLIENTS_KEEP]:
+            del d["hours"][h]
+        if now - wifi_clients["saved"] >= 600:
+            with eh_lock, eh_db() as c:
+                eh_meta(c, "wifi_clients", d)
+            wifi_clients["saved"] = now
+        if now - wifi_clients["published"] >= 300:
+            wifi_clients["published"] = now
+            state["wifi_clients"] = wifi_clients_summary(d, now)
+
+
+def wifi_clients_summary(d, now):
+    """Each radio's clients over the last 24 hours: minutes seen, typical
+    and weakest signal, typical SNR, typical down and up rate while data
+    moved (with how many minutes that was), and the client's best hourly
+    down rate on that radio in the 7 days. "moving": a phone, tablet or
+    laptop (wifi_moving_macs)."""
+    moving = wifi_moving_macs()
+    day, best, radios = now - 86400, {}, {}
+    for h, macs in d["hours"].items():
+        recent = int(h) >= day
+        for mac, keys in macs.items():
+            for key, v in keys.items():
+                if v[5] >= 3:   # an hour's typical down rate, from 3 minutes or more of data
+                    b = best.setdefault((key, mac), 0)
+                    best[(key, mac)] = max(b, v[6] / v[5])
+                if not recent:
+                    continue
+                o = radios.setdefault(key, {}).setdefault(mac, [0, 0.0, v[2], 0.0, 0, 0, 0.0, 0, 0.0])
+                for i in (0, 1, 3, 4, 5, 6, 7, 8):
+                    o[i] += v[i]
+                o[2] = min(o[2], v[2])
+    # Pulled clients (D-1280): a fixed client that spent most of the 7 days
+    # on one radio while another radio on the same band, which it also used
+    # for an hour or more, heard it 6 dB or more better. Same client, same
+    # transmitter: the better AP is nearer, so the one it stays on draws it
+    # by being louder (a "client magnet").
+    week = {}
+    for h, macs in d["hours"].items():
+        for mac, keys in macs.items():
+            for key, v in keys.items():
+                o = week.setdefault(mac, {}).setdefault(key, [0, 0.0])
+                o[0] += v[0]
+                o[1] += v[1]
+    pulled = {}
+    for mac, keys in week.items():
+        if mac in moving:
+            continue
+        for band in {k.split("|")[1] for k in keys}:
+            mine = {k: v for k, v in keys.items() if k.endswith("|" + band) and v[0] >= 60}
+            if len(mine) < 2:
+                continue
+            on = max(mine, key=lambda k: mine[k][0])
+            here = mine[on][1] / mine[on][0]
+            k2, v2 = max(((k, v) for k, v in mine.items() if k != on), key=lambda kv: kv[1][1] / kv[1][0])
+            better = v2[1] / v2[0]
+            if better - here >= 6 and mine[on][0] >= 2 * v2[0]:
+                pulled.setdefault(on, []).append({"mac": mac, "rssi": round(here, 1), "minutes": mine[on][0],
+                                                  "better": k2.split("|")[0], "better_rssi": round(better, 1), "better_minutes": v2[0]})
+    out = {}
+    for key, macs in radios.items():
+        out[key] = [{"mac": mac, "minutes": o[0], "rssi": round(o[1] / o[0], 1), "weakest": o[2],
+                     "snr": round(o[3] / o[4], 1) if o[4] else None,
+                     "down": round(o[6] / o[5], 1) if o[5] else None, "down_minutes": o[5],
+                     "up": round(o[8] / o[7], 1) if o[7] else None, "up_minutes": o[7],
+                     "down_best": round(best[(key, mac)], 1) if best.get((key, mac)) else None,
+                     "moving": mac in moving}
+                    for mac, o in macs.items() if o[0]]
+    return {"since": d.get("since"), "covered_hours": round(min(24, (now - (d.get("since") or now)) / 3600), 1), "radios": out, "pulled": pulled}
 
 
 # ------------------------------------------------------------
