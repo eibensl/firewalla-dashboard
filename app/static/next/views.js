@@ -6168,15 +6168,15 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const weightOn = b => (x, y) => { const ap = radioApart(data, b, x, y);
                 return ap ? 10 * ap.share : weight(x, y); };
             const plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weightOn(b), planDefs[b], follows, nearby(b))]));
-            // A nearly idle band (owner, 5 Dec 2026, D-1282): under 3 clients
-            // in 24 hours (or now, before a day is kept) and every AP under
-            // 10% busy: sharing a channel costs nothing that matters, so no
-            // channel moves; the plan comes back when traffic grows.
+            // A lightly used band (owner, 5 Dec 2026, D-1282; D-1295: busy
+            // alone, whatever the client count): every AP under 10% busy, so
+            // sharing a channel costs nothing that matters and no channel
+            // moves are proposed; the plan comes back once any AP passes 10%.
             const bandIdle = b => { const keys = Object.keys((data.wifi_clients || {}).radios || {}).filter(k => k.endsWith(`|${b}`));
                 const macs = new Set([...keys.flatMap(k => data.wifi_clients.radios[k].map(c => c.mac)),
                     ...Object.entries(data.wifi_stations || {}).filter(([, st]) => st.band === b).map(([m]) => String(m).toUpperCase())]);
                 const mine = radios.filter(r => r.band === b);
-                return mine.length && macs.size < 3 && mine.every(r => Number(r.busy ?? 0) < 10) ? macs.size : null; };
+                return mine.length && mine.every(r => Number(r.busy ?? 0) < 10) ? macs.size : null; };
             ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null) return;
                 plans[b] = plans[b].map(p => p.follows ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
@@ -6211,7 +6211,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const recRows = (b, list = plans[b]) => list.map(p => {
                 const pw = radioPower(data, p);
                 const why = p.follows ? "Backhaul Mode is Automatic: it follows a neighbouring AP's 6 GHz channel, so no channel of its own holds"
-                    : p.idle != null ? `The band is nearly idle (${p.idle} client${p.idle === 1 ? "" : "s"} in 24 hours, every AP under 10% busy): moving channels gains nothing, so none is proposed; the plan comes back if traffic grows`
+                    : p.idle != null ? `Held: every AP on this band is under 10% busy (${p.idle} client${p.idle === 1 ? "" : "s"} in 24 hours), so sharing a channel costs nothing that matters and moving would drop clients for no gain; the plan comes back once any AP passes 10%`
                     : p.keep ? (p.sharing.length ? `Shares with ${p.sharing.join(", ")} in the plan` : "Already on its own block")
                     : (p.sharing.length ? `Shares its block with ${p.sharing.join(", ")}${Object.keys(pairs).length ? " (they hear each other least)" : " (no roaming data yet to choose who shares)"}` : "A block of its own");
                 const busyNote = b === "2g" && p.chBusy != null && !p.follows ? ` Channel ${p.keep || p.widthOnly ? p.channel : p.to} is about ${Math.round(p.chBusy)}% busy where your APs on it now measure it.` : "";
@@ -6320,7 +6320,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     // judged against the plan, which picks who shares least.
                     const px = (plans[b] || []).find(p => p.id === x.id), kept = px && (px.sharing || []).includes(y.name);
                     const v = !ap ? ["Too few spots to judge", "muted"] : ap.share < RADIO_CLOSE_SHARE ? ["Far enough apart", "good"]
-                        : px?.idle != null ? ["Close, but the band is nearly idle", "muted"]
+                        : px?.idle != null ? ["Close, but the band is under 10% busy", "muted"]
                         : kept ? ["Close, but the best pair to share", "muted"] : ["Too close: the plan below splits them", "warn"];
                     return `<tr><td>${F.esc(F.band(b))}</td><td>${F.esc(x.name)} and ${F.esc(y.name)}</td><td class="num">${x.channel === y.channel ? x.channel : `${x.channel} / ${y.channel}`}</td>
                         <td class="num" data-sort="${ap ? ap.median : -1}">${ap ? `${Math.round(ap.median)} dB` : "--"}</td><td class="num" data-sort="${ap ? ap.share : -1}">${ap ? `${Math.round(100 * ap.share)}%` : "--"}</td>
@@ -6335,7 +6335,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     const ap = radioApart(data, "5g", x.id, y.id), near = ap?.nearShare;
                     const idle = plan5.find(p => p.id === x.id)?.idle != null, kept = nextTo(planAir(x.id), planAir(y.id));
                     const v = !ap || near == null ? ["Too few spots to judge", "muted"] : near < RADIO_CLOSE_SHARE ? ["Far enough apart", "good"]
-                        : idle ? ["Close, but the band is nearly idle", "muted"]
+                        : idle ? ["Close, but the band is under 10% busy", "muted"]
                         : kept ? ["Close, but the best placing available", "muted"] : ["Too close: the plan below moves one", "warn"];
                     return `<tr><td>${F.esc(x.name)} and ${F.esc(y.name)}</td><td class="num">${x.channel} / ${y.channel}</td>
                         <td class="num" data-sort="${ap ? ap.median : -1}">${ap ? `${Math.round(ap.median)} dB` : "--"}</td><td class="num" data-sort="${near ?? -1}">${near != null ? `${Math.round(100 * near)}%` : "--"}</td>
