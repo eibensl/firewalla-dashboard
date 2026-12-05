@@ -2927,6 +2927,7 @@ SITE_WALK_MAX_WALKS = 12
 SITE_WALK_MOMENT = 5
 SITE_WALK_STRONG = -67
 SITE_WALK_APART = 20   # dB: two of your APs on one channel should be this far apart where either serves (D-1291)
+SITE_WALK_BESIDE = 10   # dB: two of your APs on 5 GHz blocks side by side should be this far apart (D-1294)
 SITE_WALK_UNHEARD = -92   # dBm: an AP the phone didn't hear at a spot (D-1291)
 # Coverage bands (owner, D-1293): name, from (dBm, included), to (excluded).
 SITE_WALK_GRADES = (("excellent", -50, 999), ("very_good", -60, -50), ("good", -67, -60),
@@ -3131,7 +3132,8 @@ def site_walks_publish():
         return v[len(v) // 2] if len(v) % 2 else (v[len(v) // 2 - 1] + v[len(v) // 2]) / 2
     for b in bands.values():
         b["best"], b["overlap"] = dict(b["best"]), dict(b["overlap"])
-        b["pairs"] = {k: {"spots": len(g), "close": sum(1 for x in g if x < SITE_WALK_APART), "median": round(median(g), 1), "least": round(min(g), 1)}
+        b["pairs"] = {k: {"spots": len(g), "close": sum(1 for x in g if x < SITE_WALK_APART), "near": sum(1 for x in g if x < SITE_WALK_BESIDE),
+                          "median": round(median(g), 1), "least": round(min(g), 1)}
                       for k, g in (b.get("pairs") or {}).items()}
         for fl in b["floors"].values():
             # The owner's signal bands (5 Dec 2026, D-1293): spots by the

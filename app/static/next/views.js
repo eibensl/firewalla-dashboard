@@ -5904,6 +5904,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // Steps of 3 dB at most, judged again 24 hours after a change, never under
     // RADIO_PWR_FLOOR, never past 6 dB from the band's middle.
     const RADIO_PWR_FLOOR = { "2g": 6, "5g": 9, "6g": 9 };
+    // Power cap (owner, 5 Dec 2026, D-1294, after ibWave, EnGenius, IPTel and
+    // wiisfi): phones and smart-home devices send at about 14-18 dBm, 6-12 dB
+    // under an AP at full power. Past the cap the AP reaches clients that
+    // can't answer back (they hear it, it can't hear them), so the advice
+    // never goes over it and brings a radio above it down, clients or not.
+    // 2.4 GHz 17 (3 under 5 GHz), 5 GHz 20, 6 GHz 23 (up to 3 over 5 GHz).
+    const RADIO_PWR_CAP = { "2g": 17, "5g": 20, "6g": 23 };
     const RADIO_USE = { moderate: 40, heavy: 70 };   // Ch Use colours (D-1293)
     const RADIO_EDGE = { rssi: -75, snr: 20, slow: 0.4, fixedRssi: -62, fixedSnr: 30, movingSnr: 25, busy: 40, spread: 6, step: 3 };
     // A radio's clients over 24 hours, named, weakest first.
@@ -5972,7 +5979,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     const RADIO_APART = 20, RADIO_CLOSE_SHARE = 0.1;
     function radioApart(data, band, a, b) {
         const p = (((data.site_walk || {}).bands || {})[band]?.pairs || {})[[a, b].sort().join("|")];
-        return p && p.spots >= RADIO_WALK.moments ? { ...p, share: p.close / p.spots } : null;
+        return p && p.spots >= RADIO_WALK.moments ? { ...p, share: p.close / p.spots, nearShare: p.near != null ? p.near / p.spots : null } : null;
     }
     // The strongest neighbour network a walk heard on a stretch of air.
     function radioNeighbourOn(data, band, air) {
@@ -6001,6 +6008,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const changed = (wp.changed || {})[`${r.id}|${r.band}`];
         if (changed && Date.now() / 1000 - changed < 86400)
             return { act: "settling", text: `TX power changed ${F.dateTime(changed)}: judged again 24 hours after`, tone: "muted" };
+        const cap = RADIO_PWR_CAP[r.band] ?? 99, pw = Number(r.power);
+        if (Number.isFinite(pw) && pw > cap) {
+            const t = Math.max(cap, pw - RADIO_EDGE.step);
+            return { act: "down", target: t, text: `${pw} dBm is over the ${cap} dBm cap for ${F.band(r.band)}: phones and smart-home devices send at about 14-18 dBm, so past this the AP reaches clients that hear it but can't be heard back. ${t} dBm, then judge again`, tone: "good" };
+        }
         // 6 GHz (owner, 5 Dec 2026, D-1282): kept from its own 5 GHz power to
         // 3 dB over it (6 GHz fades a little faster), so its cell matches the
         // 5 GHz one: both share the 5 GHz network name and a phone moves
@@ -6009,7 +6021,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         // the AP's 5 GHz is itself more than 6 dB over your APs' middle.
         if (r.band === "6g") {
             const p6 = Number(r.power), o5 = Number((data.access_points?.[r.id]?.radios_live || {})["5g"]?.tx_power), m5 = radioMiddle(data, "5g");
-            const [lo6, hi6] = RADIO_PWR_RANGE["6g"], fl6 = Math.max(lo6, RADIO_PWR_FLOOR["6g"]), st = RADIO_EDGE.step;
+            const [lo6, top6] = RADIO_PWR_RANGE["6g"], hi6 = Math.min(top6, cap), fl6 = Math.max(lo6, RADIO_PWR_FLOOR["6g"]), st = RADIO_EDGE.step;
             if (Number.isFinite(p6) && Number.isFinite(o5)) {
                 if (m5 != null && o5 > m5 + RADIO_EDGE.spread)
                     return { act: "keep", text: `waits for its 5 GHz: ${o5} dBm there is more than ${RADIO_EDGE.spread} dB over your APs' middle of ${m5} dBm; 6 GHz is set from 5 GHz once that settles`, tone: "muted" };
@@ -6032,7 +6044,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const all = radioClients(data, r).filter(c => c.minutes >= (c.moving ? 10 : 60));
         const rows = all.filter(c => !borderMacs.has(c.mac)), borders = all.length - rows.length;
         if (!rows.length) return { act: "pending", text: all.length ? `only border clients (between this AP and another) in the last 24 hours: nothing to judge` : "no clients in the last 24 hours: nothing to judge", tone: "muted" };
-        const now = Number(r.power), [lo, hi] = RADIO_PWR_RANGE[r.band] || [6, 25], floor = Math.max(lo, RADIO_PWR_FLOOR[r.band] || lo);
+        const now = Number(r.power), [lo, rangeTop] = RADIO_PWR_RANGE[r.band] || [6, 25], hi = Math.min(rangeTop, cap), floor = Math.max(lo, RADIO_PWR_FLOOR[r.band] || lo);
         if (!Number.isFinite(now)) return { act: "keep", text: "its power isn't reported", tone: "muted" };
         const mid = radioMiddle(data, r.band) ?? now, E = RADIO_EDGE;
         const names = list => list.slice(0, 3).map(c => c.name).join(", ") + (list.length > 3 ? ` and ${list.length - 3} more` : "");
@@ -6313,6 +6325,21 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     return `<tr><td>${F.esc(F.band(b))}</td><td>${F.esc(x.name)} and ${F.esc(y.name)}</td><td class="num">${x.channel === y.channel ? x.channel : `${x.channel} / ${y.channel}`}</td>
                         <td class="num" data-sort="${ap ? ap.median : -1}">${ap ? `${Math.round(ap.median)} dB` : "--"}</td><td class="num" data-sort="${ap ? ap.share : -1}">${ap ? `${Math.round(100 * ap.share)}%` : "--"}</td>
                         <td class="num" data-sort="${ap ? ap.least : -1}">${ap ? `${Math.round(ap.least)} dB` : "--"}</td><td class="${v[1]}">${F.esc(v[0])}</td></tr>`; })); }).join("");
+            // Side by Side (owner, 5 Dec 2026, D-1294, after wiisfi): pairs
+            // of your APs on 5 GHz blocks next to each other now. They leak
+            // into each other less than on one channel, so the bar is 10 dB.
+            const nextTo = (x, y) => x && y && !radioOverlap(x, y) && Math.min(Math.abs(x[1] - y[0]), Math.abs(y[1] - x[0])) <= 5;
+            const besideRows = bandsWalked.includes("5g") ? (() => { const mine = radios.filter(r => r.band === "5g"), plan5 = plans["5g"] || [];
+                const planAir = id => { const p = plan5.find(q => q.id === id); return p ? radioAir("5g", p.to ?? p.channel, p.toWidth || p.width) : null; };
+                return mine.flatMap((x, i) => mine.slice(i + 1).filter(y => nextTo(x.air, y.air)).map(y => {
+                    const ap = radioApart(data, "5g", x.id, y.id), near = ap?.nearShare;
+                    const idle = plan5.find(p => p.id === x.id)?.idle != null, kept = nextTo(planAir(x.id), planAir(y.id));
+                    const v = !ap || near == null ? ["Too few spots to judge", "muted"] : near < RADIO_CLOSE_SHARE ? ["Far enough apart", "good"]
+                        : idle ? ["Close, but the band is nearly idle", "muted"]
+                        : kept ? ["Close, but the best placing available", "muted"] : ["Too close: the plan below moves one", "warn"];
+                    return `<tr><td>${F.esc(x.name)} and ${F.esc(y.name)}</td><td class="num">${x.channel} / ${y.channel}</td>
+                        <td class="num" data-sort="${ap ? ap.median : -1}">${ap ? `${Math.round(ap.median)} dB` : "--"}</td><td class="num" data-sort="${near ?? -1}">${near != null ? `${Math.round(100 * near)}%` : "--"}</td>
+                        <td class="num" data-sort="${ap ? ap.least : -1}">${ap ? `${Math.round(ap.least)} dB` : "--"}</td><td class="${v[1]}">${F.esc(v[0])}</td></tr>`; })).join(""); })() : "";
             const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2><span class="small muted">made with NetLens · one walk per floor, every band at once</span></div>
                 <div class="small">Utilizing <strong>NetLens</strong> (netlens.fyi), per floor scans, at current settings, provide the dashboard with better data in which to analyze and make recommendations. Site Walk scans are not needed after every change, but periodically update them. Walk each floor slowly, export the CSV and press that floor's <strong>Add Walk…</strong>. One walk samples 2.4, 5 and 6 GHz together (6 GHz needs a Wi-Fi 6E or 7 phone); use the same phone each time. <strong>Replace Walk…</strong> swaps in a new walk for that floor. On Android, turning off Wi-Fi scan throttling (Developer options) gives many more readings.</div>
                 <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Floor</th><th>File</th><th>Walked</th><th class="num">Length</th><th class="num">Readings</th><th>Bands</th><th></th></tr></thead><tbody>${walkRows}</tbody></table></div>
@@ -6323,6 +6350,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <div class="small muted">Serving: the spots where it is the strongest of your APs, on any floor (signal decides which AP serves a spot, not distance or floor). Signal: its median there. Lead: how far ahead of your next-strongest AP (alone: no other AP heard). Under it, the verdict; hover for the counts. Spots where the strongest leads by under 3 dB are border spots: a client there sits between two APs, so they drive no verdict. Its Floor is a label only. The verdicts feed the 2.4 and 5 GHz power advice below; 6 GHz keeps its own rule. Neighbouring networks heard on the walks (not shown) steer the channel plan below.</div>` : ""}
                 ${sameRows ? `<h3 class="rr-band-title">Same Channel</h3><div class="small muted">Pairs of your APs whose channels overlap now. Two APs on one channel should be 20 dB or more apart wherever either serves, or each waits for the other's clients.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Access Points</th><th class="num">Channel</th><th class="num">Typical Gap<div class="small muted">between the two</div></th><th class="num">Under 20 dB<div class="small muted">share of spots</div></th><th class="num">Closest<div class="small muted">smallest gap</div></th><th>Verdict</th></tr></thead><tbody>${sameRows}</tbody></table></div>
                     <div class="small muted">Spots: where the stronger of the two is −75 dBm or better (an AP not heard counts as −92). Close: under 20 dB at 10% or more of those spots. With 7 APs and 3 channels (2.4 and 6 GHz) some close pairs must share; the channel plan below picks the pairs that share least, so a close pair is either the best pair to share or one the plan splits. The plan uses these gaps on every band, and keeps APs off blocks side by side where it can.</div>` : ""}
+                ${besideRows ? `<h3 class="rr-band-title">Side by Side (5 GHz)</h3><div class="small muted">Pairs of your APs on 5 GHz blocks next to each other now. A block's edges still leak into the next one, so two APs heard close together shouldn't sit side by side.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Points</th><th class="num">Channels</th><th class="num">Typical Gap<div class="small muted">between the two</div></th><th class="num">Under 10 dB<div class="small muted">share of spots</div></th><th class="num">Closest<div class="small muted">smallest gap</div></th><th>Verdict</th></tr></thead><tbody>${besideRows}</tbody></table></div>
+                    <div class="small muted">Spots as above. Too close: under 10 dB apart at 10% or more of those spots. With 7 APs on 6 blocks some must sit side by side; the channel plan below counts it as a quarter of sharing a block, so a close pair is either the best placing available or one the plan moves.</div>` : ""}
 </section>`;
             // AP Pairs (owner, 5 Dec 2026, D-1280): where neighbouring APs'
             // coverage meets on this band, from the signal at each roam, 7 days.
