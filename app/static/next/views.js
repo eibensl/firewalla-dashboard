@@ -6900,7 +6900,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             ${inetRanked("Busiest Sources", merge("sources"), x => `${F.esc(x.value)}${x.country ? ` <span class="muted">· ${F.esc(countryName(x.country))}</span>` : ""}`, rest("sources", "addresses"))}
         </div>
         ${daily ? `<div class="in-daily">${daily}</div>` : ""}
-        <div class="small muted lt-note">The 24-hour totals and the three lists count the same records, so they add up exactly; the curve, the spike check and the daily bars come from the router's blocked-at-the-WAN feed, which can differ from them by a few percent (D-968). A spike (a finished hour at 3x the usual, 100 or more) is flagged here and on Status. Recorded since ${isFinite(firstDay) ? shortDate(firstDay) : "the dashboard started"}; the daily trend fills in over 30 days.${s.detail_error ? ` <span class="bad">Detail failed: ${F.esc(s.detail_error)}</span>` : ""}</div>
+        ${s.detail_error ? `<div class="small bad lt-note">Detail failed: ${F.esc(s.detail_error)}</div>` : ""}
     </section>`;
     }
     views.inbound = {
