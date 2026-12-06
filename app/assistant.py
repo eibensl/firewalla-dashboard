@@ -1240,37 +1240,45 @@ def api_claude_next(request: Request):
                 changed = True
                 if q["status"] == "error":
                     failed.append(q)
-        job = None
-        for q in st["questions"]:
-            if q["status"] != "queued":
-                continue
-            # A Policy or Need question waits for the router's groups and
-            # rules: asked just after a restart, its item seemed gone and it
-            # failed with "no longer on the page" (27 Nov 2026).
-            if q["kind"] in ("policy", "need") and not core.router_ready():
-                continue
-            changed = True
-            # A question whose facts can't be built fails by itself: before
-            # 27 Nov 2026 it stayed first in the queue and every Claude job
-            # (the digest, the hourly check, Ask Now) waited behind it.
-            try:
-                built = claude_question(q)
-            except Exception as exc:
-                print(f"Claude question {q.get('id')} could not be built:", exc)
-                q.update(status="error", error="Its facts could not be read.")
-                failed.append(q)
-                continue
-            if built is None:
-                q.update(status="error", error="That item is no longer on the page.")
-                failed.append(q)
-                continue
-            q.update(status="working", taken_at=now, tries=q["tries"] + 1)
-            job = {"id": q["id"], "model": CLAUDE_MODEL, "system": built[0], "prompt": built[1],
-                   "max_seconds": CLAUDE_BATCH_WORK_SECONDS - 60 if q["kind"] in ("batch", "decided") else 180}
-            claude_worker["busy_until"] = now + job["max_seconds"] + 60   # away answering it: not "not running"
-            break
         if changed:
             claude_save(st)
+        # A Policy or Need question waits for the router's groups and
+        # rules: asked just after a restart, its item seemed gone and it
+        # failed with "no longer on the page" (27 Nov 2026).
+        waiting = [dict(q) for q in st["questions"]
+                   if q["status"] == "queued" and not (q["kind"] in ("policy", "need") and not core.router_ready())]
+    job = None
+    for q in waiting:
+        # The facts are built on a copy with the Claude lock free (5 Dec
+        # 2026: built inside it, every page with a Claude box waited while
+        # they were read), then the lock is taken again only to note the
+        # result on the question as it is by then.
+        # A question whose facts can't be built fails by itself: before
+        # 27 Nov 2026 it stayed first in the queue and every Claude job
+        # (the digest, the hourly check, Ask Now) waited behind it.
+        try:
+            built = claude_question(q)
+            error = None if built else "That item is no longer on the page."
+        except Exception as exc:
+            print(f"Claude question {q.get('id')} could not be built:", exc)
+            error = "Its facts could not be read."
+        with claude_lock:
+            st = claude_load()
+            live = next((x for x in st["questions"] if x["id"] == q["id"] and x["status"] == "queued"), None)
+            if not live:
+                continue   # deleted, asked again or taken while its facts were built: nothing is changed
+            if error:
+                live.update(status="error", error=error)
+                failed.append(live)
+            else:
+                taken = time.time()
+                live.update(status="working", taken_at=taken, tries=live["tries"] + 1, **({"basis": q["basis"]} if "basis" in q else {}))
+                job = {"id": q["id"], "model": CLAUDE_MODEL, "system": built[0], "prompt": built[1],
+                       "max_seconds": CLAUDE_BATCH_WORK_SECONDS - 60 if q["kind"] in ("batch", "decided") else 180}
+                claude_worker["busy_until"] = taken + job["max_seconds"] + 60   # away answering it: not "not running"
+            claude_save(st)
+        if job:
+            break
     for q in failed:
         questions_failed(q)
         if q["kind"] == "allowlist":   # a part given up on counts as back, with nothing (D-1181)
@@ -2645,6 +2653,24 @@ def policy_digest_line(now=None):
     return line + (f" · {settled} settled by default" if settled else "")
 
 
+def digest_skip_earlier(st, day, now):
+    """Drop the digests of earlier days still waiting for Claude and mark
+    those days as skipped (owner, 5 Dec 2026: after Claude was out for days
+    every missed day's digest was written and emailed late, each paid for;
+    now only the most recent day's is). Called with the Claude lock held,
+    when a later day's digest is queued or written. One Claude took in the
+    last few minutes is left: its answer is on its way."""
+    late = [q for q in st["questions"] if q["kind"] == "digest" and str(q.get("ref") or "") < day
+            and (q["status"] == "queued" or q["status"] == "working" and now - q.get("taken_at", now) > CLAUDE_WORK_SECONDS)]
+    for q in late:
+        # A digest already written for that day (Write Digest Now) stays.
+        st["answers"].setdefault(f"digest:{q['ref']}", {
+            "summary": "Not written: Claude could not be reached before the next day's digest was due, so this day was skipped.",
+            "needs_you": [], "noted": [], "all_clear": False, "skipped": True, "at": now,
+            **{k: q[k] for k in ("policy_line", "security_line") if q.get(k)}})
+    st["questions"] = [q for q in st["questions"] if q not in late]
+
+
 def digest_queue(day, by):
     """Gather the facts and queue today's digest (replacing an earlier one
     for the day). Outside the Claude lock: the page builders take it."""
@@ -2663,6 +2689,7 @@ def digest_queue(day, by):
         with claude_lock:
             st = claude_load()
             st["questions"] = [q for q in st["questions"] if not (q["kind"] == "digest" and q["ref"] == day)]
+            digest_skip_earlier(st, day, time.time())
             st["answers"][f"digest:{day}"] = {"summary": "Written without Claude: Ask Claude is off on Settings, so only the dashboard's own lines are here.",
                                               "needs_you": [], "noted": [], "all_clear": False, "no_claude": True, "at": time.time(), "by": by,
                                               **{k: v for k, v in (("policy_line", policy_line), ("security_line", security_line)) if v}}
@@ -2674,6 +2701,7 @@ def digest_queue(day, by):
     with claude_lock:
         st = claude_load()
         st["questions"] = [q for q in st["questions"] if not (q["kind"] == "digest" and q["ref"] == day)]
+        digest_skip_earlier(st, day, time.time())
         day_use = st["usage"].setdefault(claude_today(), {})
         day_use["digest"] = day_use.get("digest", 0) + 1   # counted apart: never held back by the 40
         st["questions"].append({"id": os.urandom(8).hex(), "kind": "digest", "ref": day, "asked_at": time.time(),
@@ -2684,7 +2712,9 @@ def digest_queue(day, by):
 
 def digest_worker():
     """Queue the day's digest once it is DIGEST_HOUR, also after a restart
-    later in the day; a failed one isn't retried by itself. A digest
+    later in the day; a failed one isn't retried by itself. Queuing it
+    drops the digests of earlier days still waiting for Claude (those days
+    are marked skipped). A digest
     written by Write Digest Now before that hour doesn't stand in for it:
     the scheduled one is still written at its hour and replaces it (owner,
     27 Nov 2026: "do another at 0700")."""
@@ -2873,7 +2903,8 @@ def digest_public(pick=None):
     running, off = claude_running(st)
     return {"day": day, "answer": st["answers"].get(f"digest:{day}") if day else None,
             "days": [{"day": d, "summary": st["answers"][f"digest:{d}"].get("summary"),
-                      "needs": len(st["answers"][f"digest:{d}"].get("needs_you") or [])} for d in days],
+                      "needs": len(st["answers"][f"digest:{d}"].get("needs_you") or []),
+                      "skipped": bool(st["answers"][f"digest:{d}"].get("skipped"))} for d in days],
             "pending": {k: pending.get(k) for k in ("ref", "status", "error", "asked_at", "by")} if pending else None,
             "hour": digest_settings()["hour"], "on": digest_settings()["on"], "mail_ready": digest_mail_settings() is not None, "worker_up": running, "ask_off": off, "source": claude_source()}
 

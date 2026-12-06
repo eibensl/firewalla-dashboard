@@ -686,7 +686,21 @@ def so_msp_call(method, path, token, body=None):
     return response.status_code, answer
 
 
+so_push_lock = threading.Lock()
+
+
 def so_push(token, new_list="ask"):
+    """One upload at a time (5 Dec 2026, D-1375): Upload Now pressed while the
+    automatic upload ran could make the same new list twice in your MSP."""
+    if not so_push_lock.acquire(blocking=False):
+        return {"ok": False, "error": "An upload is running."}
+    try:
+        return so_push_run(token, new_list)
+    finally:
+        so_push_lock.release()
+
+
+def so_push_run(token, new_list="ask"):
     """Send the lists to your MSP. new_list: what to do when the Seen list is
     full and a new target list is needed: "ask" (send nothing, say so),
     "skip" (send the rest: the upload that runs by itself) or "make" (you
@@ -840,7 +854,7 @@ def second_opinion_worker():
                 if waiting or changed or time.time() - (st.get("pushed_at") or 0) > SO_REFRESH_SECONDS:
                     so_push_state["tried_at"] = time.time()
                     result = so_push(so_token_read(), "skip")
-                    if not result.get("ok") and "created" not in result and result.get("error"):
+                    if not result.get("ok") and "created" not in result and result.get("error") and result["error"] != "An upload is running.":
                         # It never got as far as the lists (the MSP didn't answer or
                         # refused the token): said on the page like any upload's
                         # errors (5 Dec 2026, D-1341: nothing was said).
@@ -1055,7 +1069,12 @@ def api_second_opinion_source(payload: dict = Body(default={})):
 
     def run():
         if so_download(key, source):
-            so_load_sets(settings)
+            # The sources as they are now (5 Dec 2026, D-1376): with the ones
+            # as they were at the click, a second source added meanwhile went
+            # unwatched until the next day's download.
+            with so_lock:
+                now_settings = so_load()["settings"]
+            so_load_sets(now_settings)
             so_scan(full=True)
     threading.Thread(target=run, daemon=True).start()
     return {"ok": True, "key": key}

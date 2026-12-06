@@ -244,14 +244,31 @@ LOCAL_STEADY_STARTS = 3
 LOCAL_STEADY_SPREAD = 2
 LOCAL_STEADY_DAYS = 30
 LOCAL_STEADY_REFRESH = 600
-local_steady = {"at": 0, "ports": frozenset(), "anywhere": frozenset()}
+# Once steady, always steady (5 Dec 2026, D-1367): the ports found are kept
+# in a file and only added to. A port that went quiet for a while used to
+# turn back into "random ports", and its connection changed key each time,
+# away from its decision, its silence and its deleted card.
+LOCAL_STEADY_FILE = os.environ.get("FIREWALLA_STEADY_PORTS_FILE", os.path.join(DATA_DIR, "steady_ports.json"))
+local_steady = {"at": 0, "ports": frozenset(), "anywhere": frozenset(), "kept": None}
 local_steady_lock = threading.Lock()
+
+
+def local_steady_kept():
+    """The steady ports found so far, from their file (read once)."""
+    if local_steady["kept"] is None:
+        saved = policy_read_json(LOCAL_STEADY_FILE)
+        local_steady["kept"] = frozenset(
+            (str(x[0]).upper(), str(x[1]).lower(), str(x[2])) for x in (saved or {}).get("ports") or [] if isinstance(x, list) and len(x) == 3)
+        local_steady["ports"] = local_steady["kept"]
+        local_steady["anywhere"] = frozenset((p, n) for _, p, n in local_steady["kept"])
+    return local_steady["kept"]
 
 
 def local_steady_ports():
     """{(client MAC, protocol, port)} of the steady high ports (see above)."""
     with local_steady_lock:
         now = time.time()
+        kept = local_steady_kept()
         if now - local_steady["at"] >= LOCAL_STEADY_REFRESH:
             try:
                 with local_traffic_connection() as connection:
@@ -260,8 +277,15 @@ def local_steady_ports():
                         WHERE day >= ? AND port <> '' AND CAST(port AS INTEGER) >= 32768
                         GROUP BY 1, 2, 3 HAVING SUM(COALESCE(starts, 0)) >= ? AND COUNT(DISTINCT day) >= ?""",
                         (int(now - LOCAL_STEADY_DAYS * 86400), LOCAL_STEADY_STARTS, LOCAL_STEADY_SPREAD)).fetchall()
-                local_steady["ports"] = frozenset((str(m).upper(), str(p).lower(), str(n)) for m, p, n in rows)
-                local_steady["anywhere"] = frozenset((p, n) for _, p, n in local_steady["ports"])
+                found = kept | frozenset((str(m).upper(), str(p).lower(), str(n)) for m, p, n in rows)
+                if found != kept:
+                    temporary = LOCAL_STEADY_FILE + ".tmp"
+                    with open(temporary, "w", encoding="utf-8") as handle:
+                        json.dump({"ports": sorted(list(x) for x in found)}, handle)
+                    os.replace(temporary, LOCAL_STEADY_FILE)
+                    local_steady["kept"] = found
+                local_steady["ports"] = found
+                local_steady["anywhere"] = frozenset((p, n) for _, p, n in found)
                 local_steady["at"] = now
             except Exception as exc:
                 # The last good set stays and the read is tried again in a
@@ -289,6 +313,45 @@ def local_port_label(protocol, port, dst=None):
     if port.isdigit() and int(port) >= 32768 and (str(dst or "").upper(), protocol, port) not in local_steady_ports():
         return f"{protocol} high", f"{protocol.upper()} random ports"
     return f"{protocol} {port}", f"{protocol.upper()} {port}"
+
+
+def local_port_within(wide, port_key):
+    """Is port_key the wide key itself, or (wide = 'udp high', the random
+    ports) a steady high port of that protocol: 'udp 47545'?"""
+    if wide == port_key:
+        return True
+    protocol, _, number = str(port_key or "").partition(" ")
+    return str(wide or "") == f"{protocol} high" and number.isdigit() and int(number) >= 32768
+
+
+def policy_steady_carry(st):
+    """A high port that has just become steady takes its pair's Random Ports
+    state with it (D-1367): the decision, the deleted card, the choice a
+    returned row carries and a watched change now also stand for the port by
+    its number, so the connection does not come back as new. True when
+    something was written. The first run only notes the ports there are:
+    what they were before can't be known."""
+    now_steady = local_steady_ports()
+    seen = st.get("steady_seen")
+    if seen is None:
+        st["steady_seen"] = sorted(list(x) for x in now_steady)
+        return True
+    new = now_steady - {tuple(x) for x in seen}
+    if not new:
+        return False
+    for mac, protocol, port in new:
+        tail = f"|{mac}|{protocol} high"
+        numbered = lambda key: f"{key[:-4]}{port}"
+        for name in ("decisions", "removed", "row_picks", "nc_refs"):
+            for key in [k for k in st[name] if k.endswith(tail)]:
+                if numbered(key) not in st[name]:
+                    st[name][numbered(key)] = json.loads(json.dumps(st[name][key]))
+        for f in st["flow"].values():
+            for key in [k for k in f.get("keys") or [] if k.endswith(tail)]:
+                if numbered(key) not in f["keys"]:
+                    f["keys"].append(numbered(key))
+    st["steady_seen"] = sorted(list(x) for x in now_steady)
+    return True
 
 
 def policy_state_load():
@@ -490,7 +553,19 @@ SILENCE_SCOPES = ("client", "group", "network", "all")
 SILENCE_DIRS = ("to", "from", "both")
 SILENCE_CAUGHT_DAYS = 7   # the hourly recording Policy reads holds 7 days
 silences_lock = threading.Lock()
+silences_change_lock = threading.Lock()   # around a whole read-change-save
 silence_hits = {}   # silence id -> {connection key: [label, last seen, flows]}, from the last build
+
+
+def silences_change(change):
+    """Read the silences, change the list (change(list) -> the new list) and
+    save it, as one step: two changes close together (two tabs, or New
+    Connections and Outbound) each read the file and the later save dropped
+    the other's (5 Dec 2026, D-1353). -> the list before."""
+    with silences_change_lock:
+        before = silences_load()
+        silences_save(change(list(before)))
+    return before
 
 
 def silences_load():
@@ -531,7 +606,9 @@ def silence_port_covers(ports, port_key):
     if not key:
         return True
     if key == "random":
-        return str(port_key).endswith(" high")
+        # Every port from 32768 up, by its number too once it is steady
+        # (D-1367): the silence used to stop covering a port that day.
+        return any(local_port_within(f"{p} high", port_key) for p in ("tcp", "udp"))
     return key == port_key
 
 
@@ -753,6 +830,7 @@ def policy_build(now=None):
     with policy_lock:
         st = policy_state_load()
     dirty = policy_peer_names(st, {key: p["name"] for key, p in peers.items()})
+    dirty = policy_steady_carry(st) or dirty
     silences, hits = [s for s in silences_load() if s.get("page", "policy") == "policy"], {}
     # Removed connections older than the recording itself are gone anyway.
     for key, at in list(st["removed"].items()):
@@ -1074,6 +1152,18 @@ def policy_build(now=None):
     # Confirmation once your rules do it, the watch, back to Review.
     if clear and policy_flow_step(st, conns, now):
         dirty = True
+
+    # A Random Ports decision with no traffic left, beside a decision of the
+    # same kind for the pair's steady port, said the same thing twice: the
+    # traffic it was made for is that port's now (D-1367).
+    for key in [k for k, d in decisions.items() if k.endswith(" high") and k not in conns and d.get("status") == "decided"] if conns else []:
+        twin = lambda k, d: (k.startswith(key[:-4]) and k[len(key) - 4:].isdigit() and int(k[len(key) - 4:]) >= 32768
+                             and d.get("status") == "decided" and d.get("intent") == decisions[key].get("intent"))
+        if any(twin(k, d) for k, d in decisions.items()) and not any(d.get("from") == key for d in decisions.values()):
+            del decisions[key]
+            st["row_picks"].pop(key, None)
+            st["nc_refs"].pop(key, None)
+            dirty = True
 
     for c in conns.values():
         key = c["key"]
@@ -2026,7 +2116,7 @@ def policy_quiet_match(st, c, pairs, now):
     named = policy_quiet_named(pairs)
     moved = sum(r["bytes"] for p in pairs for r in p.get("rows") or [] if r.get("outcome") == "blocked")
     for q in (st.get("quiet_patterns") or {}).values():
-        if (q["kind"] == "blocked" and q["port_key"] == c["port_key"] and q["rules"] == named and not moved
+        if (q["kind"] == "blocked" and local_port_within(q["port_key"], c["port_key"]) and q["rules"] == named and not moved
                 and all({p["src"]["mac"], p["dst"]["mac"]} == set(q["pair"]) for p in pairs)
                 and (c.get("blocked_24h") or 0) <= q.get("max_day", POLICY_QUIET_MAX_DAY)):
             newest = max(p["last_blocked"] for p in pairs)
@@ -3010,9 +3100,7 @@ def api_silence_add(payload: dict = Body(default={})):
     now = time.time()
     found = silence_preview(s)
     s = {"id": f"s{int(now * 1000)}", "at": now, "page": "policy", **s}
-    silences = silences_load()
-    silences.append(s)
-    silences_save(silences)
+    silences_change(lambda silences: silences + [s])
     msg = f"Silenced: {silence_words(s)}. {len(found)} row{'' if len(found) == 1 else 's'} left New Connections and Violations. Stop Silencing is on Decisions & Silences."
     # Off the page now; the full build (about 10 seconds, D-1278) follows behind.
     # Stamped now, not when the request began (5 Dec 2026, D-1327): the look
@@ -3034,11 +3122,9 @@ def api_silence_add(payload: dict = Body(default={})):
 @app.post("/api/silences/remove")
 def api_silence_remove(payload: dict = Body(default={})):
     sid = Fields(payload).text("id", 40)
-    silences = silences_load()
-    gone = [s for s in silences if s["id"] == sid]
+    gone = [s for s in silences_change(lambda silences: [s for s in silences if s["id"] != sid]) if s["id"] == sid]
     if not gone:
         return {"ok": False, "error": "That silence is gone."}
-    silences_save([s for s in silences if s["id"] != sid])
     if gone[0].get("page") == "outbound":
         from traffic import outbound_data, outbound_silence_words   # traffic.py loads after this file
         outbound_data(fresh=True)

@@ -2802,8 +2802,11 @@ def wifi_signal_note(stations, now):
             o["hours"] += 1
             if slot.get("min_fixed") is not None:   # hours saved before 24 Nov 2026 have none
                 o["fixed"] = slot["min_fixed"] if o["fixed"] is None else min(o["fixed"], slot["min_fixed"])
-    covered = min(24, (now - d["since"]) / 3600)
-    state["wifi_power"] = {"covered_hours": round(covered, 1), "radios": {
+    # The hours of the last 24 that hold readings (5 Dec 2026, D-1377), not
+    # the time since the first reading ever: after a long stop that said
+    # "24 hours" at once.
+    covered = sum(1 for h in d["hours"] if int(h) >= now - 86400)
+    state["wifi_power"] = {"covered_hours": covered, "radios": {
         key: {"weakest": o["weakest"], "clients": len(o["macs"]), "hours": o["hours"],
               "weakest_fixed": o["fixed"], "clients_fixed": sum(1 for m in o["macs"] if str(m).upper() not in moving),
               "changed_at": (d["power"].get(key) or {}).get("changed_at")} for key, o in out.items()},
@@ -2833,9 +2836,15 @@ wifi_clients_lock = threading.Lock()
 
 
 def wifi_clients_note(stations, now):
-    if now - wifi_clients["sampled"] < WIFI_CLIENTS_EVERY:
+    last = wifi_clients["sampled"]
+    if now - last < WIFI_CLIENTS_EVERY:
         return
-    wifi_clients["sampled"] = now
+    # One sample per minute of real time (5 Dec 2026, D-1380): the next minute
+    # is counted from when this one was due, not from the pass that took it
+    # (a pass comes some seconds late, the clock restarted there, and the
+    # "minutes" and "hours" ran 5 to 25% short: "24 hours" took about 26).
+    # After a gap the clock starts afresh, so a stop counts as nothing.
+    wifi_clients["sampled"] = last + WIFI_CLIENTS_EVERY if now - last < 2 * WIFI_CLIENTS_EVERY else now
     with wifi_clients_lock:
         if wifi_clients["data"] is None:
             with eh_lock, eh_db() as c:
@@ -2851,9 +2860,21 @@ def wifi_clients_note(stations, now):
                 pw = wifi_power_held(ap_id, band_)
                 if pw is None:
                     continue
-                at = d.setdefault("by_power", {}).setdefault(f"{ap_id}|{band_}", {}).setdefault(f"{pw:g}", {"since": round(now), "last": round(now), "samples": 0, "clients": {}})
+                powers = d.setdefault("by_power", {}).setdefault(f"{ap_id}|{band_}", {})
+                latest = max(powers, key=lambda p_: powers[p_].get("last", 0), default=None)
+                at = powers.setdefault(f"{pw:g}", {"since": round(now), "last": round(now), "samples": 0, "clients": {}})
+                # Each period on its own (5 Dec 2026, D-1379): [start, end,
+                # minutes]. A power used again after another starts a new
+                # period; "since" to "last" alone read as one long period over
+                # the days between. A setting recorded before this was kept
+                # starts with its one period so far. The newest 50 are kept.
+                periods = at.setdefault("periods", [[at["since"], at["last"], at["samples"]]])
+                if latest != f"{pw:g}" and periods[-1][2]:
+                    periods.append([round(now), round(now), 0])
+                    del periods[:-50]
                 at["samples"] += 1
-                at["last"] = round(now)
+                at["last"] = periods[-1][1] = round(now)
+                periods[-1][2] += 1
         for mac, st in stations.items():
             mac = str(mac).upper()
             ap, band, rssi, snr = st.get("ap_id"), st.get("band"), safe_number(st.get("rssi")), safe_number(st.get("snr"))
@@ -3009,7 +3030,10 @@ def wifi_clients_summary(d, now):
                      "down_best": round(best[(key, mac)], 1) if best.get((key, mac)) else None,
                      "moving": mac in moving}
                     for mac, o in macs.items() if o[0]]
-    return {"since": d.get("since"), "covered_hours": round(min(24, (now - (d.get("since") or now)) / 3600), 1), "radios": out, "pulled": pulled, "border": border,
+    # "covered_hours": the hours of the last 24 that hold a sample (5 Dec 2026,
+    # D-1377). It was the time since the first sample ever, so after a long
+    # stop of the dashboard the power advice came through on a few hours.
+    return {"since": d.get("since"), "covered_hours": sum(1 for h in d["hours"] if int(h) >= day), "radios": out, "pulled": pulled, "border": border,
             "roaming": {m: {"k": r.get("k"), "v": r.get("v")} for m, r in (d.get("roaming") or {}).items()},
             "settings": wifi_settings_summary(d)}
 
@@ -3018,7 +3042,10 @@ def wifi_settings_summary(d):
     """Each radio's power settings so far (D-1300): when, how many hours of
     readings, how many clients, and against the power it runs at now the
     same clients' download rate (median of each client's ratio; clients with
-    30 or more minutes of data moving at both) and SNR."""
+    30 or more minutes of data moving at both) and SNR. "periods" (D-1379):
+    each time the power was in use, with its own start, end and hours;
+    "since", "last" and "hours" stay the first start, the last end and the
+    hours of all its periods together."""
     aps = state.get("access_points") or {}
     out = {}
     for rk, powers in (d.get("by_power") or {}).items():
@@ -3029,7 +3056,9 @@ def wifi_settings_summary(d):
         o = {"now": now_k, "powers": {}}
         for p_, at in powers.items():
             cl = at.get("clients") or {}
-            e = {"since": at.get("since"), "last": at.get("last"), "hours": round(at.get("samples", 0) * WIFI_CLIENTS_EVERY / 3600, 1), "clients": len(cl)}
+            e = {"since": at.get("since"), "last": at.get("last"), "hours": round(at.get("samples", 0) * WIFI_CLIENTS_EVERY / 3600, 1), "clients": len(cl),
+                 "periods": [{"since": s, "last": l, "hours": round(n * WIFI_CLIENTS_EVERY / 3600, 1)}
+                             for s, l, n in at.get("periods") or [[at.get("since"), at.get("last"), at.get("samples", 0)]]]}
             if p_ != now_k and cur:
                 ratios, snrs = [], []
                 for mac, v in cl.items():
@@ -3157,15 +3186,26 @@ def site_walk_level(text):
 
 
 def site_walk_power_then(end, seen):
-    """A walk's TX power per "ap|band" when it was made, for walks added
-    before the power was kept with them (D-1300): the "before" of the first
-    power change logged after the walk, else the power now."""
-    aps = state.get("access_points") or {}
+    """A walk's TX power per "ap|band" when it was made (its last reading
+    at `end`): the power before the first power change logged after the
+    walk, else the power the radio runs at now (also when the change
+    history doesn't reach back to the walk: nothing is guessed). A power
+    that lasted under WIFI_POWER_HOLD seconds is a one-reading blip, no
+    setting (D-1345): it is passed over, the change dated from when the
+    power after it came (5 Dec 2026, D-1378)."""
     out = {}
     with eh_lock, eh_db() as c:
         for ap, band in seen:
-            row = c.execute("SELECT before FROM unit_events WHERE unit_id=? AND band=? AND kind='power' AND at>? ORDER BY at LIMIT 1", (ap, band, end)).fetchone()
-            v = safe_number(row[0]) if row else safe_number((((aps.get(ap) or {}).get("radios_live") or {}).get(band) or {}).get("tx_power"))
+            held = []   # the changes that held: [when, power before, power after]
+            for at, before, after in c.execute("SELECT at, before, after FROM unit_events WHERE unit_id=? AND band=? AND kind='power' ORDER BY at", (ap, band)).fetchall():
+                if held and at - held[-1][0] < WIFI_POWER_HOLD:
+                    before = held.pop()[1]
+                    if before == after:
+                        continue
+                held.append((at, before, after))
+            v = next((safe_number(before) for at, before, _ in held if at > end), None)
+            if v is None:
+                v = wifi_power_held(ap, band)
             if v is not None:
                 out[f"{ap}|{band}"] = v
     return out
@@ -3189,7 +3229,7 @@ def site_walks_publish():
         # Older bands (owner, 5 Dec 2026, D-1286): an AP's channel then and now
         # differ, or its power changed since. The walk keeps counting; a power
         # change is allowed for: the AP's readings move by the change, from
-        # its power when the walk was added (kept with the walk) to now.
+        # its power when the walk was made (kept with the walk) to now.
         seen, stale, shift = {}, {}, {}
         for x, ap in tagged:
             if ap:
@@ -3421,9 +3461,13 @@ def api_site_walk_upload(payload: dict = Body(default={})):
         walks = site_walks_load()
         replaced = [w for w in walks if level and w.get("level") == level]
         walks[:] = [w for w in walks if w not in replaced]
-        # Each radio's power now, so later power changes can be allowed for (D-1286).
-        power = {f"{ap}|{band}": wifi_power_held(ap, band) for ap, a in (state.get("access_points") or {}).items()
-                 for band, r in (a.get("radios_live") or {}).items() if r and r.get("tx_power") is not None}
+        # Each radio's power when the walk was made, so power changes since
+        # can be allowed for (D-1286). At the walk's last reading, not at the
+        # upload (5 Dec 2026, D-1378): a walk uploaded after a power change
+        # was kept at the new power, and its readings were then not moved.
+        power = site_walk_power_then(max(x[0] for x in readings),
+                                     [(ap, band) for ap, a in (state.get("access_points") or {}).items()
+                                      for band, r in (a.get("radios_live") or {}).items() if r and r.get("tx_power") is not None])
         walks.append({"id": max([w["id"] for w in walks + replaced] + [0]) + 1, "file": file, "uploaded_at": time.time(),
                       "level": level, "readings": readings, "power": power})
         del walks[:-SITE_WALK_MAX_WALKS]
@@ -3601,9 +3645,12 @@ def client_home_changed(rec, key, rssi, start, before, now):
 
 
 def client_homes_note(stations, now):
-    if now - client_homes["sampled"] < HOME_EVERY:
+    last = client_homes["sampled"]
+    if now - last < HOME_EVERY:
         return
-    client_homes["sampled"] = now
+    # One sample per minute of real time, as the Wi-Fi clients record
+    # (5 Dec 2026, D-1380): counted from when it was due; afresh after a gap.
+    client_homes["sampled"] = last + HOME_EVERY if now - last < 2 * HOME_EVERY else now
     with client_homes_lock:
         d = client_homes_load()
         # The last pass was long ago: the dashboard wasn't looking (a restart,

@@ -85,6 +85,15 @@ def rulecheck_same_time(a, b):
     return rulecheck_when(a) == rulecheck_when(b)
 
 
+def rulecheck_covers_time(over, under):
+    """Does `over` run whenever `under` does: it is on all the time, or the
+    two run at the same times (5 Dec 2026, D-1373: a scheduled rule under an
+    always-on rule that covers it was no longer reported, because only equal
+    times counted). Not the other way round: a rule on a schedule doesn't
+    cover one that is always on."""
+    return rulecheck_when(over) is None or rulecheck_same_time(over, under)
+
+
 def rulecheck_rank(rule):
     """Tier, then level: a lower pair comes first in Firewalla's order."""
     return (rule.get("seq") if rule.get("seq") is not None else 2, access_rule_level(rule))
@@ -256,7 +265,7 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
             continue
         wide, between = {}, {}
         for m in covered:
-            w = min((o for o in by_client[m] if o is not r and o.get("action") == r.get("action") and rulecheck_same_time(o, r)
+            w = min((o for o in by_client[m] if o is not r and o.get("action") == r.get("action") and rulecheck_covers_time(o, r)
                      and rulecheck_rank(o)[0] == rulecheck_rank(r)[0] and rulecheck_rank(o) > rulecheck_rank(r)
                      and rulecheck_target_covers(o, r) and rulecheck_direction_covers(o, r)), key=rulecheck_rank, default=None)
             if w is None:
@@ -289,7 +298,7 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
         covered = on[r.get("pid")]
         first = {}
         for m in covered:
-            winner = min((o for o in by_client[m] if o is not r and rulecheck_rank(o) < rulecheck_rank(r) and rulecheck_same_time(o, r)
+            winner = min((o for o in by_client[m] if o is not r and rulecheck_rank(o) < rulecheck_rank(r) and rulecheck_covers_time(o, r)
                           and rulecheck_target_covers(o, r) and rulecheck_direction_covers(o, r)),
                          key=lambda o: (rulecheck_rank(o), 0 if o.get("action") == "allow" else 1), default=None)
             if winner is None:
@@ -322,8 +331,8 @@ def rule_findings(rules, groups, sides, clients=(), now=None):
     for key, group in same_key.items():
         allows = [r for r in group if r.get("action") == "allow"]
         for b in (r for r in group if r.get("action") == "block"):
-            a = next((x for x in allows if rulecheck_direction_covers(x, b) and rulecheck_same_time(x, b)), None)
-            part = None if a or (b.get("direction") or "bidirection") != "bidirection" else next((x for x in allows if rulecheck_same_time(x, b)), None)
+            a = next((x for x in allows if rulecheck_direction_covers(x, b) and rulecheck_covers_time(x, b)), None)
+            part = None if a or (b.get("direction") or "bidirection") != "bidirection" else next((x for x in allows if rulecheck_covers_time(x, b)), None)
             if not a and not part:
                 continue
             a = a or part

@@ -2382,8 +2382,11 @@ def howto_list_name(units, dsts, words):
 
 
 def howto_unnumbered(name):
-    """A name without the number in front: "G20 ", "T120 ", "U20 ", "UT20 "."""
-    return re.sub(r"^[A-Za-z]{1,2}\d{1,4}\s+", "", str(name or "").strip())
+    """A name without the number in front: "G20 ", "T120 ", "U20 ", "UT20 ".
+    Only those letters (5 Dec 2026, D-1374): any one or two letters and a
+    number were taken off, so a client named after its model ("S24 ...")
+    lost that word in a new list's name."""
+    return re.sub(r"^(?:[GgTtUu]|[Uu][Tt])\d{1,4}\s+", "", str(name or "").strip())
 
 
 def howto_short_name(name):
@@ -3843,7 +3846,10 @@ def howto_trial(fix, rules, groups, sides, iso, paused):
 # Ports are only limited by target-list lines here, so the checker is asked
 # about: the ports you asked for, each port a target list names for the pair,
 # and a port nothing names ("the rest"), TCP and UDP.
-HOWTO_REST_PORTS = (("tcp", 9), ("udp", 9))
+# Port 4 (5 Dec 2026, D-1374): no service uses it. It was 9, which a
+# Wake-on-LAN rule or list line names.
+HOWTO_REST_PORT = 4
+HOWTO_REST_PORTS = (("tcp", HOWTO_REST_PORT), ("udp", HOWTO_REST_PORT))
 
 
 def howto_port_picture(a, b, groups, rules, iso, paused, asked=()):
@@ -3949,7 +3955,7 @@ def howto_keep_ends(opened, suffix):
         ns = [n for p, n in opened if p == proto]
         if not ns:
             continue
-        if "any" in ns or (proto, 9) in HOWTO_REST_PORTS and 9 in ns:
+        if "any" in ns or HOWTO_REST_PORT in ns:
             out.append(f",{proto}:1-65535")
         else:
             out.append(f",{proto}:{','.join(str(n) for n in sorted(set(ns)))}")
@@ -4893,6 +4899,22 @@ def howto_renumber_lists(steps, earlier):
     list of the same name is the same list (the rows share it) and is left."""
     taken = howto_new_lists(earlier)
     number = lambda name: (re.match(r"^([A-Za-z]{1,2}\d{1,4})\s", name) or [None, None])[1]
+    # A new group of this row's that an earlier row's different new group
+    # already has the number of gets the next one, with its lists and rules
+    # (5 Dec 2026, D-1372: two rows that each need a group of their own were
+    # both told "G260 …" and "T260 …").
+    groups_made = lambda rows: [m.group(1) for s in rows for m in [re.search(r'Make a group "([^"]+)"', str(s.get("title") or ""))] if m]
+    before = groups_made(earlier)
+    for gname in groups_made(steps):
+        digits = (re.match(r"^[Gg](\d{1,4})\s", gname) or [None, None])[1]
+        if gname in before or not digits or not any(re.match(rf"^[Gg]{digits}\s", e) for e in before):
+            continue
+        fresh = f"{howto_next_number(before + taken + groups_made(steps) + howto_new_lists(steps)):02d}"
+        renumber = lambda v: (re.sub(rf"\b([GgTt]){digits}(?= )", lambda m: m.group(1) + fresh, v) if isinstance(v, str)
+                              else [renumber(x) for x in v] if isinstance(v, (list, tuple))
+                              else {k: renumber(x) for k, x in v.items()} if isinstance(v, dict) else v)
+        steps = [renumber(s) for s in steps]
+        before.append(re.sub(rf"^([Gg]){digits}(?= )", lambda m: m.group(1) + fresh, gname))
     # A group's number is shared by its lists on purpose (T## = G##): never moved.
     made = [m.group(1) for s in list(earlier) + list(steps) for m in [re.search(r'Make a group "([^"]+)"', str(s.get("title") or ""))] if m]
     group_numbers = {howto_group_list_prefix(n).strip() for n in [g.get("name") for g in access_sides()[1].values()] + made} - {""}

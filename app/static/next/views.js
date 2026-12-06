@@ -104,12 +104,12 @@
         const busy = p && (p.status === "queued" || p.status === "working");
         // (No pill in its corner, owner 22 Nov 2026: the digest colours what needs you itself.)
         const days = (g.days || []).length > 1 ? `<label class="dg-pick"><select data-view-search="digest" aria-label="Show the digest of">${g.days.map(d =>
-            `<option value="${F.esc(d.day)}"${d.day === g.day ? " selected" : ""}>${F.esc(new Date(d.day + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))}${d.needs ? ` · ${d.needs} need you` : ""}</option>`).join("")}</select></label>` : "";
+            `<option value="${F.esc(d.day)}"${d.day === g.day ? " selected" : ""}>${F.esc(new Date(d.day + "T12:00").toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" }))}${d.skipped ? " · skipped" : d.needs ? ` · ${d.needs} need you` : ""}</option>`).join("")}</select></label>` : "";
         const wait = busy ? `<div class="ai-box small"><span class="ai-spin" aria-hidden="true"></span> ${g.worker_up ? "Claude is writing the digest (about a minute)…" : g.ask_off ? claudeOff(g) : "Waiting for Claude: it isn't running on the NAS right now."}</div>`
             : p?.status === "error" ? `<div class="ai-box small warn">The digest couldn't be written: ${F.esc(p.error || "unknown error")}. Write Digest Now retries.</div>` : "";
         // Written without Claude (Ask Claude off, 30 Nov 2026): the dashboard's own lines only.
-        const by = a?.no_claude ? `Written ${F.dateTime(a.at)} without Claude (Ask Claude is off on Settings)` : `Written ${F.dateTime(a?.at)} by Claude · advice only`;
-        const mail = a?.mail?.ok ? `emailed ${F.dateTime(a.mail.at)}` : !g.mail_ready ? "email not set up"
+        const by = a?.skipped ? `Skipped ${F.dateTime(a.at)}: Claude could not be reached` : a?.no_claude ? `Written ${F.dateTime(a.at)} without Claude (Ask Claude is off on Settings)` : `Written ${F.dateTime(a?.at)} by Claude · advice only`;
+        const mail = a?.skipped ? "" : a?.mail?.ok ? `emailed ${F.dateTime(a.mail.at)}` : !g.mail_ready ? "email not set up"
             : a?.mail ? `<span class="warn">email failed: ${F.esc(a.mail.error || "")}</span>` : "";
         // Short on Status (owner, 22 Nov 2026): the summary and its two lines;
         // Read the Full Digest opens the whole digest in a pop-up (the box sits
@@ -6057,14 +6057,25 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // same clients' download rates there were no better than now (under
     // 10% higher), so the advice doesn't swing between old settings. The
     // cap still brings a radio down.
-    const RADIO_TRIED = { hours: 24, clients: 3, better: 1.1 };
+    // Too few clients to compare (5 Dec 2026, D-1381: most 5 and 6 GHz radios
+    // never have three): a power left under 7 days ago is still not gone
+    // back to, unless a client's slow speed asks for more power.
+    const RADIO_TRIED = { hours: 24, clients: 3, better: 1.1, restDays: 7 };
     function radioPower(data, r) {
         const a = radioPowerAdvice(data, r);
         if (!["up", "down"].includes(a.act) || a.cap || a.target == null) return a;
         const was = (((data.wifi_clients || {}).settings || {})[`${r.id}|${r.band}`]?.powers || {})[String(a.target)];
-        if (!was || was.hours < RADIO_TRIED.hours || (was.down_clients || 0) < RADIO_TRIED.clients || was.down_vs_now >= RADIO_TRIED.better) return a;
+        if (!was) return a;
+        // Each time the power was in use, on its own (D-1379).
+        const tried = (was.periods?.length ? was.periods : [was]).map(p => `${F.dateTime(p.since)} to ${F.dateTime(p.last)} (${Math.round(p.hours)} hours)`).join(", and ");
+        if ((was.down_clients || 0) < RADIO_TRIED.clients) {
+            const days = (Date.now() / 1000 - was.last) / 86400;
+            if (a.slow || !(days < RADIO_TRIED.restDays)) return a;
+            return { act: "keep", text: `${a.target} dBm was in use ${tried} and left ${days < 1 ? "under a day" : `${Math.floor(days)} day${Math.floor(days) === 1 ? "" : "s"}`} ago; too few clients were on both settings to compare them, so it isn't gone back to for ${RADIO_TRIED.restDays} days. Keep ${r.power} dBm (the rule alone said: ${a.text})`, tone: "muted" };
+        }
+        if (was.hours < RADIO_TRIED.hours || was.down_vs_now >= RADIO_TRIED.better) return a;
         const pct = Math.round(100 * (was.down_vs_now - 1));
-        return { act: "keep", text: `${a.target} dBm was tried ${F.dateTime(was.since)} to ${F.dateTime(was.last)} (${Math.round(was.hours)} hours): the same ${was.down_clients} clients' download rates there were ${pct === 0 ? "the same as" : pct > 0 ? `${pct}% higher than` : `${-pct}% lower than`} now, so going back gains nothing. Keep ${r.power} dBm (the rule alone said: ${a.text})`, tone: "muted" };
+        return { act: "keep", text: `${a.target} dBm was tried ${tried}: the same ${was.down_clients} clients' download rates there were ${pct === 0 ? "the same as" : pct > 0 ? `${pct}% higher than` : `${-pct}% lower than`} now, so going back gains nothing. Keep ${r.power} dBm (the rule alone said: ${a.text})`, tone: "muted" };
     }
     function radioPowerAdvice(data, r) {
         const wp = data.wifi_power || {}, wc = data.wifi_clients || {}, dbm = x => String(Math.round(x)).replace("-", "−");
@@ -6147,7 +6158,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const edge = rows[0], about = `${rows.length} client${rows.length === 1 ? "" : "s"} in 24 hours, weakest ${edge.name} at ${dbm(edge.rssi)} dBm${edge.snr != null ? `, SNR ${Math.round(edge.snr)}` : ""}${borders ? `; ${borders} border client${borders === 1 ? "" : "s"} left out${unsteered ? ` (${unsteered} can't be steered: no 802.11v, so ${unsteered === 1 ? "it chooses" : "they choose"} on ${unsteered === 1 ? "its" : "their"} own)` : ""}` : ""}`;
         const roomText = estimated ? `every fixed client should still hear it at −70 dBm or better (${about})` : `Its clients have margin (${about})`;
         if (slow.length && up > now)
-            return { act: "up", target: up, text: `the AP's speed to ${names(slow)} runs under 40% of its best here while the AP hears ${slow.length === 1 ? "it" : "them"} well: the AP is too quiet for ${slow.length === 1 ? "it" : "them"}. ${up} dBm, then judge again`, tone: "warn" };
+            return { act: "up", target: up, slow: true, text: `the AP's speed to ${names(slow)} runs under 40% of its best here while the AP hears ${slow.length === 1 ? "it" : "them"} well: the AP is too quiet for ${slow.length === 1 ? "it" : "them"}. ${up} dBm, then judge again`, tone: "warn" };
         if (weak.length)
             return { act: "placement", text: `the AP hears ${names(weak)} weakly (under −75 dBm or SNR under 20): more AP power can't reach the client's side. Keep the power; move the client or an AP closer`, tone: "warn" };
         // A client that probably hears the AP under -70 (D-1281): up 3 dB, as
@@ -6248,8 +6259,17 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // what sharing a block costs is how often they were under 20 dB
             // apart (it measures the contention directly), from 1 (never) to
             // 11 (everywhere); the roams count only for pairs not measured.
-            const weightOn = b => (x, y) => { const ap = radioApart(data, b, x, y);
-                return ap ? 10 * ap.share : weight(x, y); };
+            // Where a band has walked pairs, an unwalked pair's roams go on
+            // the same scale (5 Dec 2026, D-1382): the most roams of any
+            // pair counts as 11, so a part-walked house isn't ruled by the
+            // pairs not walked.
+            const ids = radios.map(r => r.id).filter((id, i, all) => all.indexOf(id) === i);
+            const most = Math.max(0, ...ids.flatMap(x => ids.map(y => x === y ? 0 : weight(x, y))));
+            const weightOn = b => {
+                const walked = ids.some(x => ids.some(y => x !== y && radioApart(data, b, x, y)));
+                return (x, y) => { const ap = radioApart(data, b, x, y);
+                    return ap ? 10 * ap.share : walked && most > 0 ? 10 * weight(x, y) / most : weight(x, y); };
+            };
             const plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weightOn(b), planDefs[b], follows, nearby(b))]));
             // A lightly used band (owner, 5 Dec 2026, D-1282; D-1295: busy
             // alone, whatever the client count): every AP under 10% busy, so

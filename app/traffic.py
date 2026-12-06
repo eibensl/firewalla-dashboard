@@ -47,7 +47,7 @@ from access import (
 from connections import connections_details, connections_guess, details_load
 from policy import (
     LOCAL_PORT_SERVICES, local_block_kind, local_no_client, local_port_label, policy_blocked_text,
-    silence_options, silence_side_covers, silence_side_from, silences_load, silences_save,
+    silence_options, silence_side_covers, silence_side_from, silences_change, silences_load,
 )
 
 
@@ -609,9 +609,7 @@ def api_outbound_silence_add(payload: dict = Body(default={})):
     now = time.time()
     found = outbound_silence_preview(s)
     s = {"id": f"s{int(now * 1000)}", "at": now, **s}
-    silences = silences_load()
-    silences.append(s)
-    silences_save(silences)
+    silences_change(lambda silences: silences + [s])
     outbound_data(fresh=True)
     return {"ok": True, "message": f"Silenced: {outbound_silence_words(s)}. {len(found)} item{'' if len(found) == 1 else 's'} filed as Normal. Stop Silencing is on Decisions & Silences."}
 
@@ -1543,6 +1541,8 @@ def msp_worker():
             url, token, _ = msp_settings()
             msp["off"] = not url   # Dashboard Health: optional, not a part that needs a look
             if not url:   # not set up, or removed on Settings: nothing to read
+                if msp.get("lists") or msp.get("alarms") or msp.get("box"):
+                    msp_forget()   # a read that was under way when it was removed left these (D-1370)
                 msp["error"] = None
                 msp["fails"] = 0
                 msp_link_set(False)
@@ -1569,6 +1569,12 @@ def msp_worker():
                 cursor = page.get("next_cursor")
                 if not cursor:
                     break
+            if msp_settings()[:2] != (url, token):
+                # Removed or changed on Settings while this read ran (5 Dec 2026,
+                # D-1370): what it read is dropped, or the old MSP's lists and
+                # alarms came back, and again from the kept copy at every start.
+                msp_forget()
+                continue
             msp.update({"alarms": sorted(alarms, key=lambda a: -(a["ts"] or 0)), "alarms_at": time.time(),
                         "at": time.time(), "error": None})
             msp["fails"] = 0
@@ -6060,6 +6066,9 @@ def patterns_tried(gid, rows, macs, retained, st, name_of, lines=()):
     return out
 
 
+patterns_needs_pass = {"started": 0, "shown": 0}
+
+
 def patterns_needs_publish(now=None):
     """What waits on Replace DAP, for the menu's * and Status's Needs You
     (D-1161 part 4): each new destination a locked-down group's block
@@ -6072,6 +6081,11 @@ def patterns_needs_publish(now=None):
     now = now or time.time()
     groups = [g for g in (state.get("groups") or {}).get("groups") or [] if g.get("members")]
     with patterns_lock:
+        # Passes are numbered as they start (5 Dec 2026, D-1371): a button starts
+        # one while the every-minute one may be mid-way with what it read before
+        # the click; that older pass ended last and put the item back.
+        patterns_needs_pass["started"] += 1
+        number = patterns_needs_pass["started"]
         st = patterns_state()
         changed = False
         for g in groups:
@@ -6126,7 +6140,11 @@ def patterns_needs_publish(now=None):
                 items.append({"kind": "offline", "group": gid, "group_name": g.get("name"), "mac": str(m).upper(),
                               "name": d.get("name") or m, "key": key, "at": last, "stopped": stopped})
     items.sort(key=lambda x: -(x["at"] or 0))
-    state["replace_dap"] = {"needs": len(items), "newest_at": max((x["at"] or 0 for x in items), default=0), "items": items[:50], "at": now}
+    with patterns_lock:
+        if number < patterns_needs_pass["shown"]:
+            return   # a pass that started later has already been shown
+        patterns_needs_pass["shown"] = number
+        state["replace_dap"] = {"needs": len(items), "newest_at": max((x["at"] or 0 for x in items), default=0), "items": items[:50], "at": now}
 
 
 def patterns_needs_worker():
