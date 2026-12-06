@@ -715,10 +715,14 @@ def wifi_status_worker():
             state["access_points"] = access_points
             # Site walks right after a restart (owner, 5 Dec 2026): as soon as
             # the access points are first read, not at the next client sample.
+            # Under the site-walk lock (5 Dec 2026, D-1346), like every change
+            # to the walks: without it a walk deleted while this ran was
+            # published again and stayed up to 5 minutes.
             if not wifi_clients["walks_published"]:
                 wifi_clients["walks_published"] = time.time()
                 try:
-                    site_walks_publish()
+                    with site_walks_lock:
+                        site_walks_publish()
                 except Exception as exc:
                     print("Site walk summary error:", exc)
 
@@ -2722,6 +2726,7 @@ def wifi_roams_note(stations, now):
 # almost every radio, and it held the power up everywhere.
 # ------------------------------------------------------------
 WIFI_SIGNAL_KEEP = 48 * 3600
+WIFI_POWER_HOLD = 60   # seconds a new TX power must hold before it counts as a change (D-1345)
 wifi_signal = {"data": None, "saved": 0, "moving": set(), "moving_at": 0}
 
 
@@ -2729,6 +2734,17 @@ def wifi_power_changed(key):
     """When this radio's ("ap|band") TX power last changed; None when it
     hasn't since the dashboard first saw it."""
     return (((wifi_signal["data"] or {}).get("power") or {}).get(key) or {}).get("changed_at")
+
+
+def wifi_power_held(ap, band):
+    """The TX power this radio runs at: the last one that held a minute
+    (5 Dec 2026, D-1345: a radio can report another power for one reading
+    and be back within seconds; that is no change of setting). The live
+    reading until the radio's power is first recorded."""
+    held = (((wifi_signal["data"] or {}).get("power") or {}).get(f"{ap}|{band}") or {}).get("power")
+    if held is None:
+        held = ((((state.get("access_points") or {}).get(ap) or {}).get("radios_live") or {}).get(band) or {}).get("tx_power")
+    return safe_number(held)
 
 
 def wifi_signal_note(stations, now):
@@ -2754,14 +2770,23 @@ def wifi_signal_note(stations, now):
     for h in [h for h in d["hours"] if int(h) < now - WIFI_SIGNAL_KEEP]:
         del d["hours"][h]
     # Power changes: each radio's live TX power against the last one seen.
+    # A new power counts once it has held WIFI_POWER_HOLD seconds (5 Dec 2026,
+    # D-1345: a one-reading blip started 24 hours of settling for nothing);
+    # the change is then dated from when the new power was first seen.
     for uid, a in (state.get("access_points") or {}).items():
         for band, r in (a.get("radios_live") or {}).items():
             p = (r or {}).get("tx_power")
             if p is None:
                 continue
             key, was = f"{uid}|{band}", d["power"].get(f"{uid}|{band}")
-            if not was or was.get("power") != p:
-                d["power"][key] = {"power": p, "changed_at": now if was else None}
+            if not was:
+                d["power"][key] = {"power": p, "changed_at": None}
+            elif was.get("power") == p:
+                was.pop("trying", None)
+            elif (was.get("trying") or {}).get("power") != p:
+                was["trying"] = {"power": p, "since": now}
+            elif now - was["trying"]["since"] >= WIFI_POWER_HOLD:
+                d["power"][key] = {"power": p, "changed_at": was["trying"]["since"]}
     if now - wifi_signal["saved"] >= 600:
         with eh_lock, eh_db() as c:
             eh_meta(c, "wifi_signal", d)
@@ -2822,8 +2847,8 @@ def wifi_clients_note(stations, now):
         # Every radio's power period (owner, 5 Dec 2026, D-1300), clients or
         # not: when each power started and ended, and its minutes.
         for ap_id, a in (state.get("access_points") or {}).items():
-            for band_, r in (a.get("radios_live") or {}).items():
-                pw = safe_number((r or {}).get("tx_power"))
+            for band_ in (a.get("radios_live") or {}):
+                pw = wifi_power_held(ap_id, band_)
                 if pw is None:
                     continue
                 at = d.setdefault("by_power", {}).setdefault(f"{ap_id}|{band_}", {}).setdefault(f"{pw:g}", {"since": round(now), "last": round(now), "samples": 0, "clients": {}})
@@ -2854,7 +2879,7 @@ def wifi_clients_note(stations, now):
             # before is remembered and the advice doesn't swing back to one
             # that did no better. [minutes, rssi sum, snr sum, snr minutes,
             # down minutes, down sum]
-            pw = safe_number(((((state.get("access_points") or {}).get(ap) or {}).get("radios_live") or {}).get(band) or {}).get("tx_power"))
+            pw = wifi_power_held(ap, band)
             if pw is not None:
                 rk = f"{ap}|{band}"
                 at = d.setdefault("by_power", {}).setdefault(rk, {}).setdefault(f"{pw:g}", {"since": round(now), "last": round(now), "samples": 0, "clients": {}})
@@ -2889,7 +2914,8 @@ def wifi_clients_note(stations, now):
         if now - wifi_clients["walks_published"] >= 300 and state.get("access_points"):
             wifi_clients["walks_published"] = now
             try:
-                site_walks_publish()
+                with site_walks_lock:   # as the upload and delete do (D-1346)
+                    site_walks_publish()
             except Exception as exc:
                 print("Site walk summary error:", exc)
 
@@ -2997,7 +3023,7 @@ def wifi_settings_summary(d):
     out = {}
     for rk, powers in (d.get("by_power") or {}).items():
         ap, band = rk.split("|", 1)
-        now_p = safe_number((((aps.get(ap) or {}).get("radios_live") or {}).get(band) or {}).get("tx_power"))
+        now_p = wifi_power_held(ap, band)
         now_k = None if now_p is None else f"{now_p:g}"
         cur = (powers.get(now_k) or {}).get("clients") or {}
         o = {"now": now_k, "powers": {}}
@@ -3178,7 +3204,7 @@ def site_walks_publish():
             live = ((aps.get(ap) or {}).get("radios_live") or {}).get(band) or {}
             if live.get("channel") is not None and int(live["channel"]) != ch:
                 stale.setdefault(band, []).append(f"{name(ap)} channel {ch} then, {live['channel']} now")
-            was, now_p = safe_number(then.get(f"{ap}|{band}")), safe_number(live.get("tx_power"))
+            was, now_p = safe_number(then.get(f"{ap}|{band}")), wifi_power_held(ap, band)
             if was is not None and now_p is not None and was != now_p:
                 shift[(ap, band)] = now_p - was
                 stale.setdefault(band, []).append(f"{name(ap)} power {was:g} then, {now_p:g} now (readings moved {now_p - was:+g} dB)")
@@ -3396,7 +3422,7 @@ def api_site_walk_upload(payload: dict = Body(default={})):
         replaced = [w for w in walks if level and w.get("level") == level]
         walks[:] = [w for w in walks if w not in replaced]
         # Each radio's power now, so later power changes can be allowed for (D-1286).
-        power = {f"{ap}|{band}": r.get("tx_power") for ap, a in (state.get("access_points") or {}).items()
+        power = {f"{ap}|{band}": wifi_power_held(ap, band) for ap, a in (state.get("access_points") or {}).items()
                  for band, r in (a.get("radios_live") or {}).items() if r and r.get("tx_power") is not None}
         walks.append({"id": max([w["id"] for w in walks + replaced] + [0]) + 1, "file": file, "uploaded_at": time.time(),
                       "level": level, "readings": readings, "power": power})

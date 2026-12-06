@@ -76,6 +76,7 @@ SO_KEEP_DAYS = 30                 # a blocked hit leaves the Seen list once no s
 SO_FETCH_BYTES = 80 * 1024 * 1024  # the most that is read of a list you added
 SO_OWN_SOURCES = 10               # sources you can add
 SO_MARK = "fwd-so"                # the marker in a list's Notes: [fwd-so:hostile:1]
+SO_EMPTY_LINE = "192.0.2.1"       # the one line of an emptied Seen list: an address set aside for examples (RFC 5737), used by nobody
 SO_NAME = re.compile(r"^(?=.{4,253}$)([a-z0-9_]([a-z0-9_\-]{0,61}[a-z0-9_])?\.)+[a-z][a-z0-9\-]{1,62}$")
 
 # key: (file, address, name, kind, what it lists, fewest entries a real download has)
@@ -241,6 +242,11 @@ def so_parse(lines):
             if SO_NAME.match(token) and not (page and so_shared_host(token)):
                 names.add("=" + token if page else token)
             continue
+        # A line wider than a /8 (IPv6: a /16) is left out (5 Dec 2026, D-1340):
+        # "1.2.3.4/0", a slip in a source, would name every address and turn
+        # the Hostile lines into "block everything".
+        if net.prefixlen < (8 if net.version == 4 else 16):
+            continue
         if not (net.is_private or net.is_loopback or net.is_multicast or net.is_unspecified or net.is_link_local or net.is_reserved):
             nets.add(net)
     return nets, names
@@ -329,7 +335,9 @@ def so_download(key, source):
     from a public https address only, 80 MB at most."""
     _, url, _, kind, _, fewest = source
     os.makedirs(DEST_LIST_DIR, exist_ok=True)
-    temporary = so_source_file(source) + ".download"
+    # Its own temporary file (5 Dec 2026, D-1343): two downloads of one source
+    # at once (Download Now pressed twice) wrote the same one.
+    temporary = f"{so_source_file(source)}.{threading.get_ident()}.download"
     info = so_files.setdefault(key, {})
     try:
         if kind == "any":
@@ -510,6 +518,9 @@ def so_scan(full=False):
             if mask:
                 hit["listed_at"] = now
         so_seen_in_msp(st, now)
+        for hit in st["hits"].values():
+            if hit["state"] == "queued" and so_ip6(hit):
+                hit.update(state="new", state_at=now)
         st["scan_hour"] = this_hour
         st["scanned_at"] = now
         so_save(st)
@@ -536,6 +547,14 @@ def so_seen_in_msp(st, now):
                 hit["elsewhere"] = found[1]
         elif hit.get("elsewhere") and not (found and found[0] not in ours):
             hit.pop("elsewhere")   # gone from that list: the Seen list takes it at the next update
+
+
+def so_ip6(hit):
+    """An IPv6 address: the Seen list never carries one (so_seen_lines), so it
+    can't be put on Pending Upload, and one put there before 5 Dec 2026 goes
+    back to To Decide (D-1342: it waited for ever and made the automatic
+    upload run every 5 minutes)."""
+    return hit["kind"] == "ip" and ":" in hit["target"]
 
 
 def so_publish(st):
@@ -610,6 +629,12 @@ def so_plan(st, remote=None):
     # The Seen list is always in the plan, so its name shows before anything is on it (it is created with its first line).
     # A full one goes on into a second list, and never back to fewer lists than were made.
     seen = so_seen_lines(st)
+    # MSP takes no empty list, so a Seen list already made whose last line
+    # was taken off carries one line that names nothing real (5 Dec 2026,
+    # D-1344: the last address stayed blocked in the MSP and the page said
+    # "0 to remove").
+    if not seen and made("seen"):
+        seen = [SO_EMPTY_LINE]
     for i in range(max(1, len(made("seen")), math.ceil(len(seen) / SO_LIST_LINES))):
         plan.append({"role": "seen", "index": i + 1, "name": so_list_name(st, "seen", i + 1), "lines": seen[i * SO_LIST_LINES:(i + 1) * SO_LIST_LINES]})
     for p in plan:
@@ -644,7 +669,7 @@ def so_plan_public(st):
     for p in so_plan(st):
         there = msp["lists"].get(p["id"]) if p["id"] else None
         have, want = set(str(t).strip() for t in (there or {}).get("targets") or []), set(p["lines"])
-        out.append({"role": p["role"], "index": p["index"], "name": p["name"], "id": p["id"], "lines": len(p["lines"]),
+        out.append({"role": p["role"], "index": p["index"], "name": p["name"], "id": p["id"], "lines": len([l for l in p["lines"] if l != SO_EMPTY_LINE]),
                     "in_msp": bool(there), "add": len(want - have) if p["lines"] or not there else 0, "remove": len(have - want) if p["lines"] else 0,
                     "msp_name": (there or {}).get("name"), "rename": bool(there and there.get("name") != p["name"]), "new_list": p["new_list"],
                     "rules": [pid for pid, _ in rules.get(str(p["id"])) or []], "domain_only": [pid for pid, only in rules.get(str(p["id"])) or [] if only], "pushed_at": next((l.get("pushed_at") for l in st["lists"] if l["id"] == p["id"]), None)})
@@ -811,10 +836,19 @@ def second_opinion_worker():
             if st["settings"]["mode"] == "keep" and so_token_read() and time.time() - so_push_state["tried_at"] > 240:
                 with so_lock:
                     st = so_load()
-                waiting = any(h["state"] == "queued" for h in st["hits"].values())
+                waiting = any(h["state"] == "queued" and not so_ip6(h) for h in st["hits"].values())
                 if waiting or changed or time.time() - (st.get("pushed_at") or 0) > SO_REFRESH_SECONDS:
                     so_push_state["tried_at"] = time.time()
-                    so_push(so_token_read(), "skip")
+                    result = so_push(so_token_read(), "skip")
+                    if not result.get("ok") and "created" not in result and result.get("error"):
+                        # It never got as far as the lists (the MSP didn't answer or
+                        # refused the token): said on the page like any upload's
+                        # errors (5 Dec 2026, D-1341: nothing was said).
+                        with so_lock:
+                            st = so_load()
+                            st["push_note"] = {"at": time.time(), "created": 0, "updated": 0, "same": 0,
+                                               "errors": ["The automatic upload didn't run: " + result["error"]]}
+                            so_save(st)
         except Exception as exc:
             print("Second Opinion error:", exc)
         time.sleep(SO_EVERY)
@@ -880,6 +914,8 @@ def api_second_opinion_hit(payload: dict = Body(default={})):
         hit = st["hits"].get(hid)
         if not hit or not to:
             return {"ok": False, "error": "That hit is no longer listed."}
+        if to == "queued" and so_ip6(hit):
+            return {"ok": False, "error": "The Seen list takes IPv4 addresses and site names only, so an IPv6 address can't be uploaded. Block it in the Firewalla app, then Dismiss it here."}
         if to == "dismissed":
             # The sources that name it now: only one outside these brings it back.
             hit["dismissed_sources"] = sorted(set(hit.get("dismissed_sources") or []) | set(hit.get("sources") or []))

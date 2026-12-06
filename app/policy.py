@@ -253,7 +253,6 @@ def local_steady_ports():
     with local_steady_lock:
         now = time.time()
         if now - local_steady["at"] >= LOCAL_STEADY_REFRESH:
-            local_steady["at"] = now
             try:
                 with local_traffic_connection() as connection:
                     rows = connection.execute("""
@@ -263,7 +262,12 @@ def local_steady_ports():
                         (int(now - LOCAL_STEADY_DAYS * 86400), LOCAL_STEADY_STARTS, LOCAL_STEADY_SPREAD)).fetchall()
                 local_steady["ports"] = frozenset((str(m).upper(), str(p).lower(), str(n)) for m, p, n in rows)
                 local_steady["anywhere"] = frozenset((p, n) for _, p, n in local_steady["ports"])
+                local_steady["at"] = now
             except Exception as exc:
+                # The last good set stays and the read is tried again in a
+                # minute (5 Dec 2026, D-1328: a failed read counted as read
+                # for the 10 minutes).
+                local_steady["at"] = now - LOCAL_STEADY_REFRESH + 60
                 print("Steady high ports couldn't be read:", exc)
         return local_steady["ports"]
 
@@ -513,7 +517,10 @@ def silence_side_covers(side, mac, sides, place):
         return mac.upper() == sid.upper()
     known = sides.get(mac) or {}
     if scope == "group":
-        return sid in {str(g) for g in known.get("groups") or []} or place == "g" + sid
+        # The place a connection was recorded under counts only for a client
+        # Firewalla no longer lists (5 Dec 2026, D-1329: a client taken out of
+        # a silenced group into no group stayed silenced for a week).
+        return sid in {str(g) for g in known.get("groups") or []} or (mac not in sides and place == "g" + sid)
     if scope == "network":
         return known.get("network") == sid or place == "n" + sid
     return False
@@ -2893,6 +2900,20 @@ def silence_options(mac, sides, groups, place=""):
     return out
 
 
+def silence_client_id(text):
+    """One end of a connection as a silence names it: a client's MAC, or,
+    for an end with no client, its address or its VPN peer's key, kept as
+    written (5 Dec 2026, D-1326: every id was upper-cased, cut at 40 and had
+    to be a MAC, so "This client" was refused for these). "" when it is
+    none of them."""
+    text = str(text or "").strip()[:80]
+    if Fields.MAC.match(text.upper()):
+        return text.upper()
+    if re.match(r"^\d{1,3}(\.\d{1,3}){3}$", text) or re.match(r"^[A-Z0-9]+_PEER:\S+$", text):
+        return text
+    return ""
+
+
 def silence_port_options(port_key, port_label):
     if str(port_key).endswith(" high"):
         first = {"key": "random", "label": "Random Ports (TCP + UDP)"}
@@ -2905,8 +2926,8 @@ def silence_port_options(port_key, port_label):
 def api_silence_choices(src: str = "", dst: str = "", port_key: str = "", port: str = "", src_place: str = "", dst_place: str = ""):
     """What the Silence… dialog offers for one New Connections row."""
     sides, groups = access_sides()
-    return {"src": silence_options(src.upper()[:40], sides, groups, src_place[:80]),
-            "dst": silence_options(dst.upper()[:40], sides, groups, dst_place[:80]),
+    return {"src": silence_options(silence_client_id(src), sides, groups, src_place[:80]),
+            "dst": silence_options(silence_client_id(dst), sides, groups, dst_place[:80]),
             "ports": silence_port_options(port_key[:40], port[:80])}
 
 
@@ -2919,8 +2940,8 @@ def silence_side_from(x, sides, groups):
     if scope not in SILENCE_SCOPES:
         return None, "Pick who this is for."
     if scope == "client":
-        sid = sid.upper()
-        if not Fields.MAC.match(sid):
+        sid = silence_client_id(sid)
+        if not sid:
             return None, "That client is not known."
         name = (sides.get(sid) or {}).get("name") or recent_flow_device_name(sid, sid) or sid
     elif scope == "group":
@@ -2994,7 +3015,11 @@ def api_silence_add(payload: dict = Body(default={})):
     silences_save(silences)
     msg = f"Silenced: {silence_words(s)}. {len(found)} row{'' if len(found) == 1 else 's'} left New Connections and Violations. Stop Silencing is on Decisions & Silences."
     # Off the page now; the full build (about 10 seconds, D-1278) follows behind.
-    policy_silenced_since[:] = [x for x in policy_silenced_since if now - x[0] < 600] + [(now, s)]
+    # Stamped now, not when the request began (5 Dec 2026, D-1327): the look
+    # above can rebuild the kept page, and a build that began after the
+    # stamp was taken to have the silence in it already.
+    saved = time.time()
+    policy_silenced_since[:] = [x for x in policy_silenced_since if saved - x[0] < 600] + [(saved, s)]
 
     def note_and_build():
         with policy_lock:

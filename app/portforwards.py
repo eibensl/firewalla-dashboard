@@ -239,10 +239,12 @@ def pf_inbound(now):
 def pf_hits(m, row):
     """Is an inbound row traffic to forward m (its client, on its inside port)?"""
     mac, ip, port = str(row[0] or "").upper(), str(row[1] or ""), str(row[5] or "")
-    to_port = str(m.get("to_port") or m["port"])
+    # Any port of a forward of a range of ports ("5000-5010"; 5 Dec 2026: such
+    # a forward showed no traffic, and its traffic was listed as let in without a forward).
+    on_port = port.isdigit() and (pf_port_in(m.get("to_port") or m["port"], port) or pf_port_in(m["port"], port))
     # Its own protocol (28 Nov 2026: TCP 443 and UDP 443 to one client each showed the other's traffic).
     proto = str(row[4] or "").lower()
-    return (((m.get("to_mac") and mac == m["to_mac"]) or (m.get("to_ip") and ip == m["to_ip"])) and port in (to_port, str(m["port"]))
+    return (((m.get("to_mac") and mac == m["to_mac"]) or (m.get("to_ip") and ip == m["to_ip"])) and on_port
             and (not proto or proto == m["proto"]))
 
 

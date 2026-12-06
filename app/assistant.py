@@ -812,7 +812,11 @@ def claude_batch_queue(now=None):
         try:
             facts = (claude_policy_facts(ref) if kind == "policy" else claude_alarm_facts(ref) if kind == "alarm"
                      else claude_dest_facts(ref, now) if kind == "dest" else need_facts(ref) if kind == "need"
-                     else claude_outbound_facts(ref, open_only=True))
+                     # An Outbound item you pressed Ask on is answered
+                     # whatever its tab, as Ask Now does (5 Dec 2026: one in
+                     # Needs Attention, Normal or Handled got "no longer on
+                     # the dashboard"); the others only while still open.
+                     else claude_outbound_facts(ref, open_only=key not in asked_items))
             if kind == "policy" and facts:
                 basis = facts.pop("basis", None) or basis or facts.get("violation_flows") or facts.get("flows")
             if kind != "dest":
@@ -1447,10 +1451,22 @@ def initialize_questions():
                 status TEXT NOT NULL DEFAULT 'kept', created_at REAL NOT NULL, confirmed_at REAL NOT NULL,
                 origin_kind TEXT, origin_ref TEXT, origin_label TEXT, disagree TEXT);
             DELETE FROM kb WHERE status='suggested';
+            CREATE TABLE IF NOT EXISTS numbers_used (name TEXT PRIMARY KEY, last INTEGER NOT NULL);
         """)
         # The whole conversation an entry came from (owner, 26 Nov 2026).
         if "conversation" not in {r[1] for r in c.execute("PRAGMA table_info(kb)")}:
             c.execute("ALTER TABLE kb ADD COLUMN conversation TEXT")
+
+
+def question_number(c, table):
+    """The number for a new conversation ("threads") or message
+    ("messages"): one past the highest ever given, deleted ones included.
+    The database by itself gave the number of a deleted newest row out
+    again, so an answer Claude was still writing for a deleted conversation
+    was filed under the next question asked, and Knowledge Base links to
+    the deleted conversation opened the new one (5 Dec 2026)."""
+    used = c.execute("SELECT last FROM numbers_used WHERE name=?", (table,)).fetchone()
+    return max(c.execute(f"SELECT COALESCE(MAX(id), 0) FROM {table}").fetchone()[0], used[0] if used else 0) + 1
 
 
 def question_item(kind, ref):
@@ -1714,8 +1730,8 @@ def questions_save_answer(ref, answer):
             t = c.execute("SELECT item_kind, item_ref FROM threads WHERE id=?", (m["thread_id"],)).fetchone()
             notes = (t["item_kind"] or "question", t["item_ref"] or str(m["thread_id"]), answer)
             c.execute("UPDATE messages SET status='done' WHERE id=?", (m["id"],))
-            c.execute("INSERT INTO messages (thread_id, at, role, answer, status) VALUES (?, ?, 'claude', ?, 'done')",
-                      (m["thread_id"], now, json.dumps(answer)))
+            c.execute("INSERT INTO messages (id, thread_id, at, role, answer, status) VALUES (?, ?, ?, 'claude', ?, 'done')",
+                      (question_number(c, "messages"), m["thread_id"], now, json.dumps(answer)))
             c.execute("UPDATE threads SET last_at=?, unread=1 WHERE id=?", (now, m["thread_id"]))
         else:
             c.execute("UPDATE messages SET status='error', error=? WHERE id=?", (str((answer or {}).get("error") or "Claude gave no answer")[:300], m["id"]))
@@ -1816,8 +1832,8 @@ def questions_item_answered(key, answer):
                 answer.get("recommendation") and "Recommend: " + CLAUDE_CHOICE_WORDS.get(answer["recommendation"], answer["recommendation"])
                 + ". " + (answer.get("check") or answer.get("why") or "")] if x)
             c.execute("UPDATE messages SET status='done' WHERE id=?", (m["id"],))
-            c.execute("INSERT INTO messages (thread_id, at, role, answer, status) VALUES (?, ?, 'claude', ?, 'done')",
-                      (m["thread_id"], now, json.dumps({"summary": answer.get("summary"), "answer": text or answer.get("summary"),
+            c.execute("INSERT INTO messages (id, thread_id, at, role, answer, status) VALUES (?, ?, ?, 'claude', ?, 'done')",
+                      (question_number(c, "messages"), m["thread_id"], now, json.dumps({"summary": answer.get("summary"), "answer": text or answer.get("summary"),
                                                         "confidence": answer.get("confidence"), "more": answer.get("more") or answer.get("to_settle"),
                                                         "at": answer.get("at"), "model": answer.get("model")})))
             c.execute("UPDATE threads SET last_at=?, unread=1 WHERE id=?", (now, m["thread_id"]))
@@ -1835,6 +1851,13 @@ def questions_worker():
     while True:
         time.sleep(600)
         try:
+            # Not until the router has been read since the start: until then
+            # nothing seems to exist (5 Dec 2026: after a restart with the
+            # router out of reach for over 10 minutes, connections, devices
+            # and port forwards looked gone and their conversations read
+            # "No Longer on the Dashboard").
+            if not core.router_ready():
+                continue
             with questions_lock, questions_db() as c:
                 live = c.execute("SELECT id, item_kind, item_ref, gone_at FROM threads WHERE item_kind IS NOT NULL").fetchall()
             alarm_ids = None   # the Alarms page, built once per pass (not once per conversation)
@@ -1844,7 +1867,8 @@ def questions_worker():
                     if kind == "alarm":
                         if alarm_ids is None:
                             alarm_ids = {r["aid"] for r in alarms_page_kept()["alarms"]}
-                        gone = ref not in alarm_ids
+                        # (No alarm counts as gone while the alarms have never been read.)
+                        gone = bool(core.msp.get("alarms_at")) and ref not in alarm_ids
                     elif kind == "traffic" and ref.startswith("a") and ref.count("|") == 2:
                         # A Device Activity lasts as long as its flow records.
                         gone = float(ref.rsplit("|", 1)[1]) < time.time() - FLOW_HISTORY_HOURS * 3600
@@ -1904,16 +1928,16 @@ def api_questions_ask(payload: dict = Body(default={})):
             if row["item_kind"] == "need":
                 kind, ref = "need", row["item_ref"]
         else:
-            tid = c.execute("INSERT INTO threads (created, last_at, page, item_kind, item_ref, synopsis, link, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                            (now, now, QUESTION_PAGES.get(kind, "General"), kind or None, ref or None,
+            tid = c.execute("INSERT INTO threads (id, created, last_at, page, item_kind, item_ref, synopsis, link, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                            (question_number(c, "threads"), now, now, QUESTION_PAGES.get(kind, "General"), kind or None, ref or None,
                              item[0] if item else None, item[1] if item else None, text or "What is this, and what should I do?")).lastrowid
         # Anything you write about a Need (a reply in its conversation or a
         # new question) is kept on the Need and answered the Need's own way:
         # a written reply plus its ports again (owner's choice, 17 Nov 2026).
         if kind == "need" and text:
             usual = True
-        mid = c.execute("INSERT INTO messages (thread_id, at, role, text, status, item_key) VALUES (?, ?, 'you', ?, 'hourly', ?)",
-                        (tid, now, text or "What is this, and what should I do?", f"{kind}:{ref}" if usual else None)).lastrowid
+        mid = c.execute("INSERT INTO messages (id, thread_id, at, role, text, status, item_key) VALUES (?, ?, ?, 'you', ?, 'hourly', ?)",
+                        (question_number(c, "messages"), tid, now, text or "What is this, and what should I do?", f"{kind}:{ref}" if usual else None)).lastrowid
         question_index(c, tid)
     if kind == "need" and text:
         need_message(ref, text)
@@ -2088,6 +2112,10 @@ def questions_remove(c, ids):
     marks = ",".join("?" * len(ids))
     gone = [r["id"] for r in c.execute(f"SELECT id FROM threads WHERE id IN ({marks})", ids)]
     if gone:
+        # The highest numbers given so far are noted first, so the numbers
+        # of what is deleted are never given out again (5 Dec 2026).
+        for table in ("threads", "messages"):
+            c.execute("INSERT OR REPLACE INTO numbers_used (name, last) VALUES (?, ?)", (table, question_number(c, table) - 1))
         m2 = ",".join("?" * len(gone))
         c.execute(f"DELETE FROM messages WHERE thread_id IN ({m2})", gone)
         c.execute(f"DELETE FROM qsearch WHERE thread_id IN ({m2})", gone)
@@ -2680,7 +2708,14 @@ def digest_worker():
         except Exception as exc:
             print("Digest error:", exc)
             traceback.print_exc()
+        try:
+            digest_mail_again()
+        except Exception as exc:
+            print("Digest email retry error:", exc)
         time.sleep(60)
+
+
+DIGEST_MAIL_RETRY_SECONDS = 6 * 3600   # a digest email that failed is tried again this long, as alert emails are
 
 
 def digest_mail_settings():
@@ -2775,12 +2810,16 @@ def digest_mail_body(day, a):
 
 
 def digest_mail(day):
-    """Email one digest; the result is kept on it (mail: at, ok, error)."""
+    """Email one digest; the result is kept on it (mail: at, ok, error, and
+    for the retries first_at = the first try and tries = how many). One
+    already emailed is never sent again."""
     with claude_lock:
         a = claude_load()["answers"].get(f"digest:{day}")
-    if not a:
+    earlier = (a or {}).get("mail") or {}
+    if not a or earlier.get("ok"):
         return
-    result = {"at": time.time(), "ok": False}
+    now = time.time()
+    result = {"at": now, "ok": False, "first_at": earlier.get("first_at") or now, "tries": (earlier.get("tries") or 0) + 1}
     try:
         if digest_mail_settings() is None:
             result["error"] = "email isn't set up"
@@ -2792,9 +2831,30 @@ def digest_mail(day):
         print("Digest email error:", exc)
     with claude_lock:
         st = claude_load()
-        if f"digest:{day}" in st["answers"]:
+        # Only onto the digest that was sent: one written again meanwhile
+        # gets its own email and its own result.
+        if (st["answers"].get(f"digest:{day}") or {}).get("at") == a.get("at"):
             st["answers"][f"digest:{day}"]["mail"] = result
             claude_save(st)
+
+
+def digest_mail_again(now=None):
+    """A digest whose email failed is tried again, as an alert email is
+    (5 Dec 2026: it was tried once, so a digest written while the internet
+    or the mail server was out was never emailed): after 1 minute, then 5,
+    then every 15, for 6 hours from the first try. Called every minute by
+    the digest worker, which is the only one to retry, one at a time."""
+    now = now or time.time()
+    with claude_lock:
+        answers = claude_load()["answers"]
+    for key, a in answers.items():
+        mail = a.get("mail") if key.startswith("digest:") else None
+        if not mail or mail.get("ok") or mail.get("error") == "email isn't set up":
+            continue
+        # A failure from before the retries were kept has no first_at: its
+        # one try was long ago, so it stays as it is.
+        if now - (mail.get("first_at") or mail["at"]) < DIGEST_MAIL_RETRY_SECONDS                 and now - mail["at"] >= ALERT_RETRY_SECONDS[min(mail.get("tries") or 1, len(ALERT_RETRY_SECONDS)) - 1]:
+            digest_mail(key.partition(":")[2])
 
 
 def digest_public(pick=None):
@@ -3533,7 +3593,10 @@ def alert_worker():
                     run(check)
                 st["log"] = [e for e in st["log"] if e["at"] >= now - ALERT_KEEP_SECONDS]
                 st["per_day"] = {d: n for d, n in st["per_day"].items() if d >= datetime.fromtimestamp(now - 7 * 86400).strftime("%Y-%m-%d")}
-                changed = before != json.dumps([st["open"], st["pending"], st["log"][-1:], st["seen_critical"]], default=str)
+                # The same five things as "before" (5 Dec 2026: the send
+                # error was in that list only, so every pass counted as a
+                # change and the file was written every 15 s).
+                changed = before != json.dumps([st["open"], st["pending"], st["log"][-1:], st["seen_critical"], st.get("send_error")], default=str)
                 if changed or unsaved or now - saved >= 60:
                     st["alive_at"] = now
                     alert_live["unsaved"] = st   # kept if the save fails

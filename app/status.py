@@ -230,6 +230,7 @@ def status_latency_worker():
 PING_TARGETS = tuple(t.strip() for t in os.environ.get("FIREWALLA_PING_TARGETS", "").split(",") if t.strip()) or ("1.1.1.1", "8.8.8.8", "9.9.9.9")
 PING_STAND_INS = ("www.google.com", "www.cloudflare.com")
 PING_BLOCKED_AFTER = 6     # 6 turns of 15 s: 90 s without one answer
+PING_SEEN_WORKING = 40     # s: the internet counts as working at a lost ping when something answered this recently (D-1347)
 PING_RECHECK = 600
 PING_EVERY = 5
 PING_TIMEOUT = 2
@@ -273,18 +274,24 @@ def ping_targets(now):
 
 def ping_note_result(target, ms, now):
     """After a ping: a server silent PING_BLOCKED_AFTER times in a row while
-    the internet works is set aside as blocked."""
+    the internet works is set aside as blocked. A lost ping counts only when
+    the internet was seen to work just before it (another ping server
+    answered, or the connection-time test got through); otherwise the count
+    starts again (5 Dec 2026, D-1347: pings lost while the whole line was
+    down were counted, so one more lost ping after the line came back set a
+    healthy server aside for 10 minutes or more)."""
     if ms is not None:
         ping_streak[target] = 0
         return
-    ping_streak[target] = ping_streak.get(target, 0) + 1
-    if ping_streak[target] < PING_BLOCKED_AFTER or target in ping_status["blocked"]:
-        return
-    window = now - PING_BLOCKED_AFTER * PING_EVERY * max(1, len(ping_status["targets"]))
+    window = now - max(PING_SEEN_WORKING, PING_EVERY * len(ping_status["targets"]))
     with status_lock:
         others = any(r[1] != target and r[2] is not None and r[0] >= window for r in ping_recent)
     latency_ok = bool(status_latency.get("at")) and status_latency["at"] >= window and not status_latency.get("failed")
-    if others or latency_ok:
+    if not (others or latency_ok):
+        ping_streak[target] = 0
+        return
+    ping_streak[target] = ping_streak.get(target, 0) + 1
+    if ping_streak[target] >= PING_BLOCKED_AFTER and target not in ping_status["blocked"]:
         ping_status["blocked"][target] = now
         ping_streak[target] = 0
         print(f"Ping test: {target} hasn't answered {PING_BLOCKED_AFTER} pings while the internet works: set aside as blocked on this network")

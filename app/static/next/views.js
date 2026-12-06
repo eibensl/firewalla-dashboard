@@ -1114,6 +1114,7 @@
     const plPlanOf = (f, keep) => f.plan && !f.howto ? f.plan : plPlan(plSetOf(f), keep).data?.plan;
     views.policy = {
         source: () => "/api/policy-page",
+        onLeave() { plFocused = null; },   // Go to Item opens its item again on the next visit (D-1356)
         // Every 3 seconds while Claude is working on a question, else 30.
         get every() { return aiBusy(plClaude) || aiThreads.busy ? 3 : 30; },
         async onAction(action, value) {
@@ -1346,7 +1347,7 @@
         return `<div class="pl-monitor">${slider}${banner}</div>`;
     };
     const plTop = (x, on) => `${plMonitor(x, on)}<div class="pl-top">${x.msgs.map(m => `<div class="pl-msg" role="status">${F.esc(m.text)}${m.undo && Date.now() / 1000 - m.at < 60 ? ` <a href="#" class="pl-undo" data-view-action="pl-undo" data-value="${m.at}">Undo</a>` : ""}<a href="#" data-view-action="pl-msg-close" data-value="${m.at}" aria-label="Dismiss">✕</a></div>`).join("")}
-        ${F.go(`Decisions & Silences (${F.count(x.page.decided_count || 0)}) →`, "decided", "pl-decided small")}</div>`;
+        ${F.go(`Decisions & Silences (${F.count(x.page.decided_count || 0)} Decisions) →`, "decided", "pl-decided small")}</div>`;
     // The five tiles (owner, 22 Nov 2026): on New Connections Review,
     // Violations comes last and opens the Violations page; on Violations it
     // comes first and the other four open their sections on New Connections Review.
@@ -1935,6 +1936,7 @@
     }
     views.decided = {
         source: () => "/api/decided-page",
+        onLeave() { dcFocused = null; },
         get every() { return aiThreads.busy ? 3 : 60; },
         async onAction(action, value) {
             if (action === "ask-claude") return askAbout("policy", value, "this item");
@@ -3074,6 +3076,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
     }
     views.alarms = {
         source: () => "/api/alarms-page",
+        onLeave() { alFocused = null; },
         // Every 3 seconds while Claude is working on a question, else 60.
         get every() { return aiBusy(alPage?.claude) ? 3 : 60; },
         async onAction(action, value) {
@@ -5850,7 +5853,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const away = band === "6g" ? radios.filter(r => r.band === band && follows.has(r.id)) : [];
         const mine = radios.filter(r => r.band === band && !away.includes(r));
         const k = plan.options.length;
-        const cur = mine.map(r => plan.options.findIndex(ch => radioOverlap(radioAir(band, ch, plan.width), radioAir(band, r.channel, plan.width))));
+        // On 2.4 GHz a radio is in a block only when it is on the block's own
+        // channel (5 Dec 2026, D-1363): channel 3 overlaps 1 and 6 at once, and
+        // was read as "in block 1: keep".
+        const inBlockOf = (r, ch) => band === "2g" ? Number(r.channel) === Number(ch) : radioOverlap(radioAir(band, ch, plan.width), radioAir(band, r.channel, plan.width));
+        const cur = mine.map(r => plan.options.findIndex(ch => inBlockOf(r, ch)));
         const w = mine.map(a => mine.map(b => a === b ? 0 : Math.round(100 * (1 + weight(a.id, b.id)))));   // whole numbers (x100), so equal plans tie exactly
         // 2.4 GHz (owner, 5 Dec 2026, D-1281): how busy each channel already
         // is counts too, mostly other networks and devices you don't control.
@@ -5889,7 +5896,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         walk(0, 0, 0);
         const placed = Object.fromEntries(mine.map((r, i) => [r.id, plan.options[best[i]]]));
         return mine.map(r => {
-            const block = placed[r.id], inBlock = radioOverlap(radioAir(band, block, plan.width), radioAir(band, r.channel, plan.width));
+            const block = placed[r.id], inBlock = inBlockOf(r, block);
             // Its own channel when that already sits in the block (only the width changes).
             const to = inBlock ? r.channel : block, keep = inBlock && Number(r.width) === plan.width;
             const sharing = mine.filter(o => o !== r && placed[o.id] === block).map(o => o.name);
@@ -6099,7 +6106,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         return { act: "up", target: u, text: `${p6} dBm on 6 GHz is under its own 5 GHz power of ${o5} dBm: 6 GHz fades a little faster, so it should sit from level with 5 GHz to 3 dB over. ${u} dBm, then judge again`, tone: "warn" };
                     const seen = radioClients(data, r).length;
                     if (!seen || (wc.covered_hours ?? 0) < 24)
-                        return { act: "keep", text: `6 GHz sits ${p6 - o5} dB over its own 5 GHz power (${o5} dBm): about right${seen ? "" : "; no 6 GHz clients to judge further"}`, tone: "muted" };
+                        return { act: "keep", text: `6 GHz sits ${p6 === o5 ? "level with" : `${Math.abs(p6 - o5)} dB ${p6 > o5 ? "over" : "under"}`} its own 5 GHz power (${o5} dBm): ${p6 < o5 ? `it is already at ${hi6} dBm, the most an AP7 sends on 6 GHz: keep it` : "about right"}${seen ? "" : "; no 6 GHz clients to judge further"}`, tone: "muted" };
                 }
             }
         }
@@ -6128,7 +6135,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const own5 = r.band === "2g" || r.band === "6g" ? Number((data.access_points?.[r.id]?.radios_live || {})["5g"]?.tx_power) : NaN, tied = Number.isFinite(own5);
         const six = r.band === "6g", bg = r.band !== "5g" ? radioBandGap(data, r.id, r.band) : null, [gBottom, gTop] = bg ? radioGapRange(bg, now) : [];
         const top = bg ? gTop : !tied ? mid + E.spread : six ? own5 + 3 : own5 - 3, bottom = bg ? gBottom : !tied ? mid - E.spread : six ? own5 : own5 - 6;
-        const up = Math.min(hi, now + E.step, top), down = Math.max(floor, now - E.step, bottom);
+        // Whole numbers only (5 Dec 2026, D-1364): the middle of an even count of
+        // APs can be a half, and the app takes whole dBm: the most is rounded
+        // down, the least up.
+        const up = Math.min(hi, now + E.step, Math.floor(top)), down = Math.max(floor, now - E.step, Math.ceil(bottom));
         // Room to come down: on 2.4 GHz every fixed client should still hear
         // the AP at -70 dBm or better at the lower power; elsewhere every
         // client has margin.
@@ -6142,14 +6152,15 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             return { act: "placement", text: `the AP hears ${names(weak)} weakly (under −75 dBm or SNR under 20): more AP power can't reach the client's side. Keep the power; move the client or an AP closer`, tone: "warn" };
         // A client that probably hears the AP under -70 (D-1281): up 3 dB, as
         // far as the AP's own 5 GHz power (2.4 GHz never louder than it).
-        const quietUp = Math.min(hi, now + E.step, tied && !six ? own5 : mid + E.spread);
+        const quietUp = Math.min(hi, now + E.step, tied && !six ? own5 : Math.floor(mid + E.spread));
         if (quiet.length && quietUp > now) {
             const h = Math.min(...quiet.map(c => radioHears(c, r.band, now)));
             return { act: "up", target: quietUp, text: `${names(quiet)} probably hear${quiet.length === 1 ? "s" : ""} the AP at about ${dbm(h)} dBm (the AP hears ${quiet.length === 1 ? "it" : "them"} at ${dbm(quiet[0].rssi)}; smart-home devices send at about ${RADIO_CLIENT_TX[r.band]} dBm, the AP at ${now}): ${quietUp} dBm, then judge again`, tone: "warn" };
         }
         // Roam evidence (D-1280).
         const aps = data.access_points || {}, apName = id => aps[id]?.name || id;
-        const pulled = [...radioPulled(data, r).values()];
+        // Border clients don't steer the power here either (D-1290, D-1365).
+        const pulled = [...radioPulled(data, r).values()].filter(c => !borderMacs.has(c.mac));
         if (pulled.length && margin && room(down) && down < now) {
             const x = pulled[0], who = names(pulled.map(c => ({ name: (rows.find(y => y.mac === c.mac) || {}).name || (data.devices || []).find(d => String(d.mac || "").toUpperCase() === c.mac)?.name || c.mac })));
             return { act: "down", target: down, text: `it holds ${who} although ${apName(x.better)} hears ${pulled.length === 1 ? "it" : "the first"} ${Math.round(x.better_rssi - x.rssi)} dB better (${dbm(x.better_rssi)} against ${dbm(x.rssi)} dBm ${x.since ? "since its power last changed" : "over 7 days"}): this AP draws clients from its neighbours. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
@@ -6196,7 +6207,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const pick = document.createElement("input");
                 pick.type = "file";
                 pick.accept = ".csv,text/csv";
-                const file = await new Promise(done => { pick.addEventListener("change", () => done(pick.files[0] || null)); pick.click(); });
+                // Cancel answers too, or the button stayed dead (5 Dec 2026, D-1358).
+                const file = await new Promise(done => { pick.addEventListener("change", () => done(pick.files[0] || null)); pick.addEventListener("cancel", () => done(null)); pick.click(); });
                 if (!file) return null;
                 if (file.size > 2_300_000) { say("That file is too large (over 2.3 MB): export one floor at a time."); return null; }
                 const r = await post("/api/site-walk/upload", { file: file.name, csv: await file.text(), level: String(value) });
@@ -7136,6 +7148,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
 
     views.outbound = {
         source: () => "/api/outbound",
+        onLeave() { obFocused = null; },
         // Every 3 seconds while Claude is working on an item, else 60.
         get every() { return aiBusy(obPage?.claude) ? 3 : 60; },
         async onAction(action, value) {
@@ -10531,11 +10544,13 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 return null;
             }
             if (action === "q-delete-picked" || action === "q-delete-archived") {
-                const ids = [...qArchPicked].map(Number), every = action === "q-delete-archived";
-                if (!every && !ids.length) { say("Tick the questions to delete first."); return null; }
-                const n = every ? Number(value) : ids.length;
-                if (!window.confirm(`Delete ${every ? "every archived question" : n === 1 ? "this archived question" : `these ${n} archived questions`} and ${n === 1 ? "its conversation" : "their conversations"} for good? This can't be undone.`)) return null;
-                const r = await post("/api/questions/delete", every ? { archived: true } : { threads: ids });
+                // Delete All Archived deletes the questions listed, by number: with a
+                // search typed, the archived ones it hides stay (5 Dec 2026, D-1355).
+                const every = action === "q-delete-archived";
+                const ids = (every ? String(value).split(",").filter(Boolean) : [...qArchPicked]).map(Number), n = ids.length;
+                if (!n) { say(every ? "No archived questions are listed." : "Tick the questions to delete first."); return null; }
+                if (!window.confirm(`Delete ${n === 1 ? "this archived question" : every ? `all ${n} archived questions listed` : `these ${n} archived questions`} and ${n === 1 ? "its conversation" : "their conversations"} for good? This can't be undone.`)) return null;
+                const r = await post("/api/questions/delete", { threads: ids });
                 if (!r.ok) { say(r.error || "Couldn't delete them."); return null; }
                 qArchPicked.clear();
                 if (f.thread) window.FirewallaDashboard.showPage(F.target("questions", { ...f, thread: undefined }), "replace");
@@ -10622,7 +10637,7 @@ ${lines.map(l => `<span class="${adding ? "msp-add" : "msp-del"}">${F.esc(l)}</s
                 <td>${F.esc(t.cleared || "")}</td>
                 <td>${t.link ? where(t) : `<span class="muted small">Gone</span>`}</td>
                 <td>${btn("plain", "q-delete", String(t.id), "Delete")}</td></tr>`).join("");
-            const archTools = archived.length ? `<div class="q-ask-row">${btn("plain", "q-delete-picked", "1", `Delete Selected${qArchPicked.size ? " · " + qArchPicked.size : ""}`)}${btn("plain", "q-delete-archived", String(archived.length), "Delete All Archived")}<span class="small muted">a question whose item was cleared or has left the dashboard · kept until you delete it</span></div>` : "";
+            const archTools = archived.length ? `<div class="q-ask-row">${btn("plain", "q-delete-picked", "1", `Delete Selected${qArchPicked.size ? " · " + qArchPicked.size : ""}`)}${btn("plain", "q-delete-archived", archIds.join(","), "Delete All Archived")}<span class="small muted">a question whose item was cleared or has left the dashboard · kept until you delete it</span></div>` : "";
             const archTable = archRows ? `${archTools}<div class="al-hist-wrap"><table class="cl-table q-table"><thead><tr><th><input type="checkbox" data-view-action="q-pick-all" data-value="${archIds.join(",")}"${archIds.length && archIds.every(id => qArchPicked.has(id)) ? " checked" : ""} aria-label="Select all"></th><th>Status</th><th>Last Comment</th><th>Asked On</th><th>Item</th><th>Question</th><th class="num">Replies</th><th>Cleared</th><th>Where</th><th></th></tr></thead><tbody>${archRows}</tbody></table></div>`
                 : `<div class="muted lt-empty">${f.q ? "None match the search." : "Nothing archived. When an item you asked about is cleared (acknowledged, muted, dismissed, resolved…) or leaves the dashboard, its question moves here and stays until you delete it."}</div>`;
             const otherBox = `<section class="st-box" id="q-elsewhere"><div class="st-head"><h2>Asked on Other Pages</h2><span class="small muted">questions you asked on an item · the answer is on the item</span></div>

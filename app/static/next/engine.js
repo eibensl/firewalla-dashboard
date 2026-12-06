@@ -954,7 +954,8 @@
     // ------------------------------------------------------------------
     async function loadLayouts() {
         try {
-            const response = await fetch("/api/layouts", { cache: "no-store" });
+            // Given up after 10 seconds: start-up waits for this (5 Dec 2026, D-1362).
+            const response = await fetch("/api/layouts", { cache: "no-store", signal: AbortSignal.timeout(STATUS_READ_MS) });
             if (!response.ok) throw new Error("HTTP " + response.status);
             const saved = await response.json();
             if (saved && typeof saved === "object") state.layouts = saved;
@@ -1069,7 +1070,7 @@
         // a new address (a box changed) is still read once.
         const frozen = state.frozen[state.page] && entry.data !== undefined;
         const fresh = frozen || (entry.at && Date.now() - entry.at < (view.every || 60) * 1000);
-        if (!fresh && !entry.loading) {
+        if (!fresh && !entry.loading && !(entry.retry > Date.now())) {
             entry.loading = true;
             state.sources.set(url, entry);
             let read = false;
@@ -1081,10 +1082,21 @@
                     entry.loading = false;
                     // A read that failed is tried again in 5 seconds, not when the page
                     // is next due (24 Nov 2026: it was stamped as fresh, so a page read
-                    // every 5 minutes showed Loading or old data for 5 minutes).
-                    entry.at = read ? Date.now() : Date.now() - (view.every || 60) * 1000 + 5000;
+                    // every 5 minutes showed Loading or old data for 5 minutes). The
+                    // wait is its own mark (5 Dec 2026, D-1359: it was made by back-dating
+                    // the read, which on a page read hourly looked unasked for 10 minutes,
+                    // was forgotten below and asked again at once, without a pause).
+                    entry.asked = Date.now();
+                    if (read) { entry.at = Date.now(); entry.retry = 0; }
+                    else {
+                        entry.retry = Date.now() + 5000;
+                        // A page with nothing to show yet says why, not only "Waiting for
+                        // data…" (D-1362).
+                        if (entry.data === undefined && view === currentView() && $("message").hidden)
+                            showMessage(`The NAS has not answered for this page (last tried ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}). Trying again every few seconds.`, "muted", 8000);
+                    }
                     // Forget addresses nobody has asked for in 10 minutes.
-                    state.sources.forEach((e, u) => { if (Date.now() - e.at > 600000) state.sources.delete(u); });
+                    state.sources.forEach((e, u) => { if (Date.now() - (e.asked || e.at) > 600000) state.sources.delete(u); });
                     refreshPage();
                 });
         }
@@ -1291,8 +1303,9 @@
                 // is different, so nothing is read again (5 Dec 2026: every such
                 // click waited for the page's whole read first).
                 if (!url || result === "local") return;
-                const data = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(PAGE_READ_MS) }).then(r => r.json());
-                state.sources.set(url, { data, at: Date.now() });
+                // An error answer is not the page's data: the last good data stays (D-1362).
+                const data = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(PAGE_READ_MS) }).then(r => r.ok ? r.json() : Promise.reject(r.status));
+                state.sources.set(url, { data, at: Date.now(), asked: Date.now() });
             })
             .catch(() => { /* shown as unchanged on the next update */ })
             .finally(() => { delete canvas().dataset.viewHtml; refreshPage(); });
@@ -1800,6 +1813,9 @@
         const hash = targetHash(pageId, filter);
         if (how === "push" && pageId === state.page && sameHash(location.hash, hash)) return;
         const samePage = pageId === state.page;
+        // A page told it is being left forgets what a Go to Item link opened,
+        // so the same link opens its item again next time (5 Dec 2026, D-1356).
+        if (!samePage) currentView()?.onLeave?.();
         state.page = pageId;
         state.filter = filter;
         try { sessionStorage.setItem(PAGE_KEY, hash.slice(1)); } catch (_) { /* ignore */ }
@@ -1932,7 +1948,7 @@
         $("infoBody").innerHTML = `<div class="small">${gear ? `<a class="go" href="#" data-gear="${F.esc(gear)}">← ${F.esc(unit)}</a> · ` : ""}${F.go(`Open in ${wifi ? "WiFi" : "Wired"} Clients →`, F.target(page, filter))}</div>
             ${rows.length ? `<table class="rule-entries"><thead><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows.map(r => `<tr>
                 <td><a href="#" data-client="${F.esc(r.mac)}">${F.esc(r.name)}</a></td><td>${F.esc(r.device.ip || "--")}</td><td>${F.esc(r.network || "--")}</td>
-                ${wifi ? `<td>${F.esc(F.band(r.band))}</td><td><span class="${tone(r.rssi)}">${r.rssi ?? "--"} dBm</span></td>`
+                ${wifi ? `<td>${F.esc(F.band(r.band))}</td><td data-sort="${r.rssi ?? ""}"><span class="${tone(r.rssi)}">${r.rssi ?? "--"} dBm</span></td>`
                     : `<td>${F.esc(r.port || "--")}</td><td>${F.linkSpeed(r.linkSpeed)}</td>`}
                 <td>${r.status === "online" ? `<span class="good">Online</span>` : `<span class="muted">Offline</span>`}</td></tr>`).join("")}</tbody></table>`
                 : `<p class="muted">No clients on it right now.</p>`}`;

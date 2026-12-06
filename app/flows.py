@@ -1778,7 +1778,10 @@ def traffic_put_back(waiting, unsaved, sums):
                 new[name] = value
 
 
-def flush_local_traffic():
+def flush_local_traffic(place=None):
+    """Write the totals not yet saved. place: the history reader's place
+    ({meta name: value}), saved in the same step as the totals it read
+    (5 Dec 2026, D-1348)."""
     with local_traffic_lock:
         pending = dict(local_traffic_pending)
         local_traffic_pending.clear()
@@ -1794,6 +1797,8 @@ def flush_local_traffic():
             local_traffic_upsert(connection, "local_traffic_hourly", "hour", rows)
             local_traffic_upsert(connection, "local_traffic_daily", "day", [((internet_day(key[0]), *key[1:]), t) for key, t in rows])
             local_meta_set(connection, "connections_open", json.dumps(open_now))
+            for name, value in (place or {}).items():
+                local_meta_set(connection, name, value)
             now = time.time()
             connection.execute("DELETE FROM local_traffic_hourly WHERE hour < ?",
                                (int(now - LOCAL_TRAFFIC_RETENTION_SECONDS) // 3600 * 3600,))
@@ -1907,23 +1912,30 @@ def local_history_save_holes():
         local_meta_set(connection, "history_holes", json.dumps(local_history["holes"]))
 
 
-def local_history_read(begin, end, done):
+def local_history_read(begin, end, hole=None):
     """The stored local flows from begin to end, recorded: an hour per call
     to the router at most, each call's flows oldest first ("starts" compares
-    a record with the one before it on its connection). A part's flows are
-    saved before done(upto) notes how far the reading got (24 Nov 2026: the
-    place was saved first and the flows up to a minute later, so a restart
-    in between lost that part for good). -> the flows added."""
+    a record with the one before it on its connection). A part's flows and
+    how far the reading got (the place read up to, or the start of the
+    unread time "hole" being filled) are saved in one step, so a stop can
+    neither lose the part nor read it twice (5 Dec 2026, D-1348: the flows
+    were saved first and the place in a second step, so a restart between
+    the two counted that part again; 24 Nov 2026: the place was saved first,
+    and a restart lost the part for good). -> the flows added."""
     added = 0
     while begin < end:
         upto = min(end, begin + 3600)
         flows = local_history_fetch(begin, upto)
         flows.sort(key=lambda flow: float(flow.get("ts") or 0))
         record_local_traffic(flows, source="history")
-        flush_local_traffic()
+        if hole is None:
+            flush_local_traffic({"history_cursor": upto})
+            local_history["cursor"] = upto
+        else:
+            flush_local_traffic({"history_holes": json.dumps([[upto, h[1]] if h is hole else h for h in local_history["holes"]])})
+            hole[0] = upto
         added += len(flows)
         begin = upto
-        done(upto)
     return added
 
 
@@ -1938,17 +1950,13 @@ def local_history_read_holes(now):
     try:
         while local_history["holes"]:
             hole = local_history["holes"][0]
-
-            def done(upto):
-                hole[0] = upto
-                local_history_save_holes()
             if hole[1] <= now - LOCAL_HISTORY_CATCH_UP_SECONDS:
                 # Older than the router keeps: it can't be read any more (28 Nov
                 # 2026: it was dropped without a word).
                 local_history["holes_lost"] = (local_history.get("holes_lost") or 0) + 1
                 print("Local traffic history: the unread time from", time.strftime("%d %b %H:%M", time.localtime(hole[0])), "to",
                       time.strftime("%d %b %H:%M", time.localtime(hole[1])), "is older than the router keeps and is left out")
-            added += local_history_read(max(hole[0], now - LOCAL_HISTORY_CATCH_UP_SECONDS), hole[1], done)
+            added += local_history_read(max(hole[0], now - LOCAL_HISTORY_CATCH_UP_SECONDS), hole[1], hole)
             local_history["holes"].pop(0)
             local_history_save_holes()
         local_history["holes_error"] = None
@@ -1977,7 +1985,7 @@ def local_history_step(now=None):
         local_history["mode"] = "history"
         local_history_save_cursor(time.time())   # the stream was recorded until this moment: nothing read twice
         return local_history_read_holes(now)
-    added = local_history_read(max(local_history["cursor"], now - LOCAL_HISTORY_CATCH_UP_SECONDS), end, local_history_save_cursor)
+    added = local_history_read(max(local_history["cursor"], now - LOCAL_HISTORY_CATCH_UP_SECONDS), end)
     local_history["mode"] = "history"
     return added + local_history_read_holes(now)
 

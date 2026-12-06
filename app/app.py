@@ -504,16 +504,30 @@ def api_status(exclude: str = None):
     # retry is counted and logged (20 Nov 2026): the workers now publish
     # finished copies, so the count should stay at 0; a line in the log
     # means some worker still changes shared data in place.
+    # A number that is not a number (NaN, Infinity) can't be sent to the
+    # browser: ValueError. One such value failed every answer, so every page
+    # went blank (5 Dec 2026); now the answer is made again with each of
+    # them sent as empty (null), and the log says so once.
+    not_numbers = False
     for attempt in range(5):
         try:
             body = json.dumps(
                 {**{key: value for key, value in list(state.items()) if key not in skip}, "server_now": time.time(),
                  "setup_done_at": setup_done_at()},   # the guided tour starts after the setup page's Finish
                 default=json_default,
-                allow_nan=False,
+                allow_nan=not_numbers,
                 separators=(",", ":"),
             )
+            if not_numbers:
+                body = json.dumps(json.loads(body, parse_constant=lambda name: None), separators=(",", ":"))
             return Response(body, media_type="application/json")
+        except ValueError as exc:
+            if not_numbers or attempt == 4:
+                raise
+            not_numbers = True
+            if not status_retries.get("not_numbers"):
+                status_retries["not_numbers"] = True
+                print(f"Status answer holds a number that is not a number; sent as empty from now on: {exc}")
         except RuntimeError as exc:
             status_retries["count"] += 1
             print(f"Status answer tried again ({status_retries['count']} since the start): {exc}")

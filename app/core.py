@@ -80,7 +80,17 @@ def router_system():
         response = requests.get(SYSTEM_URL, timeout=15, hooks=router_read_hook("host/system"))
         response.raise_for_status()
         data = response.json()
-        name_user_groups(data)
+        # Users data in a shape not seen before must not stop every router
+        # read (5 Dec 2026): the read carries on with the groups as the
+        # router named them, and the log says so once per kind of fault.
+        try:
+            name_user_groups(data)
+            user_groups_error["text"] = None
+        except Exception as exc:
+            text = f"{type(exc).__name__}: {exc}"
+            if text != user_groups_error["text"]:
+                user_groups_error["text"] = text
+                print("Users not read from the router's data (groups keep the router's own names):", text)
         router_system_cache.update(at=time.time(), data=data)
         return data, router_system_cache["at"]
 
@@ -96,6 +106,7 @@ USER_GROUP_NAME = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 USER_SAMPLE_FILE = os.path.join(DATA_DIR, "user_tags_sample.json")
 USER_SAMPLE_HIDE = re.compile(r"pass|psk|secret|key|token|mail|avatar|credential", re.I)
 user_sample_last = {"text": None}
+user_groups_error = {"text": None}
 
 
 def name_user_groups(data):
@@ -792,6 +803,12 @@ def natural_key(value):
 def safe_number(value):
     try:
         number = float(value)
+
+        # "NaN" and "Infinity" read as numbers but are not ones the pages
+        # can show, and one of them stopped the whole status answer
+        # (5 Dec 2026): unreadable, like any other text.
+        if number != number or number in (float("inf"), float("-inf")):
+            return None
 
         if number.is_integer():
             return int(number)

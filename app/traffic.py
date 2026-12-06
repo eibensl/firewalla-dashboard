@@ -439,11 +439,17 @@ def outbound_build(now=None):
 def outbound_data(fresh=False):
     # Its own copy: a decision empties the cache, and read again after the
     # check the page was now and then None (27 Nov 2026).
+    # A minute over the worker's turn before a page read counts the page as
+    # too old, and looked at again once it holds the lock (5 Dec 2026,
+    # D-1339): a read arriving while the worker built each built it again.
+    stale = lambda d: not d or time.time() - outbound_cache["at"] > OUTBOUND_CHECK_SECONDS + 60
     data = outbound_cache["data"]
-    if fresh or not data or time.time() - outbound_cache["at"] > OUTBOUND_CHECK_SECONDS:
+    if fresh or stale(data):
         with outbound_lock:
-            data = outbound_cache["data"] = outbound_build()
-            outbound_cache["at"] = time.time()
+            data = outbound_cache["data"]
+            if fresh or stale(data):
+                data = outbound_cache["data"] = outbound_build()
+                outbound_cache["at"] = time.time()
     return data
 
 
@@ -1422,16 +1428,29 @@ def msp_lists_read(token):
     box = msp.get("box")
     if box:
         found += list(msp_get("/v2/target-lists?owner=" + requests.utils.quote(str(box)), token))
-    msp["lists"] = {
+    lists = {
         str(t["id"]): {"name": t.get("name"), "notes": t.get("notes") or "", "targets": t.get("targets") or [],
                        "count": t.get("count"), "last_updated": t.get("lastUpdated"), "owner": t.get("owner")}
         for t in found if t.get("id") and str(t.get("owner") or "") != "firewalla"}
+    # An answer with no lists at all, when the read before had some, is
+    # believed only when it comes twice in a row (5 Dec 2026, D-1337): the
+    # last lists stay for the first.
+    if not lists and msp.get("lists") and not msp.get("lists_empty"):
+        msp["lists_empty"] = True
+        msp["lists_at"] = time.time()
+        print(f"MSP answered with no target lists ({len(msp['lists'])} at the last read): kept the last ones for this read")
+        return
+    msp["lists_empty"] = False
+    msp["lists"] = lists
     msp["lists_at"] = time.time()
     # When each list first appeared (D-1237): a list a step asked you to make
     # is found by that, whatever you named it. The lists there at the first
     # read count as old (0).
+    # A list not in this answer keeps its time (D-1337: the times were made
+    # again from each answer, so after one empty answer every list read as
+    # just made).
     first = msp.get("first_seen")
-    msp["first_seen"] = {lid: (first.get(lid, msp["lists_at"]) if first is not None else 0) for lid in msp["lists"]}
+    msp["first_seen"] = {**(first or {}), **{lid: (first.get(lid, msp["lists_at"]) if first is not None else 0) for lid in msp["lists"]}}
 
 
 def msp_lists_now():
@@ -1665,7 +1684,10 @@ def alarm_mute_hits(m, a):
     d = a.get("device") or {}
     if m["scope"] == "device" and str(d.get("mac") or "").upper() != m.get("scope_id"):
         return False
-    if m["scope"] == "group" and (d.get("group") or "") != m.get("scope_name"):
+    # A group by its id where the mute has one (5 Dec 2026, D-1336: by name
+    # only, a renamed group's mutes stopped working); older mutes by name.
+    if m["scope"] == "group" and (str(d.get("group_id")) != m["scope_gid"] if m.get("scope_gid") and d.get("group_id")
+                                  else (d.get("group") or "") != m.get("scope_name")):
         return False
     if m["scope"] == "network" and (d.get("network") or "") != m.get("scope_name"):
         return False
@@ -1786,6 +1808,10 @@ def alarm_protect(rows, st, now):
             proof = max(proof, hit["at"])
         elif ran and now - ran < ALARM_SELFTEST_WAIT:
             verdict, why = "testing", f"self-test sent at {time.strftime('%H:%M', time.localtime(ran))}, waiting for its alarm"
+        elif ran and msp_settings()[0] and (msp.get("alarms_at") or 0) < ran + ALARM_SELFTEST_WAIT:
+            # The alarms have not been read since the wait ended (5 Dec 2026,
+            # D-1335): the MSP not answering is not the engine failing.
+            verdict, why = "testing", f"self-test sent at {time.strftime('%H:%M', time.localtime(ran))}; the MSP's alarms have not been read since, so its alarm can't be looked for yet"
         elif ran:
             verdict, why = "bad", f"the self-test at {time.strftime('%m/%d %H:%M', time.localtime(ran))} raised no alarm" + (f" ({run['error']})" if run.get("error") else "")
         elif proof or (real and now - real < 7 * 86400):
@@ -1985,6 +2011,9 @@ def alarms_device(device):
     return outbound_gone(d)
 
 
+alarm_history_kept = {"data": {}, "error": None}   # what each client normally reaches, as last read
+
+
 def alarms_page_build(now=None):
     now = now or time.time()
     st = alarm_state_load()
@@ -1996,8 +2025,14 @@ def alarms_page_build(now=None):
         with internet_traffic_connection() as connection:
             for mac, dest in connection.execute("SELECT DISTINCT device_mac, destination FROM internet_traffic_daily"):
                 history.setdefault(mac, set()).add(outbound_base(dest))
-    except Exception:
-        pass
+        alarm_history_kept.update({"data": history, "error": None})
+    except Exception as exc:
+        # The last good history stands in (5 Dec 2026, D-1338: with none, an
+        # everyday upload read as new and was raised a level); said once.
+        history = alarm_history_kept["data"]
+        if alarm_history_kept["error"] != str(exc):
+            alarm_history_kept["error"] = str(exc)
+            print("Alarms: what each client normally reaches couldn't be read, the last good read is used:", exc)
     _, _, dap = outbound_rules()
     iot = set(dap.values())
     net_names = {i.get("target"): i.get("display_name") or i.get("name") for i in state.get("interfaces") or []}
@@ -2148,6 +2183,11 @@ def api_alarms_act(payload: dict = Body(default={})):
             mid = alarm_mute_id(match, value, scope, scope_id if scope == "device" else scope_name)
             st["mutes"][mid] = {"id": mid, "match": match, "value": value, "scope": scope, "scope_id": scope_id if scope == "device" else None,
                                 "scope_name": scope_name, "note": fields.text("note", 300) or "", "at": now, "from": fields.text("aid", 100) or ""}
+            if scope == "group":
+                # The group's id, from the alarm the mute was made on (D-1336).
+                made_on = next((a.get("device") or {} for a in msp.get("alarms") or [] if str(a.get("aid")) == st["mutes"][mid]["from"]), {})
+                if made_on.get("group_id") and (made_on.get("group") or "") == scope_name:
+                    st["mutes"][mid]["scope_gid"] = str(made_on["group_id"])
         elif action == "unmute":
             st["mutes"].pop(fields.text("id", 40) or "", None)
         else:

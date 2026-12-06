@@ -2509,11 +2509,14 @@ def howto_owned_lists(kind, uid, users=None):
 
 
 def howto_new_list_ids(since=0):
-    """Lists first seen after `since` (or since the dashboard began noting
-    when each list first appeared): a list a step asked you to make, found
-    whatever you named it (D-1237)."""
+    """Lists first seen after `since`: a list a step asked you to make, found
+    whatever you named it (D-1237). A step that carries no time finds none
+    (5 Dec 2026, D-1357): it took every list made since the dashboard began
+    noting them, so any newer list on the right rule ticked the step."""
+    if not since:
+        return []
     first = msp.get("first_seen") or {}
-    return [lid for lid in msp["lists"] if (first.get(lid) or 0) > (since or 0)]
+    return [lid for lid in msp["lists"] if (first.get(lid) or 0) > since]
 
 
 def howto_own_list_name(unit, dst_picked, dsts, taken=(), groups=None, prefix=None):

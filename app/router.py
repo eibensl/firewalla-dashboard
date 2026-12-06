@@ -1508,6 +1508,41 @@ def dap_blocks_note(rules, now):
         print("DAP blocks log not saved:", exc)
 
 
+# A router reply that comes back without its rules or its groups, when the
+# read before had some, is not believed at once (5 Dec 2026): what follows
+# from "every rule is gone" can't be undone (Unused Openings forgets when
+# each rule was last used and its Keep Open marks; "gone" steps are ticked).
+# That read works with the rules or groups of the read before and the log
+# says so; a second read in a row without them is believed (all really
+# were deleted).
+system_last_had = {"policyRules": None, "tags": None}
+system_without_since = {}
+
+
+def keep_last_when_empty(system_data, read_at):
+    """The reply to work with: itself, or a copy that carries the last
+    read's rules / groups where this one has none for the first time.
+    read_at: when the reply was read (the same reply can be handed out twice)."""
+    if not isinstance(system_data, dict):
+        return system_data
+    kept = {}
+    for key, what in (("policyRules", "rules"), ("tags", "groups")):
+        if system_data.get(key):
+            system_last_had[key] = system_data[key]
+            system_without_since.pop(key, None)
+        elif system_last_had[key]:
+            if key not in system_without_since:
+                system_without_since[key] = read_at
+                print(f"Router reply came without its {what} ({len(system_last_had[key])} at the last read): kept the last ones for this read")
+            if system_without_since[key] == read_at:
+                kept[key] = system_last_had[key]
+            else:
+                print(f"Router reply came without its {what} twice in a row: believed")
+                system_last_had[key] = None
+                system_without_since.pop(key, None)
+    return {**system_data, **kept} if kept else system_data
+
+
 def publish_normalized_policy_rules(
     raw_rules,
     system_data=None,
@@ -2323,7 +2358,8 @@ def refresh_hosts():
                 "macs": own_macs or sorted(router_macs()),
             }
 
-            system_data, _ = router_system()   # shared with VPN discovery and router metrics (D-911)
+            system_data, system_read_at = router_system()   # shared with VPN discovery and router metrics (D-911)
+            system_data = keep_last_when_empty(system_data, system_read_at)
             try:
                 record_status_history(system_data)   # Status page history (see STATUS PAGE)
                 status_errors.pop("recorder", None)
