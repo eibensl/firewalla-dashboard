@@ -3758,8 +3758,9 @@ def site_walks_publish():
             m[ap] = max(sig, m.get(ap, -200))
         site_walk_fill(moments)
         # Coverage Map (owner, 6 Dec 2026, D-1411): per band, each spot's
-        # place (the middle of where the phone read your APs in that scan),
-        # its strongest AP and that AP's signal: [x, y, dBm, index in "aps"].
+        # place (the middle of where the phone read your APs in that scan)
+        # and each AP's signal there: [x, y, [dBm or None, in the order of
+        # "aps"]], so the page can draw any choice of APs (D-1412).
         # A walk from a CSV (before D-1411) has no places: no map.
         places = {}
         for x, ap in tagged:
@@ -3769,8 +3770,8 @@ def site_walks_publish():
         for (t, band), m in sorted(moments.items()):
             p = places.get((t, band))
             if p and m:
-                ap, v = max(m.items(), key=lambda kv: kv[1])
-                cover.setdefault(band, []).append([round(sum(q[0] for q in p) / len(p), 1), round(sum(q[1] for q in p) / len(p), 1), round(v), ids.index(ap)])
+                cover.setdefault(band, []).append([round(sum(q[0] for q in p) / len(p), 1), round(sum(q[1] for q in p) / len(p), 1),
+                                                   [round(m[ap]) if ap in m else None for ap in ids]])
         out_walks[-1]["map"] = {"aps": ids, "bands": cover} if cover else None
         # Band gaps at one AP (owner, 5 Dec 2026, D-1297): at each spot an AP
         # serves on 5 GHz (-75 dBm or better, border spots left out), its

@@ -6185,17 +6185,23 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         ["fair", "Fair", "−67 to −70 dBm", -70], ["weak", "Weak", "−70 to −80 dBm", -80], ["unusable", "Unusable", "below −80 dBm", -999]];
     // Coverage Map (owner, 6 Dec 2026, D-1411): a floor's walk drawn where it
     // was read, one map per band. The floor is cut into squares (cell, metres);
-    // a square within `near` of a spot is coloured by the signal of the
-    // strongest AP there, weighed from the spots within `reach` (nearer
-    // spots count more); anywhere else wasn't walked and stays empty. The
-    // places are the phone's own estimate (NetLens: no measured floor plan),
-    // drawn as NetLens draws them (y upwards). An AP is marked where it was
-    // read strongest, on its own floor. Kept until the walks change.
-    const WALK_MAP = { cell: 1, near: 2.5, reach: 5, wide: 440, px: 14, apMark: -45 };
-    const walkMapKept = { key: null, html: "" };
+    // a square within `near` of a spot is coloured by the strongest of the
+    // ticked APs there: each AP's signal is weighed from the spots within
+    // `reach` (nearer spots count more; a spot that didn't hear it counts as
+    // `unheard`), then the strongest is taken, so the signal and the AP
+    // named on hover belong together. Anywhere else wasn't walked and stays
+    // empty. Each map has a tick box per AP heard there (owner, 6 Dec 2026,
+    // D-1412): one AP alone shows its own reach, all of them the coverage.
+    // The ticks last while the dashboard stays open (walkMapOff: the ones
+    // unticked, "floor|band|ap"). The places are the phone's own estimate
+    // (NetLens: no measured floor plan), drawn as NetLens draws them (y
+    // upwards). An AP is marked where it was read strongest, on its own
+    // floor. Kept until the walks or the ticks change.
+    const WALK_MAP = { cell: 1, near: 2.5, reach: 5, wide: 440, px: 14, apMark: -45, unheard: -95 };
+    const walkMapKept = { key: null, html: "" }, walkMapOff = new Set();
     function walkMaps(sw, names) {
         const walks = WALK_LEVELS.map(([lv]) => (sw.walks || []).find(w => w.level === lv && w.map)).filter(Boolean);
-        const key = JSON.stringify([walks.map(w => [w.level, w.map]), sw.ap_floors, walks.flatMap(w => w.map.aps.map(a => names[a]))]);
+        const key = JSON.stringify([walks.map(w => [w.level, w.map]), sw.ap_floors, walks.flatMap(w => w.map.aps.map(a => names[a])), [...walkMapOff]]);
         if (walkMapKept.key === key) return walkMapKept.html;
         const M = WALK_MAP, grade = v => WALK_GRADES.find(g => v >= g[3]);
         const dBm = v => String(Math.round(v)).replace("-", "−");
@@ -6206,28 +6212,33 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const cols = Math.ceil((x1 - x0) / M.cell), rows = Math.ceil((y1 - y0) / M.cell), px = Math.min(M.px, M.wide / cols);
             const maps = ["2g", "5g", "6g"].filter(b => (w.map.bands[b] || []).length).map(b => {
                 const pts = w.map.bands[b];
+                const heard = w.map.aps.map((_, i) => i).filter(i => pts.some(p => p[2][i] != null));
+                const on = heard.filter(i => !walkMapOff.has(`${w.level}|${b}|${w.map.aps[i]}`));
                 let cells = "";
-                for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-                    const cx = x0 + (c + 0.5) * M.cell, cy = y0 + (r + 0.5) * M.cell;
-                    let sum = 0, wsum = 0, nearest = null, nd = Infinity;
+                for (let r = 0; r < rows && on.length; r++) for (let c = 0; c < cols; c++) {
+                    const cx = x0 + (c + 0.5) * M.cell, cy = y0 + (r + 0.5) * M.cell, sum = on.map(() => 0);
+                    let wsum = 0, nd = Infinity;
                     for (const p of pts) {
                         const d = Math.hypot(p[0] - cx, p[1] - cy);
                         if (d > M.reach) continue;
                         const k = 1 / Math.max(d, 0.3) ** 2;
-                        sum += k * p[2]; wsum += k;
-                        if (d < nd) { nd = d; nearest = p; }
+                        on.forEach((i, n) => { sum[n] += k * (p[2][i] ?? M.unheard); });
+                        wsum += k;
+                        if (d < nd) nd = d;
                     }
                     if (nd > M.near) continue;
-                    const v = sum / wsum, g = grade(v), ap = w.map.aps[nearest[3]];
+                    const n = sum.indexOf(Math.max(...sum)), v = sum[n] / wsum, g = grade(v), ap = w.map.aps[on[n]];
                     cells += `<rect x="${(c * px).toFixed(1)}" y="${((rows - 1 - r) * px).toFixed(1)}" width="${(px + 0.5).toFixed(1)}" height="${(px + 0.5).toFixed(1)}" class="rr-cov-${g[0]}" data-tip="${F.esc(`${dBm(v)} dBm · ${g[1]} · ${names[ap] || ap}`)}"/>`;
                 }
-                // Each AP at its strongest spot, if this is its floor (not set: only when read very strong).
-                const marks = w.map.aps.map((ap, i) => {
-                    const top = pts.filter(p => p[3] === i).sort((p, q) => q[2] - p[2])[0], fl = (sw.ap_floors || {})[ap];
-                    if (!top || (fl ? fl.level !== w.level : top[2] < M.apMark)) return "";
+                // Each ticked AP at its strongest spot, if this is its floor (not set: only when read very strong).
+                const marks = on.map(i => {
+                    const ap = w.map.aps[i], top = pts.filter(p => p[2][i] != null).sort((p, q) => q[2][i] - p[2][i])[0], fl = (sw.ap_floors || {})[ap];
+                    if (fl ? fl.level !== w.level : top[2][i] < M.apMark) return "";
                     const mx = (top[0] - x0) / M.cell * px, my = (y1 - top[1]) / M.cell * px, left = mx > cols * px * 0.6;
                     return `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4" class="rr-cov-ap"/><text x="${(mx + (left ? -7 : 7)).toFixed(1)}" y="${(my + 4).toFixed(1)}" class="rr-cov-name"${left ? ` text-anchor="end"` : ""}>${F.esc(names[ap] || ap)}</text>`; }).join("");
-                return `<figure class="rr-cov-map"><figcaption>${F.esc(F.band(b))}</figcaption><svg width="${Math.ceil(cols * px)}" height="${Math.ceil(rows * px)}" viewBox="0 0 ${Math.ceil(cols * px)} ${Math.ceil(rows * px)}" role="img" aria-label="${F.esc(`${walkLevelName(w.level)} ${F.band(b)} coverage map`)}">${cells}${marks}</svg></figure>`; }).join("");
+                const ticks = heard.map(i => { const ap = w.map.aps[i];
+                    return `<label class="rr-set-tick"><input type="checkbox" data-view-action="sw-map-ap" data-value="${F.esc(`${w.level}|${b}|${ap}`)}"${on.includes(i) ? " checked" : ""}> ${F.esc(names[ap] || ap)}</label>`; }).join("");
+                return `<figure class="rr-cov-map" style="max-width: ${Math.max(Math.ceil(cols * px), 300)}px"><figcaption>${F.esc(F.band(b))}</figcaption><div class="rr-cov-ticks small">${ticks}</div><svg width="${Math.ceil(cols * px)}" height="${Math.ceil(rows * px)}" viewBox="0 0 ${Math.ceil(cols * px)} ${Math.ceil(rows * px)}" role="img" aria-label="${F.esc(`${walkLevelName(w.level)} ${F.band(b)} coverage map`)}">${cells}${marks}</svg></figure>`; }).join("");
             return `<h4 class="rr-cov-floor">${F.esc(walkLevelName(w.level))}</h4><div class="rr-cov-row">${maps}</div>`; }).join("");
         const legend = WALK_GRADES.map(g => `<span class="rr-cov-key"><i class="rr-cov-${g[0]}"></i>${g[1]} <span class="muted">${g[2]}</span></span>`).join("");
         walkMapKept.key = key;
@@ -6471,6 +6482,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const r = await post("/api/site-walk/upload", { file: file.name, html: await file.text(), level: String(value) });
                 say(r.ok ? `${walkLevelName(r.level)}: added ${file.name}, ${r.readings} readings${(r.replaced || []).length ? ` (replaces ${r.replaced.join(", ")})` : ""}.` : (r.error || "Couldn't add the walk."));
                 return r.ok ? r : null;
+            }
+            // Coverage Map (D-1412): an AP ticked or unticked on one map; only the page changes.
+            if (action === "sw-map-ap") {
+                if (!walkMapOff.delete(value)) walkMapOff.add(value);
+                return "local";
             }
             // Floors (D-1284): a walk's floor (another walk on it is replaced), an AP's floor.
             if (action === "sw-floor" || action === "sw-ap-floor") {

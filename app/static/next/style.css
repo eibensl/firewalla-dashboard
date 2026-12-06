@@ -2627,6 +2627,7 @@ span.ct-planned { color: var(--warn-text); }
 .rr-cov-row { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-start; }
 .rr-cov-map { margin: 0; }
 .rr-cov-map figcaption { margin-bottom: 4px; font-weight: 600; }
+.rr-cov-ticks { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 6px; }
 .rr-cov-map svg { display: block; }
 .rr-cov-excellent { fill: var(--cov-excellent); background: var(--cov-excellent); }
 .rr-cov-very_good { fill: var(--cov-very_good); background: var(--cov-very_good); }
