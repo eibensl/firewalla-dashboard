@@ -40,7 +40,7 @@ from status import (
     api_status_page, missing_group_of, missing_settings_load, missing_wait, wan_peaks_summary, wan_uptime_summary,
 )
 from access import (
-    access_covers, access_is_gear, access_local_rules, access_paused, access_peer_sides, access_rule_level, access_rule_port_covers,
+    access_covers, access_is_gear, access_isolated, access_local_rules, access_paused, access_peer_sides, access_rule_level, access_rule_port_covers,
     access_rule_text, access_sides, howto_app, howto_fit, howto_group_list_prefix, howto_list_number,
     howto_reserved, howto_seen, howto_short_name, howto_unnumbered, howto_list_owners_map, howto_list_owner, howto_owned_lists,
 )
@@ -6594,11 +6594,30 @@ def api_client_usage(hours: int = 3):
     if hours not in CLIENT_USAGE_WINDOWS:
         hours = 3
     reserved = {mac: ips for mac in (feature_settings.get("devices") or {}) if (ips := howto_reserved(mac))}
-    # Device Isolation on the device itself, and who switched it on (owner,
-    # 22 Nov 2026): "dap" = Device Active Protect, "you" = set in the app.
-    isolation = {mac: "dap" if d.get("isolated_by_dap") else "you"
-                 for mac, d in (feature_settings.get("devices") or {}).items() if d.get("isolated") or d.get("vqlan")}
-    return {**shared_result(("client-usage", hours), lambda: client_usage(hours)), "reserved": reserved, "isolation": isolation}
+    return {**shared_result(("client-usage", hours), lambda: client_usage(hours)), "reserved": reserved, "isolation": client_isolation()}
+
+
+def client_isolation():
+    """Each client Device Isolation reaches (owner, 6 Dec 2026, D-1443):
+    {mac: {"level", "where"}}; a client missing is Off. It is switched on
+    for a group or a User (with VqLAN: its members can't reach each other)
+    or for the device itself; a network has no such switch (D-1444). Set at
+    more than one: Group, then User, then Device (D-1445). "where" names
+    every level that has it, for the hover."""
+    out = {}
+    def add(mac, level, words):
+        out.setdefault(str(mac).upper(), {"levels": [], "where": []})
+        out[str(mac).upper()]["levels"].append(level)
+        out[str(mac).upper()]["where"].append(words)
+    for g in (state.get("groups") or {}).get("groups") or []:
+        if g.get("isolation"):
+            level = "user" if g.get("user") else "group"
+            for mac in g.get("members") or []:
+                add(mac, level, f"{level} {g.get('name') or g.get('id')}")
+    for mac in access_isolated():
+        add(mac, "device", "this device's own Device Isolation switch")
+    return {mac: {"level": next(l for l in ("group", "user", "device") if l in v["levels"]), "where": v["where"]}
+            for mac, v in out.items()}
 
 
 def client_usage(hours):

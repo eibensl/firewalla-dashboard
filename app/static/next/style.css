@@ -1588,8 +1588,8 @@ a.at-word { text-decoration: none; }
 @media (max-width: 900px) { .pl-cols { flex-direction: column; align-items: stretch; } .pl-right { flex: none; max-width: none; }
     .pl-card.focus::after { display: none; } .pl-smh { margin-top: 0; } }
 .pl-tag, .pl-bubble { display: inline-flex; align-items: center; height: 20px; box-sizing: border-box; line-height: 1; font-size: var(--fs-small); padding: 0 8px; border-radius: 10px; border: 1px solid; font-weight: 400; white-space: nowrap; vertical-align: middle; }
-.pl-tag.new { border-color: var(--accent); color: var(--info-text); }
-.pl-tag.new { background: var(--info-bg); }
+.pl-tag:is(.new, .info) { border-color: var(--accent); color: var(--info-text); }
+.pl-tag:is(.new, .info) { background: var(--info-bg); }
 .pl-tag.warn { border-color: var(--violation); color: var(--warn-text); }
 .pl-tag.bad { border-color: var(--bad-text); color: var(--bad-text); }
 .pl-tag.good { border-color: var(--good-text); color: var(--good-text); }

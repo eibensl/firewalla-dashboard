@@ -1556,10 +1556,10 @@
             const text = b.text || "", where = text.replace(/^(VqLAN on|Device Isolation on|Isolation in) /, "");
             const kind = b.kind === "vqlan" ? "vqlan" : b.group ? "group" : "device";
             const lifter = b.lifted_by ? byPid(b.lifted_by) : null;
-            const t = kind === "vqlan" ? `VqLAN fence around group ${where}` : kind === "group" ? `Isolation inside group ${where}` : `Device Isolation (${b.by_dap ? "DAP" : "you"}) on ${where}`;
+            const t = kind === "vqlan" ? `VqLAN fence around group ${where}` : kind === "group" ? `Isolation inside group ${where}` : `Device Isolation on ${where}`;
             const w = kind === "vqlan" ? `${where} has VqLAN switched on: its members may only talk to each other and to what is on an Allowed Devices list, either the group's own (it covers every member) or one member's own (it covers that member only). The switches and access points enforce it.`
                 : kind === "group" ? `Members of ${where} can't reach each other, except through Allowed Devices. The switches and access points enforce it.`
-                : `${where} has Device Isolation switched on: it may only reach the internet and its Allowed Devices. (you) = switched on in the Firewalla app; (DAP) = switched on by Device Active Protect.`;
+                : `${where} has Device Isolation switched on: it may only reach the internet and its Allowed Devices.`;
             // What it found, spelled out (owner, 22 Nov 2026): who is inside, that the
             // fence is on, and whose Allowed Devices lists were looked at.
             const inside = [src, dst].find(x => x.mac === b.mac) || ([src, dst].find(x => (x.group_names || []).includes(where)) || src);
@@ -1570,7 +1570,7 @@
                 : `the Allowed Devices list of ${inside.name} or of ${where}`;
             const found = kind === "vqlan" ? `${inside.name} is in ${where}, which has VqLAN switched on. ${outside.name} is not in ${where}`
                 : kind === "group" ? `${src.name} and ${dst.name} are both in ${where}, which has Isolation switched on`
-                : `${inside.name} has Device Isolation (${b.by_dap ? "DAP" : "you"}) switched on`;
+                : `${inside.name} has Device Isolation switched on`;
             if (stopAt >= 0) gate(t, w, "", both("notreached", "", "would also block", ""));
             else if (b.lifted_by) {
                 const opened = lifter ? (isAllowed(lifter) ? tpPlainAllowed(lifter.text) : `the rule ${tpRuleWords(lifter)}`) : "an Allowed Devices entry";
@@ -1583,8 +1583,7 @@
                         ? `${found}, and neither is on ${lists}.`
                         : `${found}, and neither ${outside.name} nor ${grpOf(outside)} is on ${lists}.`,
                     both("block", "BLOCKS · DECIDES", "no Allowed Devices entry for this pair",
-                        "BLOCKED. The switch or access point drops the traffic before it reaches the router, so the router names no rule."
-                        + (kind === "device" && b.by_dap ? " Device Active Protect switched this on: to let something through, add it to the device's Allowed Devices list, or turn DAP off for this device (switching isolation off by hand may not last)." : "")));
+                        "BLOCKED. The switch or access point drops the traffic before it reaches the router, so the router names no rule."));
             }
         });
         // Same network, through the switches.
@@ -3254,7 +3253,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
             return { ...info, ip: d.ip || "", reserved: (usage?.reserved || {})[info.mac] || [], firstFound: F.num(d.first_found), live: rate ? (rate.down || 0) + (rate.up || 0) : 0,
                 down: use.download_bytes || 0, up: use.upload_bytes || 0, data24: (use.download_bytes || 0) + (use.upload_bytes || 0),
                 channel: F.ch(st.band, st.channel, data.access_points?.[st.ap_id]?.radios_live?.[st.band]?.width_mhz), standard: wifiStandard(st.phy_mode), link: D.wifiLink(st), vlan: wired.vlan_id,
-                isolation: (usage?.isolation || {})[info.mac] || "",
+                isolation: (usage?.isolation || {})[info.mac] || null,
                 isNew: d.first_found && now - d.first_found < CL_NEW_DAYS * 86400, private: isPrivateMac(info.mac) };
         });
         return rows;
@@ -3293,9 +3292,12 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
         const first = { key: "first", label: "First Seen", desc: true, sort: r => r.firstFound || 0, csv: r => r.firstFound ? new Date(r.firstFound * 1000).toISOString() : "",
             cell: r => r.firstFound ? `${F.dateTime(r.firstFound)} <span class="muted">· ${F.ago(now - r.firstFound)}</span>` : "--" };
         const live = { key: "live", label: "Live", num: true, desc: true, sort: r => r.live, csv: r => r.live, cell: r => r.live ? F.mbps(r.live) : `<span class="muted">0</span>` };
-        // Device Isolation on the device itself, and who switched it on (owner, 22 Nov 2026).
-        const iso = { key: "iso", label: "Device Isolation", sort: r => ({ dap: 0, you: 1 }[r.isolation] ?? 2), csv: r => r.isolation ? `On (${r.isolation === "dap" ? "DAP" : "You"})` : "",
-            cell: r => r.isolation ? `<span class="pl-tag ${r.isolation === "dap" ? "warn" : "info"}" data-tip="${r.isolation === "dap" ? "Switched on by Device Active Protect: add Allowed Devices, or turn DAP off for this device" : "Switched on in the Firewalla app"}">On (${r.isolation === "dap" ? "DAP" : "You"})</span>` : `<span class="muted">--</span>` };
+        // Device Isolation reaching the client: On or Off, and the level it is set at:
+        // Group when a group has it, else User, else Device (owner, 6 Dec 2026, D-1443..D-1445).
+        const isoLevel = { group: "Group", user: "User", device: "Device" };
+        const iso = { key: "iso", label: "Device Isolation", sort: r => r.isolation ? ["group", "user", "device"].indexOf(r.isolation.level) : 9,
+            csv: r => r.isolation ? `On (${isoLevel[r.isolation.level] || r.isolation.level})` : "Off",
+            cell: r => r.isolation ? `<span class="pl-tag info" data-tip="${F.esc("Switched on for: " + r.isolation.where.join("; "))}">On (${isoLevel[r.isolation.level] || F.esc(r.isolation.level)})</span>` : `<span class="muted">Off</span>` };
         // Type & Model, Unconfirmed Guesses (owner, 19 Nov 2026): each
         // device's Type, Manufacturer and Model, edited right here (Other…
         // adds a value); italics = the dashboard's guess, ✓ Confirm keeps it.

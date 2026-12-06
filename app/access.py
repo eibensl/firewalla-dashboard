@@ -571,8 +571,6 @@ def check_local_access(a, b, groups, rules, credited=(), lists_uncertain=True, p
     for side in (a, b) if not gear and not shared else ():
         if side["mac"] in isolated:
             barriers.append({"kind": "isolation", "group": None, "mac": side["mac"], "effect": "block",
-                             # Who switched it on (owner, 22 Nov 2026): Device Active Protect, or you.
-                             "by_dap": bool(((feature_settings.get("devices") or {}).get(side["mac"]) or {}).get("isolated_by_dap")),
                              "text": f"Device Isolation on {side['name']}",
                              "detail": f"{side['name']} may only reach the internet and its Allowed Devices"})
     for gid in sorted(set(a["groups"]) & set(b["groups"])) if not gear and not shared else ():
@@ -2123,8 +2121,6 @@ def access_also_on(side):
         else:
             out["local"].append({"key": "dap-internet", "what": f"DAP {phase}, its local part off", "effect": "internet only"})
     dev = (feature_settings.get("devices") or {}).get(side["mac"]) or {}
-    if dev.get("isolated") and dev.get("isolated_by_dap"):
-        out["local"].append({"key": "iso-dap", "what": "Device Isolation, switched on by DAP", "effect": "can block"})
     paused = access_paused(side)
     if paused:
         out["local"].append({"key": "paused", "what": paused.replace(f" on {side['name']}'s", " on its").replace(f" on {side['name']}", "").replace(f" for {side['name']}", ""), "effect": "lifts blocks"})

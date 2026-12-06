@@ -1677,12 +1677,21 @@ def publish_groups(system_data, now):
                         "reason": "Turned off on this device (its DAP rule is off)", "by_you": True}
     replace_contents(access_device_protect, protect)
     rules = (state.get("policy_rules") or {}).get("rules") or []
+    users = system_data.get("userTags") if isinstance(system_data.get("userTags"), dict) else {}
     groups = []
     for raw_id, raw in raw_groups.items():
         if not isinstance(raw, dict):
             continue
         gid = str(raw.get("uid") or raw_id)
-        isolation = ((raw.get("policy") or {}).get("isolation")) or {}
+        isolation = dict(((raw.get("policy") or {}).get("isolation")) or {})
+        # A User's VqLAN and Device Isolation (Firewalla app: the User's page)
+        # may be kept on the User itself rather than on its group: either
+        # switches it on (D-1445; not yet seen on a real User).
+        if isinstance(raw.get("user"), dict):
+            own = ((users.get(str(raw["user"].get("id"))) or {}).get("policy") or {}).get("isolation") or {}
+            if isinstance(own, dict):
+                for k in ("internal", "external"):
+                    isolation[k] = bool(isolation.get(k)) or bool(own.get(k))
         allowed, rule_count = [], 0
         member_set = set(members.get(gid, []))
         for rule in rules:
@@ -1796,7 +1805,6 @@ def settings_policy(policy):
         "vpn_client": settings_flag(policy.get("vpnClient")),
         "isolated": settings_flag(iso.get("internal")) if iso else None,
         "vqlan": settings_flag(iso.get("external")) if iso else None,
-        "isolated_by_dap": (iso.get("purpose") == "dap") if iso else None,
     }.items() if v is not None}
 
 
