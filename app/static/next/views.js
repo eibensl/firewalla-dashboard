@@ -6364,15 +6364,17 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const nbrNote = p.nbr && !p.follows ? ` Strongest neighbour network on that channel on your site walks: ${p.nbr.network || "a hidden one"}, typically ${String(Math.round(p.nbr.median)).replace("-", "−")} dBm (${String(Math.round(p.nbr.strongest)).replace("-", "−")} at its strongest).` : "";
                 const tip = F.esc(`${why}.${busyNote}${nbrNote} Power: ${pw.text}.`);
                 const same = `<span class="muted">—</span>`;
-                const auto = `<span class="muted">Automatic</span>`;
+                // Automatic (owner, 6 Dec 2026, D-1395): "(A)" after a current
+                // value that is Automatic, N/A in its Proposed cells.
+                const auto = `<span class="muted">N/A</span>`, a = on => on ? ` <span class="muted">(A)</span>` : "";
                 const ch = p.follows ? `<span class="warn">Wired Only first</span>` : p.auto ? auto : !p.keep && !p.widthOnly ? `<strong>${F.esc(String(p.to))}</strong>` : same;
-                const wd = !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
+                const wd = p.auto ? auto : !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
                 // Power (D-1005): the setting to enter, Settling for 24 h after a
                 // change, Pending without a day of data.
                 const pr = pw.act === "down" || pw.act === "up" ? `<strong>${pw.target}</strong>` : pw.act === "auto" ? auto : pw.act === "settling" ? `<span class="muted">Settling</span>`
                     : pw.act === "pending" ? `<span class="muted">Pending</span>` : pw.act === "placement" ? `<span class="warn">Placement</span>` : same;
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td>
-                    <td class="num rr-g1">${F.esc(String(p.channel))}</td><td class="num">${F.esc(String(p.width))} MHz</td><td class="num rr-gz">${F.esc(String(p.power ?? "--"))}</td>
+                    <td class="num rr-g1">${F.esc(String(p.channel))}${a(p.autoCh)}</td><td class="num">${F.esc(String(p.width))} MHz</td><td class="num rr-gz">${F.esc(String(p.power ?? "--"))}${a(p.autoPw)}</td>
                     <td class="num rr-g1 rr-prop" data-tip="${tip}">${ch}</td><td class="num rr-prop" data-tip="${tip}">${wd}</td><td class="num rr-gz rr-prop" data-tip="${tip}">${pr}</td></tr>`;
             }).join("");
             const sixNote = (() => { const six = Object.values(data.wifi_stations || {}).filter(st => st.band === "6g");
