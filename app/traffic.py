@@ -37,7 +37,7 @@ from equipment import (
     EH_WAN_SLOW_MS, eh_wan_events, equipment_health_router_version, fmt_duration_short,
 )
 from status import (
-    api_status_page, wan_peaks_summary, wan_uptime_summary,
+    api_status_page, missing_group_of, missing_settings_load, missing_wait, wan_peaks_summary, wan_uptime_summary,
 )
 from access import (
     access_covers, access_is_gear, access_local_rules, access_paused, access_peer_sides, access_rule_level, access_rule_port_covers,
@@ -6106,6 +6106,7 @@ def patterns_needs_publish(now=None):
             patterns_save(st)
     items = []
     seen = {str(d.get("mac") or "").upper(): d for d in state.get("devices") or []}
+    waits, group_of = missing_settings_load(), missing_group_of()
     for g in groups:
         gid = str(g["id"])
         macs = [str(m).upper() for m in g["members"]]
@@ -6137,6 +6138,12 @@ def patterns_needs_publish(now=None):
                 # How much its block stopped from it: none points away from the list (28 Nov 2026: BirdBuddy, a
                 # feeder camera that sleeps, raised one with nothing blocked).
                 stopped = sum(r["tries"] for r in tried if any(x["mac"] == str(m).upper() for x in r["devices"]))
+                # A client you set never to warn about being offline (Settings,
+                # Offline Email Warnings) is raised only when its block did stop
+                # something from it (5 Dec 2026, D-1386: a camera that sleeps
+                # each night came back here every day, a new item each time).
+                if not stopped and missing_wait(str(m).upper(), waits, group_of)[0] == "never":
+                    continue
                 items.append({"kind": "offline", "group": gid, "group_name": g.get("name"), "mac": str(m).upper(),
                               "name": d.get("name") or m, "key": key, "at": last, "stopped": stopped})
     items.sort(key=lambda x: -(x["at"] or 0))

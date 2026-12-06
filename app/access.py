@@ -222,8 +222,9 @@ access_list_parsed = {}   # id of a list's lines -> (the lines, their entries, w
 def access_list_entries(rule):
     """A target-list rule's entries, read from the MSP (see FIREWALLA MSP):
     [{"net": address or network (None for a domain), "protocol", "ports":
-    [(low, high)] or None for every port}], or None while the list isn't
-    known (no MSP data yet)."""
+    [(low, high)] or None for every port, "unreadable": its ports were
+    written in a way the dashboard can't read}], or None while the list
+    isn't known (no MSP data yet)."""
     kept = access_list_kept(rule)
     return kept and kept[1]
 
@@ -257,16 +258,23 @@ def access_list_read(targets):
             net = ipaddress.ip_network(address.strip(), strict=False)
         except ValueError:
             net = None   # a domain: never one of your own devices
-        ranges = []
+        ranges, odd = [], False
         for part in filter(None, numbers.split(",")):
             low, _, high = part.partition("-")
-            if low.strip().isdigit():
-                ranges.append((int(low), int(high) if high.strip().isdigit() else int(low)))
+            if low.strip().isdigit() and (not high.strip() or high.strip().isdigit()):
+                ranges.append((int(low), int(high) if high.strip() else int(low)))
+            else:
+                odd = True
+        # Ports written some other way than "tcp:80,443" or "udp:5000-5010"
+        # ("9100", "tcp:abc", "tcp:445;udp:137") used to read as every port
+        # (5 Dec 2026, D-1383): what such a line opens isn't known, so a
+        # verdict resting on it is uncertain, not "allowed".
+        unreadable = bool(ports.strip()) and (odd or not ranges or protocol.strip().lower() not in ("tcp", "udp"))
         if net is not None:
             lead = int(net.network_address) >> (net.max_prefixlen - net.prefixlen)
             where.setdefault((net.version, net.prefixlen), {}).setdefault(lead, []).append(len(entries))
         entries.append({"net": net, "protocol": protocol.strip().lower() or None, "ports": ranges or None,
-                        "text": str(text)})
+                        "text": str(text), "unreadable": unreadable})
     if len(access_list_parsed) > 500:
         access_list_parsed.clear()
     access_list_parsed[id(targets)] = kept = (targets, entries, where)
@@ -345,8 +353,10 @@ def access_target_list_match(rule, a, b, port=None):
         near = access_list_near(rule, listed_side)
         if near is None:
             answer = "maybe"
-        elif any(access_entry_covers(e, listed_side, port) for e in near):
+        elif any(access_entry_covers(e, listed_side, port) for e in near if not e["unreadable"]):
             return "yes"
+        elif any(access_entry_covers(e, listed_side, None) for e in near if e["unreadable"]):
+            answer = "maybe"   # a line for this device whose ports can't be read
     return answer
 
 
@@ -358,6 +368,9 @@ def access_list_ports(rule, side):
     said = []
     for e in access_list_near(rule, side) or []:
         if access_entry_covers(e, side, None):
+            if e["unreadable"]:
+                said.append(f"ports that can't be read ({e['text'].partition(',')[2].strip()})")
+                continue
             if not e["ports"]:
                 return ""
             numbers = ", ".join(str(lo) if lo == hi else f"{lo}-{hi}" for lo, hi in e["ports"])
@@ -2084,6 +2097,7 @@ HOWTO_KEEP = 30 * 86400
 HOWTO_MAX_PAIRS = 400
 howto_lock = threading.Lock()
 howto_plan_cache = {}   # worked-out plans by what they depend on (howto_plan)
+howto_lists_mark = {}   # {"same": what tells the MSP lists are unchanged, "mark": their hash}
 howto_plan_lock = threading.Lock()   # its own: plans are worked out under howto_lock
 
 
@@ -4453,15 +4467,25 @@ def howto_plan(act, a, b, proto, port, both, let="", model=False):
     # kept while the pick and everything it was worked out from stay the same.
     # Rule hit counts (in the rules and in each group's Allowed Devices),
     # times and online flags change all the time without changing the answer.
+    # A client's link counts only as Wi-Fi or not (5 Dec 2026, D-1385): the
+    # checks treat wired and "on the LAN, offline" alike, and a wired client
+    # going on or off line threw every kept plan away. The target lists are
+    # summed up once per MSP read, not written out on every ask.
     def steady(v):
         if isinstance(v, dict):
-            return {k: steady(x) for k, x in v.items()
+            return {k: (x == "wifi") if k == "link" else steady(x) for k, x in v.items()
                     if k not in ("online", "hit_count", "last_hit", "last_active") and not k.endswith(("_at", "_ts"))}
         return [steady(x) for x in v] if isinstance(v, (list, tuple)) else v
+    lists = msp["lists"]
+    # The same lists as last time: the same objects, each with as many lines.
+    same = [(k, v.get("name"), v.get("targets"), len(v.get("targets") or ())) for k, v in lists.items()]
+    was = howto_lists_mark.get("same") or []
+    if len(same) != len(was) or any(x[:2] != y[:2] or x[2] is not y[2] or x[3] != y[3] for x, y in zip(same, was)):
+        howto_lists_mark.update(same=same, mark=hashlib.sha1(json.dumps(steady(lists), sort_keys=True, default=str).encode()).hexdigest())
     key = hashlib.sha1(json.dumps(steady(
         [act, a_refs, b_refs, check, suffix, bool(both), sorted(let), rules, groups, sorted(iso), sides,
-         {k: v for k, v in feature_settings.items() if k != "updated_at"}, msp["lists"]]),
-        sort_keys=True, default=str).encode()).hexdigest()
+         {k: v for k, v in feature_settings.items() if k != "updated_at"}]),
+        sort_keys=True, default=str).encode() + howto_lists_mark["mark"].encode()).hexdigest()
     with howto_plan_lock:
         if key in howto_plan_cache and not model:
             return howto_plan_cache[key]

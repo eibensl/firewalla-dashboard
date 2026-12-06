@@ -2526,7 +2526,11 @@ def refresh_hosts():
                 # WAN's own name, then under its port's.
                 wan_port = next(iter(sorted(interface_ports(interface_families, interface_name))), None) \
                     or (interface_name if interface_name in phy_interfaces else None)
-                by_name = lambda records: (records.get(interface_name) or (records.get(wan_port) if wan_port else None)
+                # Not its port's when that port is a WAN itself (5 Dec 2026,
+                # D-1384: a WAN on a VLAN of another WAN's socket took that
+                # WAN's test, status and public address, and both read primary).
+                own_port = wan_port if wan_port and (wan_port == interface_name or wan_port not in wan_configs) else None
+                by_name = lambda records: (records.get(interface_name) or (records.get(own_port) if own_port else None)
                                            if isinstance(records, dict) else None)
 
                 meta = (
@@ -2594,7 +2598,7 @@ def refresh_hosts():
                     "provider": provider,
                     "role": (
                         "primary"
-                        if primary_interface in (interface_name, wan_port) or len(wan_configs) == 1   # an only WAN isn't a standby
+                        if primary_interface in (interface_name, own_port) or len(wan_configs) == 1   # an only WAN isn't a standby
                         else "standby"
                     ),
                     "public_ip": by_name(public_ips),
