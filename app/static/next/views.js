@@ -5650,8 +5650,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     };
     // The owner's plan settings (6 Dec 2026, D-1403), kept on the NAS: Use DFS
     // Channels and the DFS channels allowed (for the APs whose 5 GHz channel
-    // is set by hand; the router's own DFS switch only governs Automatic
-    // channels), and the Planned Channel Width of 5 and 2.4 GHz.
+    // is set by hand; the router's own DFS switch must be on as well for a
+    // DFS channel to hold, D-1407), and the Planned Channel Width of 5 and 2.4 GHz.
     const RADIO_5G_STARTS = { 160: [36, 100], 80: [36, 52, 100, 116, 132, 149], 40: [36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157],
         20: [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161] };
     const RADIO_PLAN_WIDTHS = [160, 80, 40, 20];   // 5 GHz only (160 MHz: 36-64 and 100-128, both with DFS channels, D-1406): 2.4 GHz is always 20 MHz and 6 GHz 320 MHz, set by Firewalla (D-1405)
@@ -5804,7 +5804,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const kv = (label, value, tone, tip) => `<div class="rr-kv"${tip ? ` data-tip="${F.esc(tip)}"` : ""}><span>${F.esc(label)}</span><b class="${tone}">${F.esc(value)}</b></div>`;
         const left = `<div class="fx-pane rr-tile"><div class="fx-t">Access Points</div><div class="rr-big">${aps.length}</div>
             ${known ? kv("Backhaul Wired Only", `${wired}/${aps.length}`, wired === aps.length ? "good" : "warn", "APs whose Backhaul Mode is Wired Only (Automatic follows a neighbouring AP's 6 GHz channel)") : ""}
-            ${dfs == null ? "" : kv("Auto Channels DFS", dfs ? "On" : "Off", "", "The router's 5 GHz DFS Channels switch: whether Automatic channels may use DFS. For channels you set by hand, see Use DFS Channels in Recommendations")}
+            ${dfs == null ? "" : kv("Router DFS Channels", dfs ? "On" : "Off", "", "The router's 5 GHz DFS Channels switch (Firewalla app or MSP). Off: Automatic channels stay off DFS, and a DFS channel you set by hand doesn't hold")}
             ${kv("Ch Changes 24 h", String(changes24), changes24 ? "warn" : "good", "Channel changes in the last 24 hours, every AP and band (Channel Changes, below)")}</div>`;
         const words = {};
         aps.forEach(a => { const v = a.health_verdict || {}; if (v.word) (words[v.word] = words[v.word] || { n: 0, tone: RR_HEALTH[v.state] || "muted" }).n += 1; });
@@ -5886,7 +5886,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     }
     const radarToPlan = () => { radarDialog().close(); window.FirewallaDashboard?.showPage?.(F.target("radios", { at: "rr-plan" })); };
     // Stop Using DFS Channels, Show Me How. The router's own DFS switch stays
-    // as it is: it only governs Automatic channels (D-1403).
+    // as it is: off or on, no hand-set AP is on a DFS channel after these steps.
     function radarStopSteps(data) {
         const aps = Object.values(data.access_points || {});
         const hand = aps.filter(a => !a.radio_config?.["5g"]?.channel_auto);
@@ -5952,11 +5952,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         dlg.querySelector("[data-radar-close]").addEventListener("click", () => { seen(); dlg.close(); });
         dlg.showModal();
     };
-    // The router's 5 GHz DFS switch (D-1402, D-1403): Automatic channels only, a fact.
+    // The router's 5 GHz DFS switch (D-1402). The owner's test, 6 Dec 2026
+    // (D-1407): with it off, a hand-set DFS channel held about 10 seconds and
+    // the AP fell back to a non-DFS one; with it on, the same setting stuck.
     function apDfsLine(data) {
         const on = data.wifi_settings?.dfs_on;
-        if (on == null) return `<span class="muted">Automatic channels may use DFS: not read yet.</span>`;
-        return `Automatic channels may use DFS: <strong>${on ? "On" : "Off"}</strong> <span class="muted">· the router's 5 GHz DFS Channels switch; channels set by hand follow Use DFS Channels in Wi-Fi Radios › Recommendations</span>`;
+        if (on == null) return `<span class="muted">Router DFS Channels: not read yet.</span>`;
+        return `Router DFS Channels: <strong>${on ? "On" : "Off"}</strong> <span class="muted">· the 5 GHz DFS Channels switch in the Firewalla app / MSP; off, Automatic channels stay off DFS and a DFS channel set by hand doesn't hold</span>`;
     }
     // Each AP's live radios: [{id, name, band, channel, width, power, air}].
     function radioList(data) {
@@ -6565,11 +6567,14 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 ${RADIO_PLAN_WIDTHS.map(w => `<option value="${w}"${w === planDefs["5g"].width ? " selected" : ""}>${w} MHz</option>`).join("")}</select></label>`;
             const block80 = s => RADAR_BLOCKS.filter(x => x <= s).pop(), hits30 = s => (rd.blocks || {})[String(block80(s))]?.count || 0;
             const w5 = planDefs["5g"].width;
+            // The router's own DFS switch must be on for a hand-set DFS channel to hold (D-1407).
+            const routerDfsOff = wp.dfsUse && data.wifi_settings?.dfs_on === false;
             const blockTicks = RADIO_5G_STARTS[w5].filter(s => radioBlockDfs(s, w5).length).map(s => { const chans = radioBlockDfs(s, w5), on = !chans.some(c => wp.closed.has(c)), n = hits30(s);
                 return `<label class="rr-set-tick" data-tip="${F.esc(`${on ? "Allowed: the plan may put an AP here" : "Not allowed: no AP is planned here, and one on it is moved"}. Radar on channels ${block80(s)}-${block80(s) + 12} in 30 days: ${n || "none"}`)}">
                     <input type="checkbox" data-view-action="wp-block" data-value="${chans.join(",")}|${on ? 0 : 1}"${on ? " checked" : ""}> ${w5 === 20 ? s : `${s}-${chans[chans.length - 1]}`}${n ? ` <span class="warn">radar ${n}×</span>` : ""}</label>`; }).join("");
             const dfsSet = `<div class="rr-set-row"><button type="button" class="hw-switch${wp.dfsUse ? " on" : ""}" data-view-action="wp-dfs" data-value="${wp.dfsUse ? 0 : 1}" data-tip="For the APs whose 5 GHz channel you set by hand: whether the plan may use DFS channels (52-144)"><span class="knob"></span> Use DFS Channels (Manual)</button>
-                ${wp.dfsUse ? `<span class="rr-set-ticks"><span class="muted">Allowed:</span>${blockTicks}</span>` : `<span class="muted">channels 36-48 and 149-161 only</span>`}</div>`;
+                ${wp.dfsUse ? `<span class="rr-set-ticks"><span class="muted">Allowed:</span>${blockTicks}</span>` : `<span class="muted">channels 36-48 and 149-161 only</span>`}</div>
+                ${routerDfsOff ? `<div class="small warn">Turn on <em>5 GHz DFS Channels</em> in the Firewalla app or MSP (Wi-Fi Settings), or hand-set DFS channels won't hold.</div>` : ""}`;
             const planSet = b => b !== "5g" ? "" : `<div class="rr-set-row">${widthPick}${noBlocks ? `<span class="warn">${planDefs[b].width} MHz needs DFS channels: turn Use DFS Channels on, or pick another width.</span>` : widthFirst[b] ? `<span class="warn">Set every AP to ${planDefs[b].width} MHz first: channel and power advice follows.</span>` : ""}</div>${dfsSet}`;
             const recTable = (b, list) => `<div class="st-full"><table class="cl-table tf-table rr-rec"><colgroup>${"<col>".repeat(7)}</colgroup><thead><tr class="th-group"><th></th><th colspan="3" class="rr-g1 rr-gz">Current</th><th colspan="3" class="rr-g1 rr-gz rr-prop">Proposed</th></tr>
                 <tr><th>Access Point</th><th class="num rr-g1" data-export="Current Channel">Channel</th><th class="num" data-export="Current Width">Width</th><th class="num rr-gz" data-export="Current Power">Power</th>
@@ -6708,6 +6713,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     ${["6g", "5g", "2g"].map(bandBlock).join("")}
                     <details class="rr-how"><summary><strong>Show Me How</strong> <span class="small muted">· in the Firewalla app</span></summary>
                         <ol class="small">
+                            ${routerDfsOff ? `<li><strong>5 GHz DFS Channels is off on the router:</strong> turn it on first (Firewalla app: Network › Wi-Fi › Wi-Fi Settings; MSP: the router › Networks › Wi-Fi › Wi-Fi Settings), or an AP set to a DFS channel (52-144) drops back to another channel within seconds.</li>` : ""}
                             <li>First, in Network › Wi-Fi › Wi-Fi Settings (top right), turn off <em>Optimize Wi-Fi Experience</em> for all access points, or it may set the channels back.</li>
                             <li>Open Network › Topology and tap the access point (Locate This Access Point lights it green, to be sure which one).</li>
                             <li>Tap the band (2.4, 5 or 6 GHz), set <em>Channels</em> to the recommended channel instead of automatic, and the width where the app offers it.</li>

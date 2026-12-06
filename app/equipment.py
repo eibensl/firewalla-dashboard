@@ -2474,7 +2474,7 @@ def eh_short(ch):
     if k == "backhaul":
         return ["Backhaul Mode: Wired Only" if ok else "Backhaul Mode: Automatic (set Wired Only)"]
     if k == "dfs":
-        return [f"Automatic channels may use DFS: {v}"]
+        return [f"5 GHz DFS Channels: {v}"]
     return []
 
 
@@ -2623,8 +2623,9 @@ def eh_radar_read(c, now):
 # answers: Use DFS Channels (for the APs whose 5 GHz channel is set by hand),
 # the DFS channels not allowed, and the Planned Channel Width of 5 GHz. Avoid This Block closes that block's channels (opening them again
 # releases it); Stop Using DFS Channels turns Use DFS Channels off. The
-# router's own DFS switch only says whether Automatic channels may use DFS:
-# it is shown as a fact and steers nothing here. Radar on an AP whose channel
+# router's own DFS switch is shown as a fact and steers nothing here, but it
+# must be on for any DFS channel to hold, hand-set too (owner's test, 6 Dec
+# 2026, D-1407): the page says so when Use DFS Channels is on and it is off. Radar on an AP whose channel
 # is Automatic is Firewalla's to handle: an information pop-up with OK.
 # While a hand-set AP is on a channel that isn't allowed, a reminder comes
 # once a day. The dashboard never changes the router.
@@ -5014,12 +5015,12 @@ def eh_router_checks(c, unit, now):
         rec.setdefault("tunnel_down_at", now)
     tunnel_steady = tunnel_ok or now - rec["tunnel_down_at"] < EH_FAIL_HOLD
     note("tunnel", tunnel_steady, "link", lambda was: "up" if was else "down", "up" if tunnel_steady else "down")
-    # The router's 5 GHz DFS switch (D-1402, D-1403): whether Automatic
-    # channels may use DFS. A fact, right either way (the owner's own Use DFS
-    # Channels, for hand-set APs, is on Wi-Fi Radios).
+    # The router's 5 GHz DFS switch (D-1402, D-1403): a fact here, never a
+    # Needs a Look (Wi-Fi Radios says when hand-set DFS channels need it on,
+    # D-1407).
     wifi = state.get("wifi_settings") or {}
     if "dfs_on" in wifi:
-        add("dfs", "Automatic Channels May Use DFS", True, "On" if wifi["dfs_on"] else "Off")
+        add("dfs", "5 GHz DFS Channels", True, "On" if wifi["dfs_on"] else "Off")
     box = state.get("msp_box") or {}
     if box:
         seen = safe_number(box.get("last_seen"))
