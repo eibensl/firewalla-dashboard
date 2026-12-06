@@ -5646,7 +5646,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         "5g": { width: 80, options: [36, 52, 100, 116, 132, 149] },   // the 80 MHz blocks; the plan itself comes from radioPlanDefs
         // 6 GHz stays at 320 MHz: Firewalla doesn't let its width change (help
         // pages, 16 Nov 2026), so 3 blocks (1-61, 65-125, 129-189) for 7 APs.
-        "6g": { width: 320, options: [37, 101, 165], note: "320 MHz (Firewalla doesn't let the 6 GHz width change): only 3 blocks for 7 APs, so 3, 2 and 2 at best, with the APs that hear each other least sharing" },
+        "6g": { width: 320, options: [37, 101, 165], note: "320 MHz (Firewalla doesn't let the 6 GHz width change): only 3 blocks" },   // radioPlanDefs adds the AP count
     };
     // The owner's plan settings (6 Dec 2026, D-1403), kept on the NAS: Use DFS
     // Channels and the DFS channels allowed (for the APs whose 5 GHz channel
@@ -5669,8 +5669,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const w5 = RADIO_5G_STARTS[wp.width["5g"]] ? wp.width["5g"] : 80, all5 = RADIO_5G_STARTS[w5];
         const hasDfs = s => radioBlockDfs(s, w5).length > 0;
         const opts5 = all5.filter(s => radioBlockOpen(wp, s, w5)), shut = all5.filter(hasDfs).length - opts5.filter(hasDfs).length;
-        const n5 = !opts5.length ? `${w5} MHz: no block is allowed (every ${w5} MHz block has DFS channels), so nothing is planned` : `${w5} MHz: ${opts5.length} block${opts5.length === 1 ? "" : "s"} for ${count("5g")} APs, ${!wp.dfsUse ? "DFS channels not used" : shut ? `${shut} DFS block${shut === 1 ? "" : "s"} not allowed` : "DFS channels included"}`;
-        return { "2g": RADIO_PLAN["2g"], "5g": { width: w5, options: opts5, note: n5 }, "6g": RADIO_PLAN["6g"] };
+        const n5 = !opts5.length ? `${w5} MHz: no block is allowed (every ${w5} MHz block has DFS channels), so nothing is planned` : `${w5} MHz: ${opts5.length} block${opts5.length === 1 ? "" : "s"} for ${count("5g")} AP${count("5g") === 1 ? "" : "s"}, ${!wp.dfsUse ? "DFS channels not used" : shut ? `${shut} DFS block${shut === 1 ? "" : "s"} not allowed` : "DFS channels included"}`;
+        // The AP counts are the house's own (D-1408: the 6 GHz note said "7 APs" whatever the house).
+        const six = count("6g"), n6 = `${RADIO_PLAN["6g"].note} for ${six} AP${six === 1 ? "" : "s"}${six > 3 ? ", so some share: the APs that hear each other least" : ""}`;
+        return { "2g": RADIO_PLAN["2g"], "5g": { width: w5, options: opts5, note: n5 }, "6g": { ...RADIO_PLAN["6g"], note: n6 } };
     }
     const BACKHAUL_WORDS = { wired_only: "Wired Only", automatic: "Automatic" };
     // The TX Power range the Firewalla app accepts (owner, 24 Nov 2026,
