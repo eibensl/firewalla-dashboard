@@ -577,10 +577,12 @@ def wifi_status_worker():
                     # Automatic (owner's flip test on AP7 Study 5 GHz, 6 Dec
                     # 2026, D-1394): the router leaves the band out of the
                     # saved channel / txPower; known only when the AP's saved
-                    # settings were read at all.
+                    # settings were read at all. The width (htmode) likewise
+                    # (D-1404): no saved width = Firewalla's own choice.
                     "radio_config": {b: {"channel": channel_config.get(b), "power": power_config.get(b), "width": width_config.get(b),
                                          "channel_auto": bool(sys_config) and channel_config.get(b) in (None, ""),
-                                         "power_auto": bool(sys_config) and power_config.get(b) in (None, "")}
+                                         "power_auto": bool(sys_config) and power_config.get(b) in (None, ""),
+                                         "width_auto": bool(sys_config) and width_config.get(b) in (None, "")}
                                      for b in ("2g", "5g", "6g")},
                     # How busy each band's channel is, % (D-989): the Wi-Fi
                     # Radios page's radio table.

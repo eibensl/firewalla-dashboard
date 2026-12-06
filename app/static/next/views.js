@@ -5703,25 +5703,27 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     const t = v >= RADIO_USE.heavy ? ["bad", "heavy"] : v >= RADIO_USE.moderate ? ["warn", "moderate"] : ["good", "light"];
                     return `<td class="num ch-use ${t[0]}" data-sort="${v}" data-tip="${F.esc(`Channel busy ${v}% of the time: ${t[1]} (green under ${RADIO_USE.moderate}%, yellow to ${RADIO_USE.heavy - 1}%, red ${RADIO_USE.heavy}% and over)`)}">${v} %</td>`; };
                 // What the app has for each band (23 Nov 2026): a set channel shows only
-                // on a mismatch, "app 116" in yellow when the AP broadcasts on another
-                // channel; an Automatic one (no channel sent, D-1394) shows "auto".
-                // Automatic (D-1394): the router sends no saved channel / power for the band.
-                const autoTag = (b, k, what) => a.radio_config?.[b]?.[k] ? `<br><span class="small muted" data-tip="${F.esc(`${what} is Automatic in the Firewalla app: Firewalla sets it, so the dashboard proposes none`)}">auto</span>` : "";
+                // on a mismatch, "app 116" in yellow when the AP broadcasts on another.
+                // Automatic (D-1394, D-1404): "(A)" beside a channel, width or power
+                // the router has no saved value for (6 GHz width is always Firewalla's).
+                const isAuto = (b, k) => !!a.radio_config?.[b]?.[k] || (k === "width_auto" && b === "6g");
+                const autoTag = (b, k, what) => isAuto(b, k) ? ` <span class="muted" data-tip="${F.esc(`${what} is Automatic in the Firewalla app: Firewalla sets it, so the dashboard proposes none`)}">(A)</span>` : "";
+                const withTag = (td, tag) => td.replace(/<\/td>$/, `${tag}</td>`);
                 const setOn = b => {
-                    if (a.radio_config?.[b]?.channel_auto) return autoTag(b, "channel_auto", "The channel");
+                    if (a.radio_config?.[b]?.channel_auto) return "";
                     const v = a.radio_config?.[b]?.channel;
                     if (v == null || v === "" || Number(v) === Number(r[b]?.channel)) return "";
                     return `<br><span class="small warn" data-tip="${F.esc(`The Firewalla app has channel ${v} for this band, but the AP broadcasts on ${r[b]?.channel}. On 5 GHz this is often a DFS channel (52-144) the AP can't use yet: it must listen for radar first, and moves off it when it hears some.`)}">app ${F.esc(String(v))}</span>`;
                 };
-                const chCell = b => `<td class="num" data-sort="${r[b]?.channel ?? ""}">${r[b]?.channel ?? `<span class="muted">--</span>`}${setOn(b)}</td>`;
+                const chCell = b => `<td class="num" data-sort="${r[b]?.channel ?? ""}">${r[b]?.channel ?? `<span class="muted">--</span>`}${r[b]?.channel == null ? "" : autoTag(b, "channel_auto", "The channel")}${setOn(b)}</td>`;
                 const bh = a.backhaul_mode;
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(id)}">${F.esc(a.name)}</a></td>
                     <td class="${bh === "automatic" ? "warn" : ""}">${F.esc(BACKHAUL_WORDS[bh] || bh || "--")}</td><td class="num">${byAp[a.name]?.n || 0}</td>
                     ${BANDS.map(([b]) => off(b) ? dash : cell(byAp[a.name]?.[b] || 0)).join("")}
-                    ${BANDS.map(([b]) => off(b) ? offCells : `${chCell(b)}${cell(r[b]?.width_mhz, "MHz")}${cell(r[b]?.tx_power, "dBm").replace(/<\/td>$/, `${autoTag(b, "power_auto", "TX Power")}</td>`)}${extra(b)}`).join("")}</tr>`;
+                    ${BANDS.map(([b]) => off(b) ? offCells : `${chCell(b)}${withTag(cell(r[b]?.width_mhz, "MHz"), autoTag(b, "width_auto", "The width"))}${withTag(cell(r[b]?.tx_power, "dBm"), autoTag(b, "power_auto", "TX Power"))}${extra(b)}`).join("")}</tr>`;
             }).join("")}</tbody></table>
             <div class="small">${apDfsLine(data)}</div>
-            <div class="small muted">"app N" in yellow under a channel: the Firewalla app has channel N for that band, but the AP broadcasts on the channel shown. "auto" under a channel or power: it is Automatic in the Firewalla app, so the Recommendations propose none for it.</div>`;
+            <div class="small muted">"app N" in yellow under a channel: the Firewalla app has channel N for that band, but the AP broadcasts on the channel shown. (A) beside a channel, width or power: it is Automatic in the Firewalla app, so the Recommendations propose none for it.</div>`;
     }
     // Alarms: the dashboard's own popup for a message (D-1044).
     function alSay(title, text) {
@@ -5964,7 +5966,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 // Automatic channel / power in the Firewalla app (D-1394): no advice for it.
                 const set = (a.radio_config || {})[band] || {};
                 out.push({ id, name: a.name, band, channel: r.channel, width: r.width_mhz, power: r.tx_power, busy: (a.channel_use || {})[band], air: radioAir(band, r.channel, r.width_mhz),
-                    autoCh: !!set.channel_auto, autoPw: !!set.power_auto });
+                    autoCh: !!set.channel_auto, autoPw: !!set.power_auto, autoW: band === "6g" || !!set.width_auto });
             });
         });
         return out.sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
@@ -6467,7 +6469,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return (x, y) => { const ap = radioApart(data, b, x, y);
                     return ap ? 10 * ap.share : walked && most > 0 ? 10 * weight(x, y) / most : weight(x, y); };
             };
-            let plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weightOn(b), planDefs[b], follows, nearby(b))]));
+            // An Automatic width (D-1404) is Firewalla's: never proposed, and it doesn't count for the one-width rule.
+            let plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weightOn(b), planDefs[b], follows, nearby(b))
+                .map(p => p.autoW && !p.follows ? { ...p, widthOnly: false, keep: p.keep || p.widthOnly || Number(p.to) === Number(p.channel) } : p)]));
             // A hand-set AP on a DFS channel that isn't allowed (D-1403) is
             // moved whatever else holds the band.
             const offPlan = p => p.band === "5g" && !p.auto && radio5gChannels(p.channel, Number(p.width)).some(c => radioDfs(c) && (!wp.dfsUse || wp.closed.has(c)));
@@ -6475,10 +6479,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // every AP on 2.4 or 5 GHz is at the Planned Channel Width (an
             // Automatic channel too: its width can be set), only widths are
             // proposed, no channel or power. 6 GHz is always 320 MHz.
-            const widthFirst = Object.fromEntries(["2g", "5g"].map(b => [b, plans[b].some(p => Number(p.width) !== planDefs[b].width)]));
+            const widthFirst = Object.fromEntries(["2g", "5g"].map(b => [b, plans[b].some(p => !p.autoW && Number(p.width) !== planDefs[b].width)]));
             ["2g", "5g"].forEach(b => { if (!widthFirst[b]) return;
                 plans[b] = plans[b].map(p => offPlan(p) ? { ...p, widthFirst: true }
-                    : { ...p, to: p.channel, keep: Number(p.width) === planDefs[b].width, widthOnly: Number(p.width) !== planDefs[b].width, widthFirst: true, sharing: [] }); });
+                    : { ...p, to: p.channel, keep: p.autoW || Number(p.width) === planDefs[b].width, widthOnly: !p.autoW && Number(p.width) !== planDefs[b].width, widthFirst: true, sharing: [] }); });
             // A lightly used band (owner, 5 Dec 2026, D-1282; D-1295: busy
             // alone, whatever the client count): every AP under 10% busy, so
             // sharing a channel costs nothing that matters and no channel
@@ -6535,13 +6539,14 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 // still proposed (it can be set with an Automatic channel, D-1397).
                 const auto = `<span class="muted">N/A</span>`, a = on => on ? ` <span class="muted">(A)</span>` : "";
                 const ch = p.follows ? `<span class="warn">Wired Only first</span>` : p.auto ? auto : !p.keep && !p.widthOnly ? `<strong>${F.esc(String(p.to))}</strong>` : same;
-                const wd = !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
+                const wd = p.autoW ? auto : !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
                 // Power (D-1005): the setting to enter, Settling for 24 h after a
                 // change, Pending without a day of data.
                 const pr = pw.act === "auto" ? auto : p.widthFirst ? same : pw.act === "down" || pw.act === "up" ? `<strong>${pw.target}</strong>` : pw.act === "settling" ? `<span class="muted">Settling</span>`
                     : pw.act === "pending" ? `<span class="muted">Pending</span>` : pw.act === "placement" ? `<span class="warn">Placement</span>` : same;
-                return `<tr><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td>
-                    <td class="num rr-g1">${F.esc(String(p.channel))}${a(p.autoCh)}</td><td class="num">${F.esc(String(p.width))} MHz</td><td class="num rr-gz">${F.esc(String(p.power ?? "--"))}${a(p.autoPw)}</td>
+                // Channel and power both Automatic (D-1404): nothing here is yours to set, so the row is greyed.
+                return `<tr${p.autoCh && p.autoPw ? ` class="rr-auto-row"` : ""}><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td>
+                    <td class="num rr-g1">${F.esc(String(p.channel))}${a(p.autoCh)}</td><td class="num">${F.esc(String(p.width))} MHz${a(p.autoW)}</td><td class="num rr-gz">${F.esc(String(p.power ?? "--"))}${a(p.autoPw)}</td>
                     <td class="num rr-g1 rr-prop" data-tip="${tip}">${ch}</td><td class="num rr-prop" data-tip="${tip}">${wd}</td><td class="num rr-gz rr-prop" data-tip="${tip}">${pr}</td></tr>`;
             }).join("");
             const sixNote = (() => { const six = Object.values(data.wifi_stations || {}).filter(st => st.band === "6g");
@@ -6558,10 +6563,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const blockTicks = RADIO_5G_STARTS[w5].filter(radioDfs).map(s => { const chans = radioBlockChannels(s, w5), on = !chans.some(c => wp.closed.has(c)), n = hits30(s);
                 return `<label class="rr-set-tick" data-tip="${F.esc(`${on ? "Allowed: the plan may put an AP here" : "Not allowed: no AP is planned here, and one on it is moved"}. Radar on channels ${block80(s)}-${block80(s) + 12} in 30 days: ${n || "none"}`)}">
                     <input type="checkbox" data-view-action="wp-block" data-value="${chans.join(",")}|${on ? 0 : 1}"${on ? " checked" : ""}> ${w5 === 20 ? s : `${s}-${chans[chans.length - 1]}`}${n ? ` <span class="warn">radar ${n}×</span>` : ""}</label>`; }).join("");
-            const routerDfs = data.wifi_settings?.dfs_on;
-            const dfsSet = `<div class="rr-set-row"><button type="button" class="hw-switch${wp.dfsUse ? " on" : ""}" data-view-action="wp-dfs" data-value="${wp.dfsUse ? 0 : 1}" data-tip="For the APs whose 5 GHz channel you set by hand: whether the plan may use DFS channels (52-144)"><span class="knob"></span> Use DFS Channels</button>
-                ${wp.dfsUse ? `<span class="rr-set-ticks"><span class="muted">Allowed:</span>${blockTicks}</span>` : `<span class="muted">channels 36-48 and 149-161 only</span>`}</div>
-                ${routerDfs == null ? "" : `<div class="small muted">Automatic channels may use DFS: ${routerDfs ? "On" : "Off"} (router setting).${wp.dfsUse && !routerDfs ? ` <span class="warn">With it off, Firewalla may move a hand-set AP off its DFS channel (seen 6 Dec 2026).</span>` : ""}</div>`}`;
+            const dfsSet = `<div class="rr-set-row"><button type="button" class="hw-switch${wp.dfsUse ? " on" : ""}" data-view-action="wp-dfs" data-value="${wp.dfsUse ? 0 : 1}" data-tip="For the APs whose 5 GHz channel you set by hand: whether the plan may use DFS channels (52-144)"><span class="knob"></span> Use DFS Channels (Manual)</button>
+                ${wp.dfsUse ? `<span class="rr-set-ticks"><span class="muted">Allowed:</span>${blockTicks}</span>` : `<span class="muted">channels 36-48 and 149-161 only</span>`}</div>`;
             const planSet = b => b === "6g" ? "" : `<div class="rr-set-row">${widthPick(b)}${widthFirst[b] ? `<span class="warn">Set every AP to ${planDefs[b].width} MHz first: channel and power advice follows.</span>` : b === "2g" && planDefs[b].width === 40 ? `<span class="warn">40 MHz on 2.4 GHz overlaps almost everything: 20 MHz is the usual choice.</span>` : ""}</div>${b === "5g" ? dfsSet : ""}`;
             const recTable = (b, list) => `<div class="st-full"><table class="cl-table tf-table rr-rec"><colgroup>${"<col>".repeat(7)}</colgroup><thead><tr class="th-group"><th></th><th colspan="3" class="rr-g1 rr-gz">Current</th><th colspan="3" class="rr-g1 rr-gz rr-prop">Proposed</th></tr>
                 <tr><th>Access Point</th><th class="num rr-g1" data-export="Current Channel">Channel</th><th class="num" data-export="Current Width">Width</th><th class="num rr-gz" data-export="Current Power">Power</th>

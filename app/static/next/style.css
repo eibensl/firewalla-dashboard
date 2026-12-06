@@ -1141,6 +1141,7 @@ table :is(th, td), .table .tr > * { justify-content: center; }
 .rr-rec :is(th, td) { border: 1px solid var(--line-strong); }
 .rr-rec tr.th-group th { letter-spacing: .02em; text-transform: uppercase; font-size: 11px; }   /* the spacing Sci-Fi shows, in every theme (owner, 24 Nov 2026, D-1057) */
 .rr-rec tr.th-group th:first-child { border-color: transparent transparent var(--line-strong) transparent; }
+.rr-rec tr.rr-auto-row > td { opacity: .45; }   /* channel and power both Automatic: nothing to set (D-1404) */
 .rr-rec .rr-prop { background: color-mix(in srgb, var(--accent, #4aa3ff) 6%, transparent); }
 [data-theme="scifi"] .rr-rec :is(th, td) { border-color: rgba(90, 200, 255, .6); }
 [data-theme="scifi"] .rr-rec tr.th-group th:first-child { border-color: transparent transparent rgba(90, 200, 255, .6) transparent; }
