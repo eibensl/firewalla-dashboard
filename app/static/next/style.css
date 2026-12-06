@@ -2116,6 +2116,8 @@ details.tf-group > summary::-webkit-details-marker { display: none; }
    Its tables wrap their text to fit instead; clip only hides a sliver on a
    very narrow window. */
 .st-full { overflow-x: clip; }
+/* A table wider than the window scrolls sideways in its box (owner, 6 Dec 2026, D-1440: Access Point Radios) */
+.st-full.st-wide { overflow-x: auto; }
 .st-full .cl-table th, .st-full .cl-table td { white-space: normal; }
 .st-full .cl-table td.num { white-space: nowrap; }
 .ob-table td.ob-wrap { white-space: normal; min-width: 140px; }
@@ -2639,8 +2641,10 @@ span.ct-planned { color: var(--warn-text); }
 .rr-cov-ap { fill: #fff; stroke: #10151c; stroke-width: 1.5; pointer-events: none; }
 .rr-cov-name { fill: #fff; stroke: #10151c; stroke-width: 3; paint-order: stroke; font-size: 12px; font-weight: 700; pointer-events: none; }
 /* Zoomable maps and floor-plan maps (D-1427): marks, names and lines keep their size at any zoom (--z = zoom). */
-.rr-cov-svg { cursor: grab; touch-action: none; user-select: none; }
-.rr-cov-svg:active { cursor: grabbing; }
+/* Only the opened map pans and zooms (D-1439); the page scrolls over the small ones */
+.rr-cov-svg { user-select: none; }
+.rr-cov-large { cursor: grab; touch-action: none; }
+.rr-cov-large:active { cursor: grabbing; }
 .rr-cov-svg rect { vector-effect: non-scaling-stroke; }
 .rr-cov-plan .rr-cov-cells { opacity: 0.55; }
 .rr-cov-plan { background: #fff; }

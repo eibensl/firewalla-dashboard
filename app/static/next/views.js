@@ -6319,7 +6319,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         let drag = null;
         const unit = svg => Number(svg.getAttribute("viewBox").split(" ")[2]) / svg.getBoundingClientRect().width;
         document.addEventListener("wheel", e => {
-            const svg = e.target.closest?.("svg[data-cov-zoom]");
+            // Only an opened map zooms (owner, 6 Dec 2026, D-1439): the page scrolls over the small ones.
+            const svg = e.target.closest?.("svg[data-cov-zoom][data-large]");
             if (!svg || !e.deltaY) return;
             e.preventDefault();
             const [x, y, w] = svg.getAttribute("viewBox").split(" ").map(Number), r = svg.getBoundingClientRect(), u = unit(svg);
@@ -6337,7 +6338,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         document.addEventListener("pointermove", e => {
             if (!drag) return;
             if (Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) > 4) drag.moved = true;
-            if (!drag.moved) return;
+            if (!drag.moved || !drag.svg.dataset.large) return;
             if (drag.mark) {
                 const p = walkSvgPoint(drag.svg, e);
                 drag.mark.setAttribute("transform", `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
@@ -6360,7 +6361,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             else if (!d.moved) walkJs({ do: "put", ux: p.x, uy: p.y });
         });
         document.addEventListener("dblclick", e => {
-            const svg = e.target.closest?.("svg[data-cov-zoom]");
+            const svg = e.target.closest?.("svg[data-cov-zoom][data-large]");
             if (svg) walkViewSet(svg, [0, 0, Infinity]);
         });
         document.addEventListener("keydown", e => {
@@ -6477,8 +6478,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 }).join("") + walkPlaced(sw, w, g, names, devNames);
                 const ticks = L.heard.map(i => { const ap = w.map.aps[i];
                     return `<label class="rr-set-tick"><input type="checkbox" data-view-action="sw-map-ap" data-value="${F.esc(`${w.level}|${b}|${ap}`)}"${L.on.includes(i) ? " checked" : ""}> ${F.esc(names[ap] || ap)}</label>`; }).join("");
-                const zk = `${w.level}|${b}`, zoom = ["in", "out", "reset"].map(z => btn("plain", "sw-zoom", `${zk}|${z}`, { in: "+", out: "−", reset: "Reset" }[z])).join(" ");
-                return `<figure class="rr-cov-map" style="max-width: ${Math.max(Math.ceil(g.W), 300)}px"><figcaption>${F.esc(walkLevelName(w.level))} <span class="rr-cov-zoom-btns small">${zoom}${g.plan ? ` ${btn("plain", "sw-open", zk, "Open")}` : ""}</span></figcaption><div class="rr-cov-ticks small">${ticks}</div><svg class="rr-cov-svg${g.plan ? " rr-cov-plan" : ""}" data-cov-zoom="${F.esc(zk)}"${g.plan ? ` data-plan="1" data-tip="Click to open it large: place access points and devices"` : ""} data-w="${g.W.toFixed(2)}" data-h="${g.H.toFixed(2)}" width="${Math.ceil(g.W)}" height="${Math.ceil(g.H)}" {{vb:${zk}|${g.W.toFixed(2)}|${g.H.toFixed(2)}}} role="img" aria-label="${F.esc(`${walkLevelName(w.level)} ${F.band(b)} coverage map`)}">${L.inner}${marks}</svg></figure>`; }).join("");
+                const zk = `${w.level}|${b}`;
+                return `<figure class="rr-cov-map" style="max-width: ${Math.max(Math.ceil(g.W), 300)}px"><figcaption>${F.esc(walkLevelName(w.level))} <span class="rr-cov-zoom-btns small">${g.plan ? btn("plain", "sw-open", zk, "Open") : ""}</span></figcaption><div class="rr-cov-ticks small">${ticks}</div><svg class="rr-cov-svg${g.plan ? " rr-cov-plan" : ""}" data-cov-zoom="${F.esc(zk)}"${g.plan ? ` data-plan="1" data-tip="Click to open it large: place access points and devices"` : ""} data-w="${g.W.toFixed(2)}" data-h="${g.H.toFixed(2)}" width="${Math.ceil(g.W)}" height="${Math.ceil(g.H)}" {{vb:${zk}|${g.W.toFixed(2)}|${g.H.toFixed(2)}}} role="img" aria-label="${F.esc(`${walkLevelName(w.level)} ${F.band(b)} coverage map`)}">${L.inner}${marks}</svg></figure>`; }).join("");
             return `<h4 class="rr-cov-floor">${F.esc(F.band(b))}</h4><div class="rr-cov-row">${maps}</div>`; }).join("");
         const legend = WALK_GRADES.map(g => `<span class="rr-cov-key"><i class="rr-cov-${g[0]}"></i>${g[1]} <span class="muted">${g[2]}</span></span>`).join("");
         return bands ? `<div class="rr-cover"><div class="rr-cov-legend small">${legend}</div>${bands}</div>` : "";
@@ -7290,7 +7291,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 ${rrGauges(data, changes24)}
                 <section class="st-box" id="rr-radios">
                     <div class="st-head"><h2>Access Point Radios</h2><span class="small muted">each band's channel, width, power, clients and channel use · click an AP for its Radio History</span></div>
-                    <div class="st-full">${apRadiosTable(data)}</div>
+                    <div class="st-full st-wide">${apRadiosTable(data)}</div>
                 </section>
                 <section class="st-box" id="rr-map">
                     <div class="st-head"><h2>Channel Map</h2></div>
