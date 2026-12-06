@@ -1086,7 +1086,7 @@ table :is(th, td), .table .tr > * { justify-content: center; }
 .st-left > .st-band { margin: 0; }
 .st-right { flex: 0 0 auto; max-width: 100%; }
 :is([data-room="s"], [data-room="xs"]) .st-layout { flex-direction: column; }
-/* The block between Owner Lists and Dashboard Health: Email Alerts in columns of at most five (fewer columns when there is less room), then Page Zoom Setting, Theme and Guided Tour side by side. */
+/* The block between Owner Lists and Dashboard Health: Email Alerts in columns of at most five (fewer columns when there is less room), then Page Zoom Setting and Theme side by side. Guided Tour sits over Owner Lists. */
 .st-mid { flex: 1 1 300px; min-width: min(300px, 100%); display: flex; flex-direction: column; gap: 12px; }
 .st-mid .st-box.al-box { width: auto; }
 .st-mid .al-kinds-list { display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, auto); column-gap: 24px; max-width: none; }

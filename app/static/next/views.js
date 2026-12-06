@@ -6900,7 +6900,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             ${inetRanked("Busiest Sources", merge("sources"), x => `${F.esc(x.value)}${x.country ? ` <span class="muted">· ${F.esc(countryName(x.country))}</span>` : ""}`, rest("sources", "addresses"))}
         </div>
         ${daily ? `<div class="in-daily">${daily}</div>` : ""}
-        ${s.detail_error ? `<div class="small bad lt-note">Detail failed: ${F.esc(s.detail_error)}</div>` : ""}
     </section>`;
     }
     views.inbound = {
@@ -7566,18 +7565,21 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <div class="st-layout">
                     <div class="st-left">
                         <div class="st-band">
+                            <!-- Guided Tour over Owner Lists, under the Parts OK ring (owner, 5 Dec 2026, D-1389). -->
+                            <div class="st-col">
+                        ${settingsTourBox()}
                         <section class="st-box ol-box" data-busy-scope>
                             <div class="st-head"><h2>Owner Lists</h2>${F.pill(listBad.length ? "CHECK" : "LOADED", listBad.length ? "warn" : "good")}</div>
                             <!-- No note under the title (owner, 24 Nov 2026, D-1037). -->
                             <div class="st-list">${lists}</div>
                             <div class="dg-buttons">${btn("plain", "lists-refresh", "1", "Refresh Now")}</div>
                         </section>
+                            </div>
                             <div class="st-mid">
                         ${settingsAlertsBox(s.alerts)}
                             <div class="st-pzrow">
                         ${settingsPageSizeBox()}
                         ${settingsThemeBox()}
-                        ${settingsTourBox()}
                             </div>
                             </div>
                         </div>
