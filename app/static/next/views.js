@@ -5931,7 +5931,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const blockAir = airs[plan.options.indexOf(block)];
             const sharing = [...mine.filter(o => o !== r && placed[o.id] === block), ...fixed.filter(f => f.air && blockAir && radioOverlap(f.air, blockAir))].map(o => o.name);
             return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing, chBusy: chBusy[plan.options.indexOf(block)], nbr: nbr[plan.options.indexOf(block)] };
-        }).concat(fixed.map(r => ({ ...r, auto: true, to: r.channel, toWidth: r.width, keep: true, widthOnly: false,
+        // An Automatic channel still takes a set width (owner, 6 Dec 2026, D-1397): only that is proposed.
+        }).concat(fixed.map(r => ({ ...r, auto: true, to: r.channel, toWidth: plan.width, keep: Number(r.width) === plan.width, widthOnly: Number(r.width) !== plan.width,
             sharing: [...mine.filter(o => { const a = airs[plan.options.indexOf(placed[o.id])]; return a && r.air && radioOverlap(a, r.air); }),
                 ...fixed.filter(f => f !== r && f.air && r.air && radioOverlap(f.air, r.air))].map(o => o.name) })))
             .concat(away.map(r => ({ ...r, follows: true, keep: false, sharing: [] }))).sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
@@ -6320,7 +6321,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 // (An AP with no busy reading is not "under 10%": 5 Dec 2026, it counted as 0.)
                 return mine.length && mine.every(r => r.busy != null && Number(r.busy) < 10) ? macs.size : null; };
             ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null) return;
-                plans[b] = plans[b].map(p => p.follows || p.auto ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
+                plans[b] = plans[b].map(p => p.follows ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
             const alt5Def = dfsOn ? RADIO_PLAN_5G_NO_DFS : RADIO_PLAN["5g"];
             const alt5 = radioPlan("5g", radios, weightOn("5g"), alt5Def, new Set(), nearby("5g"), radarOn("5g"));
@@ -6356,7 +6357,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const recRows = (b, list = plans[b]) => list.map(p => {
                 const pw = radioPower(data, p);
                 const why = p.follows ? "Backhaul Mode is Automatic: it follows a neighbouring AP's 6 GHz channel, so no channel of its own holds"
-                    : p.auto ? `Channel is Automatic in the Firewalla app: Firewalla picks it, so none is proposed; the other APs are planned around channel ${p.channel}${p.sharing.length ? `, which shares air with ${p.sharing.join(", ")}` : ""}`
+                    : p.auto ? `Channel is Automatic in the Firewalla app: Firewalla picks it, so none is proposed; the other APs are planned around channel ${p.channel}${p.sharing.length ? `, which shares air with ${p.sharing.join(", ")}` : ""}${p.widthOnly ? `. Its width can still be set: ${p.toWidth} MHz` : ""}${p.idle != null ? `. Held: every AP on this band is under 10% busy` : ""}`
                     : p.idle != null ? `Held: every AP on this band is under 10% busy (${p.idle} client${p.idle === 1 ? "" : "s"} in 24 hours), so sharing a channel costs nothing that matters and moving would drop clients for no gain; the plan comes back once any AP passes 10%`
                     : p.keep ? (p.sharing.length ? `Shares with ${p.sharing.join(", ")} in the plan` : "Already on its own block")
                     : (p.sharing.length ? `Shares its block with ${p.sharing.join(", ")}${Object.keys(pairs).length ? " (they hear each other least)" : " (no roaming data yet to choose who shares)"}` : "A block of its own");
@@ -6365,10 +6366,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const tip = F.esc(`${why}.${busyNote}${nbrNote} Power: ${pw.text}.`);
                 const same = `<span class="muted">—</span>`;
                 // Automatic (owner, 6 Dec 2026, D-1395): "(A)" after a current
-                // value that is Automatic, N/A in its Proposed cells.
+                // value that is Automatic, N/A in its Proposed cells; the width is
+                // still proposed (it can be set with an Automatic channel, D-1397).
                 const auto = `<span class="muted">N/A</span>`, a = on => on ? ` <span class="muted">(A)</span>` : "";
                 const ch = p.follows ? `<span class="warn">Wired Only first</span>` : p.auto ? auto : !p.keep && !p.widthOnly ? `<strong>${F.esc(String(p.to))}</strong>` : same;
-                const wd = p.auto ? auto : !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
+                const wd = !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
                 // Power (D-1005): the setting to enter, Settling for 24 h after a
                 // change, Pending without a day of data.
                 const pr = pw.act === "down" || pw.act === "up" ? `<strong>${pw.target}</strong>` : pw.act === "auto" ? auto : pw.act === "settling" ? `<span class="muted">Settling</span>`
