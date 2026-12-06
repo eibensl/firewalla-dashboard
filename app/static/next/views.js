@@ -1884,6 +1884,19 @@
         </div>`;
     }
     // An Alarm Mute's ▸ (D-1269).
+    // A radar choice's ▸ (D-1396).
+    function dcRadarDetails(r) {
+        const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
+        const means = { continue: "Every DFS block stays open to every AP; the hit blocked nothing.", avoid: "No AP is planned on this block until you release it; an AP still on it brings a reminder once a day.",
+            stop: "The plan without DFS channels is the one to follow; a reminder comes once a day until no AP is on a DFS channel and the router reads DFS off." }[r.choice] || "";
+        return `<div class="dc-details">
+            ${line("Radar", `${F.esc(r.src.name)} left channel ${F.esc(String(r.from_chan ?? "?"))}${r.radar_chan ? ` (radar on channel ${F.esc(String(r.radar_chan))})` : ""} for channel ${F.esc(String(r.to_chan ?? "?"))}, ${F.dateTime(r.event_at)}`)}
+            ${line("Hits Then", r.count_30d != null ? `${F.count(r.count_30d)} in the 30 days before · the dashboard recommended ${F.esc(r.advice || "--")}` : "")}
+            ${line("You Chose", `${F.esc(r.decision)} · ${F.dateTime(r.at)}${r.ended_at ? ` · undone ${F.dateTime(r.ended_at)}` : ""}`)}
+            ${line("What It Does", F.esc(means))}
+            <div class="small muted">Nothing here changes Firewalla. ${F.go("Wi-Fi Radios →", F.target("radios", { at: "rr-plan" }))}</div>
+        </div>`;
+    }
     function dcMuteDetails(r) {
         const line = (k, html) => html ? `<div class="dc-line"><span class="muted">${k}</span><span>${html}</span></div>` : "";
         return `<div class="dc-details">
@@ -1977,6 +1990,14 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
                 if (what === "stop" && await plDialog("Stop Quieting?", `Stop quieting ${label}?\nIts next tries come to Violations again.`, [["yes", "Stop Quieting", true], ["no", "Cancel"]]) !== "yes") return null;
                 return plMsg(await post("/api/policy/quiet", { id, action: what }));
             }
+            if (action === "dc-radar") {
+                const [id, choice, label] = JSON.parse(value);
+                const ask = choice === "avoid" ? ["Release This Block?", `Open ${label} to your access points again?\nThe plan may use it from now on.`, "Release"]
+                    : choice === "stop" ? ["Undo Stop Using DFS Channels?", "Go back to planning with DFS channels?\nThe plan follows the router's DFS setting again.", "Undo"]
+                    : ["Undo This Choice?", `Undo Continue DFS Channels for ${label}?\nIf that radar hit is under 30 days old, its pop-up asks again.`, "Undo"];
+                if (await plDialog(ask[0], ask[1], [["yes", ask[2], true], ["no", "Cancel"]]) !== "yes") return null;
+                return plMsg(await post("/api/radar/undo", { id }));
+            }
             if (action === "dc-unsilence") {
                 const [key, label] = JSON.parse(value);
                 const go = await plDialog("Stop Silencing?", `Stop silencing ${label}?\nIts connections come back to New Connections with their next traffic.`, [["yes", "Stop Silencing", true], ["no", "Cancel"]]);
@@ -2027,8 +2048,8 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
                 ${from || to || client ? F.go("✕ Clear", F.target("decided", show ? { show } : {}), "btn small") : ""}</div>
                 ${cl ? `<div class="small muted">${F.esc(cl.name)}: what covers it by itself, through ${cl.groups.length ? `its group${cl.groups.length > 1 ? "s" : ""} ${cl.groups.map(g => F.esc(g.name)).join(", ")}, ` : ""}its network ${F.esc(cl.network.name || "--")}, or All Devices.</div>` : ""}`;
             const allowed = forClient.filter(r => r.intent === "allow").length, blocked = forClient.filter(r => r.intent === "block").length;
-            const silenced = forClient.filter(r => r.kind === "silence").length, quieted = forClient.filter(r => r.kind === "quiet").length, muted = forClient.filter(r => r.kind === "mute").length, outbound = forClient.filter(r => r.kind === "outbound").length, patterns = forClient.filter(r => r.kind === "pattern").length, opinions = forClient.filter(r => r.kind === "opinion").length;
-            const kinds = { decision: "Decision", silence: "Silence", quiet: "Quieted Pattern", mute: "Alarm Mute", outbound: "Outbound", pattern: "Blocked Pattern", opinion: "Second Opinion" };
+            const silenced = forClient.filter(r => r.kind === "silence").length, quieted = forClient.filter(r => r.kind === "quiet").length, muted = forClient.filter(r => r.kind === "mute").length, outbound = forClient.filter(r => r.kind === "outbound").length, patterns = forClient.filter(r => r.kind === "pattern").length, opinions = forClient.filter(r => r.kind === "opinion").length, radars = forClient.filter(r => r.kind === "radar").length;
+            const kinds = { decision: "Decision", silence: "Silence", quiet: "Quieted Pattern", mute: "Alarm Mute", outbound: "Outbound", pattern: "Blocked Pattern", opinion: "Second Opinion", radar: "Radar" };
             const arrow = { to: "→", from: "←", both: "↔" };
             const ring = (label, count, share, tone, value) => F.ring(label, count, share, tone + (show === value ? " on" : ""),
                 F.target("decided", { ...(client ? { client } : {}), ...(show === value || !value ? {} : { show: value }) }));
@@ -2037,8 +2058,8 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
             if (focus && dcFocused !== focus) { dcFocused = focus; dcOpen.add(focus); }
             const body = rows.map(r => {
                 const open = dcOpen.has(r.key);
-                const quiet = r.kind === "silence", pattern = r.kind === "quiet", mute = r.kind === "mute", ob = r.kind === "outbound", bp = r.kind === "pattern", so = r.kind === "opinion";
-                const tone = quiet || mute || bp || so ? "muted" : pattern ? "warn" : ob ? (r.decision === "Normal" ? "good" : "muted") : r.intent === "allow" ? "good" : "bad";
+                const quiet = r.kind === "silence", pattern = r.kind === "quiet", mute = r.kind === "mute", ob = r.kind === "outbound", bp = r.kind === "pattern", so = r.kind === "opinion", rad = r.kind === "radar";
+                const tone = quiet || mute || bp || so || rad ? "muted" : pattern ? "warn" : ob ? (r.decision === "Normal" ? "good" : "muted") : r.intent === "allow" ? "good" : "bad";
                 const label = `${r.src.name} ${arrow[r.dir] || "→"} ${r.dst.name} · ${r.port}`;
                 // data-row-id: the row keeps its place under the mouse when ▸ turns ▾.
                 return `<tr data-row-id="${F.esc(r.key)}" data-item="${F.esc(r.key)}"><td class="nowrap" data-sort="${r.at || 0}"><a href="#" class="dc-tog" data-view-action="dc-open" data-value="${F.esc(r.key)}" title="${open ? "Hide" : "Show"} ${quiet || pattern || mute ? "what it caught" : ob || bp || so ? "the item" : "what was kept"}">${open ? "▾" : "▸"}</a> ${F.dateTime(r.at)}</td>
@@ -2050,7 +2071,8 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
                     <td class="nowrap" data-sort="${F.esc(r.decision)}"><span class="pl-pill ${tone}">${F.esc(r.decision)}</span></td>
                     <td class="num" data-sort="${r.flows || 0}">${F.count(r.flows || 0)}</td>
                     <td class="nowrap" data-sort="${r.last_seen || 0}">${r.last_seen ? F.dateTime(r.last_seen) : `<span class="muted">--</span>`}</td>
-                    <td>${so ? btn("pl-ret", "dc-offer", JSON.stringify([r.key, r.dst.name]), "Offer Again", "Back to To Decide on Second Opinion")
+                    <td>${rad ? (r.ended_at ? "" : btn("pl-ret", "dc-radar", JSON.stringify([r.key, r.choice, r.dst.name]), r.choice === "avoid" ? "Release" : "Undo", r.choice === "avoid" ? "Open this block to your access points again" : "Take this choice back"))
+                        : so ? btn("pl-ret", "dc-offer", JSON.stringify([r.key, r.dst.name]), "Offer Again", "Back to To Decide on Second Opinion")
                         : bp ? btn("pl-ret", "dc-pattern", JSON.stringify([r.key, "needs", r.title]), "Back to Needs You", "Make it New again: it flags until you act on it")
                         + (r.status === "dismissed" ? btn("pl-ret", "dc-pattern", JSON.stringify([r.key, "delete", r.title]), "Delete", "Drop it: a later try makes it a new pattern") : "")
                         : ob ? btn("pl-ret", "dc-reopen", JSON.stringify([r.key, `${r.src.name}: ${r.title || r.dst.name}`]), "Reopen", "Back to Outbound Review to decide again")
@@ -2060,11 +2082,11 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
                         : quiet ? btn("pl-ret", "dc-unsilence", JSON.stringify([r.key, label]), "Stop Silencing", "End this silence: its connections come back to New Connections with their next traffic")
                         : btn("pl-ret", "dc-delete", JSON.stringify([r.key, label]), "Delete", PL_TIPS["pl-delete-rows|Delete"])}</td></tr>`
                     // Always there, hidden when closed: opening one never moves rows around.
-                    + `<tr class="dc-open"${open ? "" : " hidden"}><td colspan="10">${open ? (so ? dcOpinionDetails(r) : bp ? dcPatternDetails(r) : ob ? dcOutboundDetails(r) : mute ? dcMuteDetails(r) : quiet ? dcSilenceDetails(r) : pattern ? dcQuietDetails(r) : dcDetails(r)) : ""}</td></tr>`;
+                    + `<tr class="dc-open"${open ? "" : " hidden"}><td colspan="10">${open ? (rad ? dcRadarDetails(r) : so ? dcOpinionDetails(r) : bp ? dcPatternDetails(r) : ob ? dcOutboundDetails(r) : mute ? dcMuteDetails(r) : quiet ? dcSilenceDetails(r) : pattern ? dcQuietDetails(r) : dcDetails(r)) : ""}</td></tr>`;
             }).join("");
             const r = s.decided_review;
             const nightly = r ? `Claude's nightly look at Decisions (03:00), ${F.dateTime(r.at)}: ${r.changed ? `${F.count(r.changed)} changed, ${F.count(r.asked)} looked at${r.answered_at ? ` · ${F.count(r.carried_on)} carried on` : r.asked ? " · waiting for Claude" : r.claude_off ? " · Claude is off (Settings, Ask Claude), so none were looked at" : ""}` : "nothing changed"}${r.to_patterns?.length ? ` · ${F.count(r.to_patterns.length)} at an address no client has, moved to Blocked Traffic Patterns` : ""}` : "Claude's nightly look at Decisions (03:00) hasn't run yet.";
-            const words = { allow: "Allowed only", block: "Blocked only", silence: "Silences only", quiet: "Quieted Patterns only", mute: "Alarm Mutes only", outbound: "Outbound Normal / Handled only", pattern: "Blocked Traffic Patterns only", opinion: "Second Opinion dismissals only" }[show];
+            const words = { allow: "Allowed only", block: "Blocked only", silence: "Silences only", quiet: "Quieted Patterns only", mute: "Alarm Mutes only", outbound: "Outbound Normal / Handled only", pattern: "Blocked Traffic Patterns only", opinion: "Second Opinion dismissals only", radar: "Radar choices only" }[show];
             // Decisions quiet for 90 days are dropped at night (owner, 20 Nov 2026): the last ones, named.
             const dropped = s.dropped && s.dropped.labels.length ? ` · Dropped ${F.dateTime(s.dropped.at)} (quiet for 90 days): ${s.dropped.labels.map(F.esc).join(", ")}` : "";
             return `<div class="status-view decided-view">
@@ -2078,6 +2100,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
                     ${ring("Outbound", outbound, forClient.length ? outbound / forClient.length : 0, "good", "outbound")}
                     ${ring("Patterns", patterns, forClient.length ? patterns / forClient.length : 0, "acked", "pattern")}
                     ${ring("Second Opinion", opinions, forClient.length ? opinions / forClient.length : 0, "acked", "opinion")}
+                    ${radars ? ring("Radar", radars, forClient.length ? radars / forClient.length : 0, "acked", "radar") : ""}
                 </div>
                 <section class="st-box">
                     <div class="st-head"><span class="pl-dot st-decided"></span><h2>Decisions &amp; Silences</h2><span class="pl-sec-count small muted">${words ? `${F.esc(words)} · ${F.go("× Show All", "decided")} · ` : ""}${F.count(rows.length)} row${rows.length === 1 ? "" : "s"} · ${F.go("New Connections Review →", "policy")}</span></div>
@@ -5796,6 +5819,110 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <div class="rr-bar-names">${byAp.map(x => `<span>${F.esc(x.name)}</span>`).join("")}</div></div>
             </div></section>`;
     }
+    // Radar handling (owner, 5 Dec 2026 design, D-1396). The radar-watched
+    // 80 MHz blocks: 52-64, 100-112, 116-128, 132-144.
+    const RADAR_BLOCKS = [52, 100, 116, 132];
+    const radarBlockWords = b => `channels ${b}-${Number(b) + 12}`;
+    const radarAvoidedAirs = rd => (rd.avoided || []).flatMap(x => x.blocks).map(b => radioAir("5g", b, 80));
+    // Under the 5 GHz Channel Map: each 80 MHz block and where it stands.
+    function radarBlockLine(data) {
+        const rd = data.equipment_health?.radar || {}, dfsOn = data.wifi_settings?.dfs_on !== false;
+        const chip = ch => {
+            const words = `${ch}-${ch + 12}`, hit = (rd.blocks || {})[String(ch)];
+            const av = (rd.avoided || []).find(x => x.blocks.includes(ch));
+            if (!RADAR_BLOCKS.includes(ch)) return [words, "good", "Radar-Free", "No radar rules on these channels"];
+            if (!dfsOn) return [words, "muted", "DFS Off", "5 GHz DFS Channels is off in the Firewalla app"];
+            const last = hit ? `${hit.count} radar hit${hit.count === 1 ? "" : "s"} in 30 days, last ${hit.last.aps.join(", ")} ${F.dateTime(hit.last.at)}` : "No radar hits in 30 days";
+            if (av) return [words, "bad", "Avoided by Your Choice", `You chose Avoid This Block ${F.dateTime(av.at)}: no AP is planned here until you release it on Decisions & Silences. ${last}`];
+            if (hit) return [words, "warn", `Radar ${hit.count}×`, `${last}. Still open to every AP: a hit blocks nothing until you choose`];
+            return [words, "good", "DFS Available", `Radar-watched: an AP listens for radar first and moves off when it hears some. ${last}`];
+        };
+        return `<div class="rr-radar-blocks small"><span class="muted">5 GHz blocks, 80 MHz:</span> ${RADIO_PLAN["5g"].options.map(chip).map(([w, tone, word, tip]) =>
+            `<span class="pl-pill ${tone}" data-tip="${F.esc(tip)}">${F.esc(w)} · ${F.esc(word)}</span>`).join(" ")}${(rd.avoided || []).length ? ` ${F.go("Release on Decisions & Silences →", F.target("decided", { show: "radar" }))}` : ""}</div>`;
+    }
+    // The radar pop-up (D-1396): on any page, Easy Mode too, one per radar
+    // event (oldest first), kept on the NAS; it closes only by one of its
+    // buttons. With none waiting, the daily reminder while an AP is still on
+    // an avoided block, or on a DFS channel after Stop (or DFS is still on).
+    const RADAR_BUTTONS = [["continue", "Continue DFS Channels", "Keep every DFS block open to every AP: the AP moves back by itself, and a hit blocks nothing"],
+        ["avoid", "Avoid This Block", "No AP is planned on this block until you release it on Decisions & Silences; an AP on it now is moved off in the plan"],
+        ["stop", "Stop Using DFS Channels", "The plan without DFS channels (36-48 and 149-161) becomes the one to follow: you set each AP's channel, then turn 5 GHz DFS Channels off; the steps follow"]];
+    let radarBusy = false;
+    const radarDone = new Set();
+    function radarDialog() {
+        let d = document.getElementById("radarDialog");
+        if (!d) {
+            d = document.createElement("dialog");
+            d.id = "radarDialog";
+            d.className = "equip-dialog info-dialog radar-dialog";
+            d.addEventListener("cancel", e => e.preventDefault());   // closes only by its buttons
+            document.body.appendChild(d);
+        }
+        return d;
+    }
+    const radarToPlan = () => { radarDialog().close(); window.FirewallaDashboard?.showPage?.(F.target("radios", { at: "rr-plan" })); };
+    // Stop Using DFS Channels, Show Me How (safe order: channels first, DFS last).
+    function radarStopSteps(data) {
+        const aps = Object.values(data.access_points || {});
+        const onDfs = aps.filter(a => { const c = Number(a.radios_live?.["5g"]?.channel); return c >= 52 && c <= 144; });
+        const autos = aps.filter(a => a.radio_config?.["5g"]?.channel_auto);
+        return `<ol class="small">
+            <li>In the Firewalla app, Network › Wi-Fi › Wi-Fi Settings (top right): <em>Optimize Wi-Fi Experience</em> off, and don't press Optimize later: it picks every AP's channel again.</li>
+            <li>First, each AP's 5 GHz channel and width as Wi-Fi Radios › Recommendations › 5 GHz shows them now (the plan without DFS channels): Network › Topology › the AP › 5 GHz › Channels.${onDfs.length ? ` On a DFS channel now: ${onDfs.map(a => `${F.esc(a.name)} (channel ${a.radios_live["5g"].channel})`).join(", ")}.` : " No AP is on a DFS channel now."}${autos.length ? ` On Automatic now, give a fixed channel too: ${autos.map(a => F.esc(a.name)).join(", ")}.` : ""}</li>
+            <li>Then turn DFS off. MSP: pick the router › Networks › Wi-Fi › Wi-Fi Settings › <em>5 GHz DFS Channels</em> off. App: Network › Wi-Fi › Wi-Fi Settings (top right) › <em>5 GHz DFS Channels</em> off.</li>
+            <li>A reminder comes once a day until no AP is on a DFS channel and the router reads DFS off.</li></ol>`;
+    }
+    views.radarPrompt = data => {
+        const rd = data?.equipment_health?.radar;
+        if (!rd || radarBusy || window.FirewallaDashboard?.tour?.running()) return;
+        const dlg = radarDialog();
+        if (dlg.open || document.getElementById("infoDialog")?.open) return;   // asked at the next look
+        const p = rd.prompt;
+        if (p && !radarDone.has(p.event_at)) {
+            const hits = p.hits.map(h => `<li>${F.esc(h.name)} left channel ${F.esc(String(h.from ?? "?"))}${h.radar_chan ? ` (radar on channel ${F.esc(String(h.radar_chan))}${h.radar_freq ? `, ${F.esc(String(h.radar_freq))} MHz` : ""})` : h.sure ? "" : " (worked out: it left its set channel on its own)"} for channel ${F.esc(String(h.to ?? "?"))}, ${F.dateTime(h.at)}</li>`).join("");
+            const rec = RADAR_BUTTONS.find(x => x[0] === p.advice) || RADAR_BUTTONS[0];
+            dlg.innerHTML = `<h3>Radar on 5 GHz: ${F.esc(p.blocks.map(radarBlockWords).join(", "))}</h3><div class="radar-pop">
+                <ul class="small">${hits}</ul>
+                <div class="small">Radar hits in the last 30 days: <strong>${p.count_30d}</strong>${p.waiting > 1 ? ` · ${p.waiting} waiting for an answer, oldest first` : ""}.</div>
+                <div class="small rr-basis"><strong>Recommended: ${F.esc(rec[1])}</strong>: ${F.esc(p.why)}.</div>
+                <div class="q-ask-row">${RADAR_BUTTONS.map(([k, label]) => `<button type="button" class="btn${k === p.advice ? " primary" : ""}" data-radar="${k}">${F.esc(label)}</button>`).join("")}</div>
+                <ul class="small muted">${RADAR_BUTTONS.map(([, label, what]) => `<li><strong>${F.esc(label)}</strong>: ${F.esc(what)}.</li>`).join("")}</ul>
+                <div class="small muted">Your choice is kept on Decisions &amp; Silences, where it can be undone. The dashboard never changes the router.</div>
+                <div class="small bad" data-radar-msg></div></div>`;
+            dlg.querySelectorAll("button[data-radar]").forEach(b => b.addEventListener("click", async () => {
+                radarBusy = true;
+                dlg.querySelectorAll("button").forEach(x => { x.disabled = true; });
+                const r = await post("/api/radar/choose", { event_at: p.event_at, choice: b.dataset.radar });
+                radarBusy = false;
+                if (!r?.ok) {
+                    dlg.querySelector("[data-radar-msg]").textContent = r?.error || "Not saved: try again";
+                    dlg.querySelectorAll("button").forEach(x => { x.disabled = false; });
+                    return;
+                }
+                radarDone.add(p.event_at);
+                if (b.dataset.radar !== "stop") { dlg.close(); return; }
+                dlg.innerHTML = `<h3>Stop Using DFS Channels: Show Me How</h3><div class="radar-pop">${radarStopSteps(data)}
+                    <div class="q-ask-row"><button type="button" class="btn primary" data-radar-go>Open Wi-Fi Radios</button><button type="button" class="btn" data-radar-close>Close</button></div></div>`;
+                dlg.querySelector("[data-radar-go]").addEventListener("click", radarToPlan);
+                dlg.querySelector("[data-radar-close]").addEventListener("click", () => dlg.close());
+            }));
+            dlg.showModal();
+            return;
+        }
+        const m = rd.reminder, today = `reminded:${new Date().toDateString()}`;
+        if (!m || radarDone.has(today)) return;
+        const avoidedNames = new Set((m.on_avoided || []).map(x => x.name));
+        const lines = [...(m.on_avoided || []).map(x => `${F.esc(x.name)} is on channel ${F.esc(String(x.channel))}, in ${radarBlockWords(x.block)}, which you chose to avoid`),
+            ...(m.on_dfs || []).filter(x => !avoidedNames.has(x.name)).map(x => `${F.esc(x.name)} is on DFS channel ${F.esc(String(x.channel))}`),
+            ...(m.stop && m.dfs_on ? ["5 GHz DFS Channels is still on in the Firewalla app: turn it off once no AP is on a DFS channel"] : [])];
+        dlg.innerHTML = `<h3>Reminder: Access Point Channels to Change</h3><div class="radar-pop"><ul class="small">${lines.map(l => `<li>${l}</li>`).join("")}</ul>
+            <div class="small muted">Set each one's 5 GHz channel by hand as Wi-Fi Radios › Recommendations shows (the dashboard never changes the router). This comes once a day and stops by itself when nothing is left.</div>
+            <div class="q-ask-row"><button type="button" class="btn primary" data-radar-go>Open Wi-Fi Radios</button><button type="button" class="btn" data-radar-close>Remind Me Tomorrow</button></div></div>`;
+        const seen = () => { radarDone.add(today); post("/api/radar/reminded", {}); };
+        dlg.querySelector("[data-radar-go]").addEventListener("click", () => { seen(); radarToPlan(); });
+        dlg.querySelector("[data-radar-close]").addEventListener("click", () => { seen(); dlg.close(); });
+        dlg.showModal();
+    };
     // 5 GHz DFS, for every AP (D-996): Firewalla's house-wide setting.
     function apDfsLine(data) {
         const on = data.wifi_settings?.dfs_on;
@@ -5846,7 +5973,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const weight = (a, b) => { const p = pairs[[a, b].sort().join("|")] || {}; return p.weight ?? p.roams ?? 0; };
         return { pairs, weight };
     }
-    const RADIO_PLAN_RADAR = 1e7;   // what moving an AP onto a block it left for radar costs: more than any overlap (D-1393)
+    const RADIO_PLAN_RADAR = 1e7;   // what an AP on a block you chose to avoid costs: more than any overlap (D-1396)
     const RADIO_PLAN_NEAR = 0.05;   // a plan within this share of the least overlap is as good: the measurements aren't finer (D-1392)
     // The recommended plan for one band (owner, 23 Nov 2026): every way of
     // placing the APs on the plan's blocks is tried (7 APs: at most 6^7) and
@@ -5858,8 +5985,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // neighbouring AP's channel, so none of their own holds; left out of the
     // placing, each told to set Wired Only first.
     // nearby: (air) -> the strongest neighbour network a site walk heard there (D-1283).
-    // radar: (AP, air) -> it left that air for radar in the last 7 days (D-1393):
-    // it is never moved onto such a block (staying where it is costs nothing).
+    // radar: (AP, air) -> that air is in a block you chose to avoid (D-1396,
+    // replacing D-1393's per-AP rule): no AP is placed there, nor stays there.
     // fixed: a radio whose channel is Automatic in the Firewalla app (owner,
     // 6 Dec 2026, D-1394): Firewalla picks its channel, so it is never moved
     // or advised; the others are placed around the air it uses now.
@@ -5914,7 +6041,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Its own block first, so ties keep it where it is.
             const order = [cur[i], ...[...Array(k).keys()].filter(b => b !== cur[i])].filter(b => b >= 0);
             for (const b of order) {
-                let add = busyCost(b) + fixCost[i][b] + (b !== cur[i] && hit[i][b] ? RADIO_PLAN_RADAR : 0);
+                let add = busyCost(b) + fixCost[i][b] + (hit[i][b] ? RADIO_PLAN_RADAR : 0);
                 for (let j = 0; j < i; j++) add += pick[j] === b ? w[i][j] : beside(pick[j], b) ? Math.round(w[i][j] / 4) : 0;
                 pick[i] = b;
                 walk(i + 1, overlap + add, moves + (b === cur[i] ? 0 : 1));
@@ -6288,8 +6415,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // DFS on or off decides the 5 GHz plan; the other is shown as the
             // alternative (D-997). Not read yet: on, as the owner accepted (D-888).
             const dfsOn = data.wifi_settings?.dfs_on !== false;
+            // Radar choices (D-1396): after Stop Using DFS Channels the DFS-off
+            // plan is the one to follow while the router still has DFS on.
+            const rd = data.equipment_health?.radar || {};
+            const noDfs = !dfsOn || !!rd.stop;
             const follows = new Set(Object.entries(data.access_points || {}).filter(([, a]) => a.backhaul_mode === "automatic").map(([id]) => id));
-            const planDefs = { "2g": RADIO_PLAN["2g"], "5g": dfsOn ? RADIO_PLAN["5g"] : RADIO_PLAN_5G_NO_DFS, "6g": RADIO_PLAN["6g"] };
+            const planDefs = { "2g": RADIO_PLAN["2g"], "5g": noDfs ? RADIO_PLAN_5G_NO_DFS : RADIO_PLAN["5g"], "6g": RADIO_PLAN["6g"] };
             const nearby = b => b === "6g" ? null : air => radioNeighbourOn(data, b, air);
             // Site walks (D-1291, D-1292): where the walks measured a pair,
             // what sharing a block costs is how often they were under 20 dB
@@ -6306,9 +6437,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return (x, y) => { const ap = radioApart(data, b, x, y);
                     return ap ? 10 * ap.share : walked && most > 0 ? 10 * weight(x, y) / most : weight(x, y); };
             };
-            // Radar (D-1393): each AP's hits of 7 days, from its Radio History.
-            const radarHits = Object.entries(data.equipment_health?.radio_history || {}).flatMap(([id, h]) => (h.radar || []).map(x => ({ ...x, id })));
-            const radarOn = b => b !== "5g" ? null : (id, air) => radarHits.some(h => h.id === id && h.from != null && radioOverlap(radioAir("5g", h.from, 20), air));
+            // Radar (owner, 5 Dec 2026, D-1396; it replaces D-1393's per-AP 7-day
+            // rule): a hit blocks nothing by itself; a block you chose to avoid
+            // is closed to every AP until you release it.
+            const avoided = radarAvoidedAirs(rd);
+            const radarOn = b => b !== "5g" || !avoided.length ? null : (id, air) => avoided.some(a => radioOverlap(a, air));
             const plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weightOn(b), planDefs[b], follows, nearby(b), radarOn(b))]));
             // A lightly used band (owner, 5 Dec 2026, D-1282; D-1295: busy
             // alone, whatever the client count): every AP under 10% busy, so
@@ -6320,10 +6453,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const mine = radios.filter(r => r.band === b);
                 // (An AP with no busy reading is not "under 10%": 5 Dec 2026, it counted as 0.)
                 return mine.length && mine.every(r => r.busy != null && Number(r.busy) < 10) ? macs.size : null; };
+            // An AP on a block you chose to avoid (D-1396) still moves, held or not.
+            const onAvoided = p => p.band === "5g" && !p.auto && avoided.some(a => radioOverlap(a, p.air));
             ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null) return;
-                plans[b] = plans[b].map(p => p.follows ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
+                plans[b] = plans[b].map(p => p.follows || onAvoided(p) ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
-            const alt5Def = dfsOn ? RADIO_PLAN_5G_NO_DFS : RADIO_PLAN["5g"];
+            const alt5Def = noDfs ? RADIO_PLAN["5g"] : RADIO_PLAN_5G_NO_DFS;
             const alt5 = radioPlan("5g", radios, weightOn("5g"), alt5Def, new Set(), nearby("5g"), radarOn("5g"));
             // Channel changes: each AP's Radio History summary (only bands that changed).
             const rh = data.equipment_health?.radio_history || {};
@@ -6341,12 +6476,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const andList = l => l.length < 2 ? l.join("") : `${l.slice(0, -1).join(", ")} and ${l[l.length - 1]}`;
             const fixRows = (ch.fixes || []).map(x => `<tr><td><a href="#" data-client="${F.esc(x.mac)}">${F.esc(x.name)}</a></td><td>${F.esc(x.home)}</td><td>${F.esc(x.also.join(", "))}</td>
                 <td data-tip="${F.esc(x.evidence)}">${x.fix === "block" ? `<strong>Keep it on ${F.esc(x.home)}: block ${F.esc(andList(x.block_all || [...new Set([x.block, ...x.also])]))} for this device</strong> <span class="small muted">· in its Firewalla settings</span>` : `<span class="warn">Sits between ${F.esc(x.home)} and ${F.esc(x.block)}</span> <span class="small muted">· move it or an AP</span>`}</td></tr>`).join("");
-            const learnLine = (() => {
-                const days = Math.max(0, ch.learned_days ?? 0), re = ch.reassessing || [];
-                const parts = [ch.since ? `Learning client homes since ${F.dateTime(ch.since)}${days < 3 ? ` · ${days} of 3 days` : ""}` : "Learning client homes from the next restart"];
-                if (re.length) parts.push(`Reassessing: ${re.map(x => `${F.esc(x.name)} (moved ${F.dateTime(x.moved_at)}${x.how === "owner" ? ", by you" : ""}), ${x.days} of 3 days`).join(", ")}`);
-                return `<div class="small muted rr-learn">${parts.join(" · ")}</div>`;
-            })();
+            // Only since when (owner, 6 Dec 2026, D-1400): the day count and Reassessing are gone.
+            const learnLine = `<div class="small muted rr-learn">${ch.since ? `Learning client homes since ${F.dateTime(ch.since)}` : "Learning client homes from the next restart"}</div>`;
             // One table per band, each under its own heading (owner, 23 Nov 2026:
             // the bands' rows ran together in one table).
             // Rows (owner, 24 Nov 2026, D-1002): Current Channel, Width, Power
@@ -6382,13 +6513,16 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const sixNote = (() => { const six = Object.values(data.wifi_stations || {}).filter(st => st.band === "6g");
                 const idle = radios.filter(r => r.band === "6g" && !six.some(st => st.ap_id === r.id)).map(r => r.name);
                 return ` Only ${six.length} client${six.length === 1 ? "" : "s"} use${six.length === 1 ? "s" : ""} 6 GHz now${idle.length ? `; none on ${F.esc(idle.join(", "))}, where 6 GHz adds overlap for no one` : ""}.`; })();
-            // 5 GHz: DFS on or off, the verdict and the other plan (D-997).
-            // Radar shows as 5 GHz channel changes (Radio History, 24 h).
-            const moves5 = changes.filter(c => /^5/.test(String(c.band.label))).reduce((t, c) => t + c.n, 0);
-            const dfsVerdict = dfsOn
-                ? `<div class="small rr-basis"><strong>DFS is on. Recommended: keep it on</strong>: 6 blocks at 80 MHz for 7 APs, against 4 blocks at half the width with it off. ${moves5 ? `${moves5} channel change${moves5 === 1 ? "" : "s"} on 5 GHz in 24 h: if APs on 52-144 keep moving, radar is forcing them, and DFS off may be steadier.` : "No 5 GHz channel changes in 24 h, so radar isn't moving your APs."}${radarHits.length
-                    ? ` Radar in 7 days: ${radarHits.sort((x, y) => y.at - x.at).slice(0, 3).map(h => `${F.esc(names[h.id] || h.id)} left channel ${F.esc(String(h.from ?? "?"))} ${h.sure && h.radar_chan ? `(radar on channel ${F.esc(String(h.radar_chan))})` : h.sure ? "(the router's record)" : "(worked out: it left its set channel on its own)"} ${F.dateTime(h.at)}`).join("; ")}${radarHits.length > 3 ? `; and ${radarHits.length - 3} more` : ""}. The plan never moves an AP onto a block it left for radar.` : ""}</div>`
-                : `<div class="small rr-basis warn"><strong>DFS is off. Recommended: turn it on</strong> in the Firewalla app's Wi-Fi settings: APs saved on channels 52-144 can't use them and move to others (what moved your APs before 24 Nov 2026). The plan below is the best without DFS.</div>`;
+            // 5 GHz: DFS on or off and the radar choices (D-997, D-1396). The
+            // page follows the router's DFS setting and never advises against it;
+            // radar hits ask you in a pop-up, and your choice steers the plan.
+            // Kept short (owner, 6 Dec 2026, D-1399); the details are on the block chips under the Channel Map.
+            const blocks30 = Object.entries(rd.blocks || {});
+            const radarLine = blocks30.length ? ` Radar in 30 days: ${blocks30.map(([b, x]) => `${b}-${Number(b) + 12} ${x.count}×`).join(", ")}.` : " No radar in 30 days.";
+            const avoidLine = (rd.avoided || []).length ? ` Avoided: ${rd.avoided.flatMap(x => x.blocks).map(b => `${b}-${b + 12}`).join(", ")} (${F.go("release", F.target("decided", { show: "radar" }))}).` : "";
+            const dfsVerdict = !dfsOn ? `<div class="small rr-basis"><strong>DFS is off</strong>: channels 36-48 and 149-161 only.</div>`
+                : rd.stop ? `<div class="small rr-basis warn"><strong>You chose Stop Using DFS Channels</strong>: set the channels below, then turn DFS off (Show Me How). DFS is still on.</div>`
+                : `<div class="small rr-basis"><strong>DFS is on.</strong>${radarLine}${avoidLine}</div>`;
             const recTable = (b, list) => `<div class="st-full"><table class="cl-table tf-table rr-rec"><colgroup>${"<col>".repeat(7)}</colgroup><thead><tr class="th-group"><th></th><th colspan="3" class="rr-g1 rr-gz">Current</th><th colspan="3" class="rr-g1 rr-gz rr-prop">Proposed</th></tr>
                 <tr><th>Access Point</th><th class="num rr-g1" data-export="Current Channel">Channel</th><th class="num" data-export="Current Width">Width</th><th class="num rr-gz" data-export="Current Power">Power</th>
                 <th class="num rr-g1 rr-prop" data-export="Proposed Channel">Channel</th><th class="num rr-prop" data-export="Proposed Width">Width</th><th class="num rr-gz rr-prop" data-export="Proposed Power">Power</th></tr></thead><tbody>${recRows(b, list)}</tbody></table></div>`;
@@ -6498,7 +6632,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     ${recTable(b)}
                     ${edgeBox(b)}
                     ${pairBox(b)}
-                    ${b === "5g" ? `<details class="rr-alt"><summary class="small"><strong>If DFS Were ${dfsOn ? "Off" : "On"}</strong> <span class="muted">· ${F.esc(alt5Def.note)}</span></summary>${recTable("5g", alt5)}</details>` : ""}</div>`; };
+                    ${b === "5g" ? `<details class="rr-alt"><summary class="small"><strong>${noDfs ? "With" : "Without"} DFS Channels</strong> <span class="muted">· ${F.esc(alt5Def.note)}</span></summary>${recTable("5g", alt5)}</details>` : ""}</div>`; };
             const toChange = ["6g", "5g", "2g"].reduce((t, b) => t + plans[b].filter(toDo).length, 0);
             return `<div class="status-view network-view radios-view">
                 ${rrGauges(data, changes.reduce((t, c) => t + c.n, 0))}
@@ -6508,7 +6642,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 </section>
                 <section class="st-box" id="rr-map">
                     <div class="st-head"><h2>Channel Map</h2><span class="small muted">each AP's stretch of air on each band · red: it overlaps another of your APs while a block is free · amber: every block is in use, so some must share · the marks below are the plan's blocks</span></div>
-                    ${["6g", "5g", "2g"].map(b => radioMap(b, radios, planDefs[b])).join("")}
+                    ${["6g", "5g", "2g"].map(b => radioMap(b, radios, planDefs[b]) + (b === "5g" ? radarBlockLine(data) : "")).join("")}
                 </section>
                 <section class="st-box" id="rr-changes">
                     <div class="st-head"><h2>Channel Changes</h2><span class="small muted">from each AP's Radio History, recorded since 23 Nov 2026 · click an AP for every change</span></div>
@@ -6519,7 +6653,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <section class="st-box" id="rr-plan">
                     <div class="st-head"><h2>Recommendations</h2><span class="small muted">${toChange ? `${toChange} radio${toChange === 1 ? "" : "s"} to change` : "nothing to change"} · read only: you make the changes in the Firewalla app</span></div>
                     <!-- What the plan rests on and can't see (owner, 24 Nov 2026, D-993). -->
-                    <div class="small rr-basis"><strong>Based On:</strong> your APs' channels, the clients that move between them, each fixed client's home AP, how each AP hears its clients (signal and SNR) and its speed to them while data flows, and your Site Walks: how a phone heard each AP and your neighbours' networks around the house. Without a current walk it can't see your neighbours' networks or how strongly a client hears an AP (the AP's speed to it, and on 2.4 GHz an estimate, stand in). It never sees how well each AP hears the others or exactly where things sit. Trust the 2.4 GHz plan and the power hints; treat the 5 GHz and 6 GHz plans as a draft.</div>
+                    <div class="small rr-basis"><strong>Based On:</strong> your APs' settings, how clients roam, their signal and speeds, and your Site Walks. Treat the 5 and 6 GHz channel plans as a draft.</div>
                     ${learnLine}
                     ${fixRows ? `<div class="rr-band-block"><h3 class="rr-band-title">Client Fixes <span class="small warn">· ${(ch.fixes || []).length} fixed client${(ch.fixes || []).length === 1 ? "" : "s"} bouncing between APs</span></h3>
                         <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Client</th><th>Home AP</th><th>Also Joins</th><th>Fix</th></tr></thead><tbody>${fixRows}</tbody></table></div></div>` : ""}

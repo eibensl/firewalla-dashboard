@@ -2566,6 +2566,8 @@ def digest_facts(now=None):
         }
 
     part("connections_and_equipment", status_part)
+    # Radar on 5 GHz DFS channels and the owner's choices (D-1396).
+    part("wifi_radar", lambda: __import__("equipment").radar_digest(now))
     part("internet", internet_part)
     part("policy", policy_facts)
     part("security_maintenance", lambda: {"line": security_digest_line(now),

@@ -2606,6 +2606,222 @@ def eh_radar_read(c, now):
     eh_radar_note(c, (system_data or {}).get("previousEventsByType"), "router, a day later")
 
 
+# Radar handling (owner, 5 Dec 2026 design, D-1396). Each radar event (the
+# hits within EH_RADAR_EVENT_GAP of each other: one radar can hit several
+# APs) asks the owner once, on any page: Continue DFS Channels, Avoid This
+# Block or Stop Using DFS Channels. The answer is kept here (all browsers),
+# listed on Decisions & Silences and undone there. A hit blocks nothing by
+# itself; Avoid closes the 80 MHz block to every AP until released; Stop is
+# an intention (the dashboard never changes the router), followed by the
+# DFS-off plan. While an AP is still on an avoided block, or on any DFS
+# channel after Stop (or DFS is still on), a reminder comes once a day.
+EH_RADAR_EVENT_GAP = 600       # hits this close together are one event
+EH_RADAR_DAYS = 30             # the counts the popup and its advice go by
+EH_DFS_BLOCKS = (52, 100, 116, 132)   # the radar-watched 80 MHz blocks: 52-64, 100-112, 116-128, 132-144
+EH_RADAR_CHOICES = {"continue": "Continue DFS Channels", "avoid": "Avoid This Block", "stop": "Stop Using DFS Channels"}
+
+
+def eh_dfs_block(channel):
+    """The radar-watched 80 MHz block a 5 GHz channel is in (its first channel), or None."""
+    n = safe_number(channel)
+    if n is None or not (EH_DFS_CHANNELS[0] <= n <= EH_DFS_CHANNELS[1]):
+        return None
+    return max(b for b in EH_DFS_BLOCKS if b <= n)
+
+
+def eh_block_words(block):
+    return f"channels {block}-{block + 12}"
+
+
+def eh_radar_hits(c, since):
+    """Every radar hit since then, oldest first: the router's records, and
+    the channel changes worked out as radar that no record of that AP covers."""
+    rows = c.execute("SELECT * FROM unit_events WHERE at>=? AND band='5g' AND kind IN ('radar','channel') ORDER BY at", (since,)).fetchall()
+    told = [r for r in rows if r["kind"] == "radar"]
+    hits = []
+    for r in told:
+        d = json.loads(r["detail"] or "{}")
+        hits.append({"at": r["at"], "uid": r["unit_id"], "name": r["unit_name"], "from": safe_number(r["before"]), "to": safe_number(r["after"]),
+                     "radar_chan": d.get("radar_chan"), "radar_freq": d.get("radar_freq"), "sure": True})
+    for r in rows:
+        if r["kind"] == "channel" and json.loads(r["detail"] or "{}").get("radar") \
+                and not any(t["unit_id"] == r["unit_id"] and abs(t["at"] - r["at"]) <= EH_RADAR_NEAR for t in told):
+            hits.append({"at": r["at"], "uid": r["unit_id"], "name": r["unit_name"], "from": safe_number(r["before"]), "to": safe_number(r["after"]), "sure": False})
+    for h in hits:
+        h["block"] = eh_dfs_block(h.get("radar_chan") or h.get("from"))
+    return sorted((h for h in hits if h["block"]), key=lambda h: h["at"])
+
+
+def eh_radar_events(hits):
+    """The hits put together: one event per radar, its APs, blocks and channels."""
+    events = []
+    for h in hits:
+        if events and h["at"] - events[-1]["last"] <= EH_RADAR_EVENT_GAP:
+            e = events[-1]
+        else:
+            e = {"at": h["at"], "last": h["at"], "hits": []}
+            events.append(e)
+        e["last"] = h["at"]
+        e["hits"].append(h)
+    for e in events:
+        e["blocks"] = sorted({h["block"] for h in e["hits"]})
+        e["aps"] = sorted({h["name"] or h["uid"] for h in e["hits"]}, key=natural_key)
+    return events
+
+
+def eh_radar_choices(c):
+    return eh_meta(c, "radar_choices") or {"choices": [], "reminded": None}
+
+
+def eh_radar_answered(store, event):
+    return any(abs(x["event_at"] - event["at"]) <= EH_RADAR_EVENT_GAP for x in store["choices"])
+
+
+def eh_radar_advice(events, event):
+    """The popup's advice (owner, 5 Dec 2026): hits on 2+ blocks, or 5 in
+    all, in 30 days: Stop Using DFS Channels; 2+ on this event's block:
+    Avoid This Block; otherwise Continue. Each event is one hit."""
+    per_block = Counter(b for e in events for b in e["blocks"])
+    if len(per_block) >= 2 or len(events) >= 5:
+        return "stop", (f"radar on {len(per_block)} different blocks" if len(per_block) >= 2 else f"{len(events)} radar hits") + " in 30 days: radar isn't in one place, so DFS channels as a whole are unreliable here"
+    if any(per_block[b] >= 2 for b in event["blocks"]):
+        return "avoid", f"{max(per_block[b] for b in event['blocks'])} hits on {eh_block_words(event['blocks'][0])} in 30 days: that block is hit again and again"
+    return "continue", "one hit in 30 days: radar now and then is normal on DFS channels, and the AP moves back by itself"
+
+
+def eh_radar_state(c, now):
+    """What the pages need: the popup to show (the oldest unanswered event),
+    the daily reminder, the avoided blocks, Stop, and each block's hits."""
+    store = eh_radar_choices(c)
+    events = eh_radar_events(eh_radar_hits(c, now - EH_RADAR_DAYS * 86400))
+    dfs_on = (state.get("wifi_settings") or {}).get("dfs_on")
+    active = [x for x in store["choices"] if not x.get("ended_at")]
+    avoided = [x for x in active if x["kind"] == "avoid"]
+    stop = next((x for x in reversed(active) if x["kind"] == "stop"), None)
+    avoided_blocks = sorted({b for x in avoided for b in x.get("blocks") or []})
+    prompt = None
+    waiting = [e for e in events if not eh_radar_answered(store, e)]
+    if waiting and dfs_on is not False:
+        e = waiting[0]
+        advice, why = eh_radar_advice(events, e)
+        prompt = {"event_at": e["at"], "aps": e["aps"], "blocks": e["blocks"], "waiting": len(waiting), "count_30d": len(events),
+                  "hits": [{k: h.get(k) for k in ("at", "name", "from", "to", "radar_chan", "radar_freq", "sure")} for h in e["hits"]],
+                  "advice": advice, "why": why}
+    # Where each AP's 5 GHz is now, for the reminder.
+    on_dfs, on_avoided = [], []
+    for uid, r in (eh.get("radios_now") or {}).items():
+        b = eh_dfs_block(((r or {}).get("5g") or {}).get("channel"))
+        if b:
+            on_dfs.append({"name": r.get("name") or uid, "channel": r["5g"]["channel"], "block": b})
+            if b in avoided_blocks:
+                on_avoided.append(on_dfs[-1])
+    reminder = None
+    if (on_avoided or (stop and (on_dfs or dfs_on))) and store.get("reminded") != datetime.fromtimestamp(now).strftime("%Y-%m-%d"):
+        reminder = {"on_avoided": on_avoided, "stop": bool(stop), "on_dfs": on_dfs if stop else [], "dfs_on": dfs_on}
+    blocks = {}
+    for e in events:
+        for b in e["blocks"]:
+            x = blocks.setdefault(str(b), {"count": 0, "last": None})
+            x["count"] += 1
+            x["last"] = {"at": e["at"], "aps": e["aps"]}
+    return {"prompt": prompt, "reminder": reminder, "dfs_on": dfs_on, "blocks": blocks,
+            "avoided": [{"id": x["id"], "blocks": x["blocks"], "at": x["at"], "aps": x.get("aps") or []} for x in avoided],
+            "stop": {"id": stop["id"], "at": stop["at"]} if stop else None}
+
+
+def eh_radar_publish(c, now):
+    summary = eh.get("summary")
+    if isinstance(summary, dict):
+        summary["radar"] = eh_radar_state(c, now)
+        state["equipment_health"] = summary
+
+
+@app.post("/api/radar/choose")
+def api_radar_choose(payload: dict = Body(default={})):
+    """The owner's answer to a radar popup: {event_at, choice}."""
+    fields = Fields(payload)
+    choice = fields.choice("choice", tuple(EH_RADAR_CHOICES))
+    event_at = safe_number(payload.get("event_at"))
+    if not choice or event_at is None:
+        return {"ok": False, "error": "Pick one of the three buttons"}
+    now = time.time()
+    with eh_lock, eh_db() as c:
+        events = eh_radar_events(eh_radar_hits(c, now - EH_RADAR_DAYS * 86400))
+        event = next((e for e in events if abs(e["at"] - event_at) <= EH_RADAR_EVENT_GAP), None)
+        if not event:
+            return {"ok": False, "error": "That radar hit is no longer in the last 30 days"}
+        store = eh_radar_choices(c)
+        if eh_radar_answered(store, event):
+            return {"ok": True, "already": True}
+        advice, why = eh_radar_advice(events, event)
+        hit = event["hits"][0]
+        store["choices"].append({"id": f"radar-{int(now)}", "kind": choice, "at": now, "event_at": event["at"], "blocks": event["blocks"],
+                                 "aps": event["aps"], "from": hit.get("from"), "to": hit.get("to"), "radar_chan": hit.get("radar_chan"),
+                                 "advice": advice, "count_30d": len(events)})
+        eh_meta(c, "radar_choices", store)
+        eh_radar_publish(c, now)
+    return {"ok": True}
+
+
+@app.post("/api/radar/undo")
+def api_radar_undo(payload: dict = Body(default={})):
+    """Undo a radar choice from Decisions & Silences (Release for Avoid)."""
+    rid = Fields(payload).text("id", 40)
+    now = time.time()
+    with eh_lock, eh_db() as c:
+        store = eh_radar_choices(c)
+        x = next((x for x in store["choices"] if x["id"] == rid and not x.get("ended_at")), None)
+        if not x:
+            return {"ok": False, "error": "Already undone"}
+        x["ended_at"] = now
+        eh_meta(c, "radar_choices", store)
+        eh_radar_publish(c, now)
+    return {"ok": True}
+
+
+@app.post("/api/radar/reminded")
+def api_radar_reminded():
+    """The daily reminder was seen: the next comes tomorrow, if still needed."""
+    now = time.time()
+    with eh_lock, eh_db() as c:
+        store = eh_radar_choices(c)
+        store["reminded"] = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+        eh_meta(c, "radar_choices", store)
+        eh_radar_publish(c, now)
+    return {"ok": True}
+
+
+def radar_choice_rows():
+    """The radar choices as Decisions & Silences rows (kind radar)."""
+    with eh_db() as c:
+        store = eh_radar_choices(c)
+    rows = []
+    for x in store["choices"]:
+        where = ", ".join(eh_block_words(b) for b in x.get("blocks") or []) or "5 GHz DFS"
+        rows.append({"key": x["id"], "kind": "radar", "at": x["at"], "dir": "to", "intent": "radar",
+                     "src": {"mac": "", "name": ", ".join(x.get("aps") or []) or "Access points"},
+                     "dst": {"mac": "", "name": "All DFS channels" if x["kind"] == "stop" else where}, "port": "5 GHz",
+                     "decision": EH_RADAR_CHOICES[x["kind"]] + (" (ended)" if x.get("ended_at") else ""), "choice": x["kind"],
+                     "ended_at": x.get("ended_at"), "event_at": x["event_at"], "radar_chan": x.get("radar_chan"),
+                     "from_chan": x.get("from"), "to_chan": x.get("to"), "advice": EH_RADAR_CHOICES.get(x.get("advice"), ""),
+                     "count_30d": x.get("count_30d"), "covers": [], "flows": 0, "last_seen": x["event_at"]})
+    return rows
+
+
+def radar_digest(now):
+    """For the daily digest: radar hits and choices of the last 24 hours, and what stands."""
+    with eh_db() as c:
+        hits = eh_radar_hits(c, now - 86400)
+        store = eh_radar_choices(c)
+    st = (state.get("equipment_health") or {}).get("radar") or {}
+    return {"hits_24h": [{"ap": h["name"], "left_channel": h["from"], "went_to": h["to"], "radar_channel": h.get("radar_chan")} for h in hits],
+            "owner_choices_24h": [{"choice": EH_RADAR_CHOICES[x["kind"]], "aps": x.get("aps"), "blocks": [eh_block_words(b) for b in x.get("blocks") or []]}
+                                  for x in store["choices"] if x["at"] >= now - 86400],
+            "avoided_blocks_now": [eh_block_words(b) for x in st.get("avoided") or [] for b in x["blocks"]],
+            "stop_using_dfs_chosen": bool(st.get("stop")), "router_dfs_on": st.get("dfs_on"),
+            "waiting_for_an_answer": bool(st.get("prompt"))}
+
+
 def eh_event(c, uid, unit, kind, band, before, after, detail, now):
     c.execute("INSERT INTO unit_events (at, unit_id, unit_name, unit_type, kind, band, before, after, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
               (now, uid, unit.get("name"), unit.get("type"), kind, band,
@@ -5250,7 +5466,8 @@ def eh_summary(c, now):
         units[r["unit_id"]] = {"issues_30d": r["issues"] or 0, "routine_30d": r["routine"] or 0, "last": r["last"]}
     for r in c.execute("SELECT unit_id, COUNT(*) AS n FROM incidents WHERE started > ? AND cause IS NOT NULL GROUP BY unit_id", (now - EH_KEEP_SECONDS,)):
         units.setdefault(r["unit_id"], {"issues_30d": 0, "routine_30d": 0, "last": None})["year"] = r["n"]
-    return {"needs": needs, "units": units, "radio_history": eh_radio_history(c, now), "unit_history": eh_unit_history(c, now)}
+    return {"needs": needs, "units": units, "radio_history": eh_radio_history(c, now), "unit_history": eh_unit_history(c, now),
+            "radar": eh_radar_state(c, now)}   # D-1396
 
 
 def fmt_duration_short(seconds):

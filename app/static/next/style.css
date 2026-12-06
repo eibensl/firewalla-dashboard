@@ -1136,14 +1136,14 @@ table :is(th, td), .table .tr > * { justify-content: center; }
 .rr-seg { position: absolute; top: 2px; height: 14px; border-radius: 3px; background: color-mix(in srgb, var(--accent, #4aa3ff) 55%, transparent); border: 1px solid var(--accent, #4aa3ff); font-size: 10px; line-height: 12px; text-align: center; overflow: hidden; color: var(--text); }
 .rr-basis { margin: 4px 0 10px; color: var(--muted); }
 /* Recommendations: Current and Proposed framed (owner, 24 Nov 2026, D-1002). */
-.rr-rec :is(th, td).rr-g1 { border-left: 2px solid var(--line-strong); }
-.rr-rec :is(th, td).rr-gz { border-right: 2px solid var(--line-strong); }
-.rr-rec tr.th-group th { border-bottom: 2px solid var(--line-strong); letter-spacing: .02em; text-transform: uppercase; font-size: 11px; }   /* the spacing Sci-Fi shows, in every theme (owner, 24 Nov 2026, D-1057) */
-.rr-rec tr.th-group th:first-child { border-bottom-color: transparent; }
-.rr-rec tbody tr:last-child td.rr-g1, .rr-rec tbody tr:last-child td.rr-gz, .rr-rec tbody tr:last-child td.rr-prop { border-bottom: 2px solid var(--line-strong); }
-.rr-rec tbody tr:last-child td:is(:nth-child(2), :nth-child(3), :nth-child(4)) { border-bottom: 2px solid var(--line-strong); }
+/* One grid, every line the same colour and weight (owner, 6 Dec 2026, D-1401): each column and row, group lines and frame alike. */
+.rr-rec { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.rr-rec :is(th, td) { border: 1px solid var(--line-strong); }
+.rr-rec tr.th-group th { letter-spacing: .02em; text-transform: uppercase; font-size: 11px; }   /* the spacing Sci-Fi shows, in every theme (owner, 24 Nov 2026, D-1057) */
+.rr-rec tr.th-group th:first-child { border-color: transparent transparent var(--line-strong) transparent; }
 .rr-rec .rr-prop { background: color-mix(in srgb, var(--accent, #4aa3ff) 6%, transparent); }
-[data-theme="scifi"] .rr-rec :is(th, td):is(.rr-g1, .rr-gz), [data-theme="scifi"] .rr-rec tr.th-group th:not(:first-child), [data-theme="scifi"] .rr-rec tbody tr:last-child td:not(:first-child) { border-color: rgba(90, 200, 255, .6); }
+[data-theme="scifi"] .rr-rec :is(th, td) { border-color: rgba(90, 200, 255, .6); }
+[data-theme="scifi"] .rr-rec tr.th-group th:first-child { border-color: transparent transparent rgba(90, 200, 255, .6) transparent; }
 [data-theme="scifi"] .rr-rec tr.th-group th:not(:first-child) { color: #7fe8ff; text-shadow: 0 0 8px rgba(95, 227, 255, .8); }
 /* Wi-Fi Radios gauges (D-998): Band Reactors (A) and Clients & Signal (C) in the fx look. */
 .rr-fx { margin-bottom: 16px; display: flex; flex-direction: column; gap: 12px; }
@@ -1214,7 +1214,6 @@ a.rr-grow:hover .rr-cell { background: rgba(34, 230, 255, .06); }
 .rr-band-block { margin: 4px 0 18px; }
 .rr-band-block .rr-band-title { margin: 14px 0 2px; font-size: var(--fs-title); padding-left: 8px; border-left: 3px solid var(--accent, #4aa3ff); }
 .rr-band-block .rr-rec { margin-top: 6px; }
-.rr-band-block .rr-rec td:nth-child(n+4) { white-space: normal; min-width: 180px; }
 .rr-how { margin-top: 10px; }
 .rr-how ol { margin: 6px 0 0; padding-left: 20px; }
 /* Radio History in an access point's popup (23 Nov 2026). */
@@ -2610,6 +2609,10 @@ span.ct-planned { color: var(--warn-text); }
 .kb-msg { margin: 6px 0 0; padding: 4px 8px; border-left: 3px solid var(--line-strong); border-radius: 4px; }
 .kb-msg.claude { border-left-color: var(--claude-text); }
 .as-offer { max-width: 640px; }
+/* Radar pop-up and the 5 GHz block states (D-1396) */
+.radar-dialog { max-width: 680px; }
+.radar-pop ul, .radar-pop ol { margin: 0 0 8px; padding-left: 20px; }
+.rr-radar-blocks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 2px; }
 .gear-pic { display: inline-flex; align-items: center; gap: 8px; }
 .as-art-grid { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-end; }
 .as-art { display: inline-flex; flex-direction: column; align-items: center; max-width: 360px; text-align: center; }

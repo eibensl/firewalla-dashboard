@@ -2255,6 +2255,16 @@ def second_opinion_rows():
     return rows
 
 
+def radar_rows():
+    """The owner's radar choices (D-1396) as Decisions & Silences rows (kind radar)."""
+    from equipment import radar_choice_rows
+    try:
+        return radar_choice_rows()
+    except Exception:
+        traceback.print_exc()
+        return []
+
+
 def alarm_mute_rows():
     """Alarm Mutes as Decisions & Silences rows (kind mute, D-1269): who
     (client, group, network, all) -> what (a remote, or an alarm type)."""
@@ -3526,8 +3536,8 @@ def api_decided_page():
     st = policy_state_load()   # no lock to read: see api_policy_page
     # One table (owner, 4 Dec 2026, D-1266): your decisions and your silences.
     # Quieted Patterns from Violations too (D-1268): their one list is here now.
-    # And the Alarm Mutes from Alarms (D-1269).
-    rows = [{**r, "kind": "decision"} for r in policy_decided_rows(data, st)] + silence_rows() + policy_quiet_table_rows(st, time.time()) + alarm_mute_rows() + outbound_table_rows() + blocked_pattern_rows() + second_opinion_rows()
+    # And the Alarm Mutes from Alarms (D-1269), and the radar choices (D-1396).
+    rows = [{**r, "kind": "decision"} for r in policy_decided_rows(data, st)] + silence_rows() + policy_quiet_table_rows(st, time.time()) + alarm_mute_rows() + outbound_table_rows() + blocked_pattern_rows() + second_opinion_rows() + radar_rows()
     rows.sort(key=lambda r: -(r["at"] or 0))
     # The Client picker (owner, 4 Dec 2026, D-1274): what each row covers
     # (clients by MAC; a group, a network, or All Devices), and every client

@@ -2435,6 +2435,7 @@
             if (firstData) { showSite(); renderNav(); renderFilterBar(); renderPage(); }
             else refreshPage();
             tourAuto(data);   // the guided tour, after the setup page's Finish (D-1078); the pop-up below waits for it
+            window.DashboardViews?.radarPrompt?.(data);   // radar on a DFS channel: the three-button pop-up, or the daily reminder (D-1396)
             window.DashboardViews?.assessmentOffer?.(data);   // Network Assessment's first-run pop-up (D-1072)
         } catch (error) {
             state.lastFetchOk = false;
