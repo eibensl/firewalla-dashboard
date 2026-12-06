@@ -5840,11 +5840,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const weight = (a, b) => { const p = pairs[[a, b].sort().join("|")] || {}; return p.weight ?? p.roams ?? 0; };
         return { pairs, weight };
     }
+    const RADIO_PLAN_NEAR = 0.05;   // a plan within this share of the least overlap is as good: the measurements aren't finer (D-1392)
     // The recommended plan for one band (owner, 23 Nov 2026): every way of
     // placing the APs on the plan's blocks is tried (7 APs: at most 6^7) and
     // the best kept: fewest overlaps first, each pair sharing a block
     // counting 1 plus its roams (neighbours that roam a lot are close, so
-    // they should share least), then the fewest APs moved off their own block.
+    // they should share least); then, of the plans nearly as good, the one
+    // that moves the fewest APs off their own block (D-1392).
     // follows: APs on Backhaul Mode Automatic (D-997): on 6 GHz they follow a
     // neighbouring AP's channel, so none of their own holds; left out of the
     // placing, each told to set Wired Only first.
@@ -5879,10 +5881,15 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const airs = plan.options.map(ch => radioAir(band, ch, plan.width));
         const beside = (x, y) => band !== "2g" && x !== y && airs[x] && airs[y] && Math.min(Math.abs(airs[x][1] - airs[y][0]), Math.abs(airs[y][1] - airs[x][0])) <= 5;
         const busyCost = b => Math.round(Math.max((chBusy[b] ?? 0) / 100, nbrShare(b)) * typical);
-        let best = null, bestCost = [Infinity, Infinity];
+        // Two passes (owner, 5 Dec 2026, D-1392): the least overlap there
+        // can be, then the fewest moves that come within RADIO_PLAN_NEAR of
+        // it (five moves were proposed where one gave nine tenths of the
+        // gain and two all but 2 points in 3,339).
+        let best = null, bestCost = [Infinity, Infinity], limit = Infinity;
         const pick = new Array(mine.length);
         const walk = (i, overlap, moves) => {
-            if (overlap > bestCost[0] || (overlap === bestCost[0] && moves >= bestCost[1])) return;
+            if (limit === Infinity ? overlap > bestCost[0] || (overlap === bestCost[0] && moves >= bestCost[1])
+                : overlap > limit || moves > bestCost[1] || (moves === bestCost[1] && overlap >= bestCost[0])) return;
             if (i === mine.length) { best = pick.slice(); bestCost = [overlap, moves]; return; }
             // Its own block first, so ties keep it where it is.
             const order = [cur[i], ...[...Array(k).keys()].filter(b => b !== cur[i])].filter(b => b >= 0);
@@ -5893,6 +5900,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 walk(i + 1, overlap + add, moves + (b === cur[i] ? 0 : 1));
             }
         };
+        walk(0, 0, 0);
+        limit = Math.floor(bestCost[0] * (1 + RADIO_PLAN_NEAR));
         walk(0, 0, 0);
         const placed = Object.fromEntries(mine.map((r, i) => [r.id, plan.options[best[i]]]));
         return mine.map(r => {

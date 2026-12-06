@@ -3102,6 +3102,7 @@ SITE_WALK_STRONG = -67
 SITE_WALK_APART = 20   # dB: two of your APs on one channel should be this far apart where either serves (D-1291)
 SITE_WALK_BESIDE = 10   # dB: two of your APs on 5 GHz blocks side by side should be this far apart (D-1294)
 SITE_WALK_UNHEARD = -92   # dBm: an AP the phone didn't hear at a spot (D-1291)
+SITE_WALK_FILL = 180   # seconds: an AP heard this close both before and after a moment was there in between (D-1391; a phone can go two minutes between scans of a channel)
 # Coverage bands (owner, D-1293): name, from (dBm, included), to (excluded).
 SITE_WALK_GRADES = (("excellent", -50, 999), ("very_good", -60, -50), ("good", -67, -60),
                     ("fair", -70, -67), ("weak", -80, -70), ("unusable", -999, -80))
@@ -3211,6 +3212,30 @@ def site_walk_power_then(end, seen):
     return out
 
 
+def site_walk_fill(moments):
+    """Fills the scans a phone skipped (5 Dec 2026, D-1391). A phone doesn't
+    scan every channel each time: on one walk the 2.4 GHz channel the phone
+    sat on was reported every moment and the other two every 40 seconds
+    to 2 minutes, so one AP stood alone in three moments of four, read as far
+    from every other AP and as serving most of the house. An AP missing at
+    a moment but heard on that band within SITE_WALK_FILL seconds both
+    before and after can't have gone: it gets the reading between those
+    two, by time. moments: {(moment, band): {ap: dBm}}, changed in place."""
+    series = {}
+    for (t, band), m in moments.items():
+        for ap, v in m.items():
+            series.setdefault((ap, band), []).append((t, v))
+    reach = SITE_WALK_FILL // SITE_WALK_MOMENT
+    for (ap, band), s in series.items():
+        s.sort()
+        for (t0, v0), (t1, v1) in zip(s, s[1:]):
+            if 1 < t1 - t0 <= reach:
+                for t in range(t0 + 1, t1):
+                    m = moments.get((t, band))
+                    if m is not None:
+                        m[ap] = round(v0 + (v1 - v0) * (t - t0) / (t1 - t0))
+
+
 def site_walks_publish():
     aps = state.get("access_points") or {}
     if not aps:
@@ -3263,6 +3288,7 @@ def site_walks_publish():
             heard_at.setdefault(ap, {}).setdefault(level, []).append(sig)   # for the AP's floor
             m = moments.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), {})
             m[ap] = max(sig, m.get(ap, -200))
+        site_walk_fill(moments)
         # Band gaps at one AP (owner, 5 Dec 2026, D-1297): at each spot an AP
         # serves on 5 GHz (-75 dBm or better, border spots left out), its
         # 5 GHz minus its own 2.4 GHz ("5-2") and its 6 GHz minus its own
