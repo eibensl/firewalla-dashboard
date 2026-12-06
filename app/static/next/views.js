@@ -6598,8 +6598,14 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return Object.entries(w.floors || {}).sort((x, y) => "B12?".indexOf(x[0]) - "B12?".indexOf(y[0])).map(([lv, f]) => {
                     const noAp = lv !== "?" && !hasAp(lv) && Object.keys(apFloors).length;
                     // The owner's signal bands (D-1293): share of the floor's spots.
-                    const g = f.grades || {}, cellG = (k, tone) => { const n = g[k] || 0;
-                        return `<td class="num ${tone && n / f.spots > tone[1] ? tone[0] : ""}" data-sort="${n / f.spots}" data-tip="${n} of ${f.spots} spots">${pct(n, f.spots)}</td>`; };
+                    // The row's whole percents total exactly 100 (owner, 6 Dec 2026, D-1410:
+                    // each cell rounded on its own gave 99 or 101): rounded down, then
+                    // the points left over go to the cells with the largest remainders.
+                    const g = f.grades || {}, exact = WALK_GRADES.map(([k]) => f.spots ? 100 * (g[k] || 0) / f.spots : 0), whole = exact.map(Math.floor);
+                    exact.map((x, i) => [x - whole[i], i]).sort((x, y) => y[0] - x[0]).slice(0, Math.max(0, 100 - whole.reduce((t, x) => t + x, 0))).forEach(([, i]) => { whole[i] += 1; });
+                    const shown = Object.fromEntries(WALK_GRADES.map(([k], i) => [k, whole[i]]));
+                    const cellG = (k, tone) => { const n = g[k] || 0;
+                        return `<td class="num ${tone && n / f.spots > tone[1] ? tone[0] : ""}" data-sort="${n / f.spots}" data-tip="${n} of ${f.spots} spots">${f.spots ? `${shown[k]}%` : "--"}</td>`; };
                     return `<tr><td>${F.esc(F.band(b))}</td><td>${F.esc(walkLevelName(lv))}${noAp ? ` <span class="small muted">· no AP of its own</span>` : ""}</td>
                         ${cellG("excellent")}${cellG("very_good")}${cellG("good")}${cellG("fair")}${cellG("weak", ["warn", 0.1])}${cellG("unusable", ["bad", 0.02])}
                         <td class="num" data-sort="${f.best_median}">${dB(f.best_median)}</td></tr>`; }); }).join("");
