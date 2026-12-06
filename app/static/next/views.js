@@ -7543,6 +7543,19 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <div class="${l.error ? "bad" : l.loaded ? "" : "warn"}">${l.error ? F.esc(l.error) : l.loaded ? F.dateTime(l.updated) : "not loaded yet"}</div></div>`).join("");
             // The file list card is gone (owner, 24 Nov 2026, D-1022); the banner ring keeps the count and the total.
             const files = s.files;
+            // Dashboard Health sits beside the Menu where the window has room for it, else under Offline Email Warnings,
+            // so the room beside the Menu is used either way (owner, 5 Dec 2026, D-1390).
+            const healthBeside = document.documentElement.dataset.room === "l";
+            const healthBox = `<section class="st-box dh-box"><div class="st-head"><h2>Dashboard Health</h2>${F.pill(bad.length ? "PROBLEM" : "ALL OK", bad.length ? "bad" : "good")}</div>
+                            <div class="st-list">${health}</div>
+                            <div class="small muted st-sub">Memory In Use (limit set in compose.yaml)</div>
+                            <div class="st-list">${(s.memory || []).map(m => {
+                                const share = m.used && m.limit ? m.used / m.limit : null;
+                                return line(F.esc(m.name), m.used ? F.bytes(m.used) : "--", m.used ? `of ${m.limit ? F.bytes(m.limit) : "no limit"}${share !== null ? ` · ${Math.round(share * 100)}%` : ""}` : "not reported yet",
+                                    share >= 0.85 ? "bad" : share >= 0.7 ? "warn" : "");
+                            }).join("")}</div>
+                            <div class="small muted">Server started ${F.dateTime(s.server.started_at)} · code dated ${F.dateTime(s.server.code_dated)}</div>
+                        </section>`;
             return `<div class="status-view policy-view">
                 <section class="st-verdict ${tone}">
                     <div class="st-verdict-main"><div class="st-headline">${headline}</div>
@@ -7600,20 +7613,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <div class="dg-buttons">${g.mail_ready ? btn("plain", "digest-test-mail", "1", "Send Test Email") : ""}</div>
                         </section>
                         ${missingSettingsBox(s.missing)}
+                        ${healthBeside ? "" : healthBox}
                             </div>
+                            <!-- With room (owner, 5 Dec 2026, D-1390): Dashboard Health, Ask Claude and Credits in a column beside the Menu. In a narrower window: Dashboard Health under Offline Email Warnings, Ask Claude and Credits under the Menu. Either way every card sits higher. -->
+                            ${healthBeside ? "" : `<div class="st-col st-under">`}
                         ${settingsMenuBox()}
-                            <!-- Beside the Menu (owner, 5 Dec 2026, D-1390): Dashboard Health, Ask Claude and Credits fill the room there, so every card sits higher. -->
-                            <div class="st-col st-fill">
-                        <section class="st-box dh-box"><div class="st-head"><h2>Dashboard Health</h2>${F.pill(bad.length ? "PROBLEM" : "ALL OK", bad.length ? "bad" : "good")}</div>
-                            <div class="st-list">${health}</div>
-                            <div class="small muted st-sub">Memory In Use (limit set in compose.yaml)</div>
-                            <div class="st-list">${(s.memory || []).map(m => {
-                                const share = m.used && m.limit ? m.used / m.limit : null;
-                                return line(F.esc(m.name), m.used ? F.bytes(m.used) : "--", m.used ? `of ${m.limit ? F.bytes(m.limit) : "no limit"}${share !== null ? ` · ${Math.round(share * 100)}%` : ""}` : "not reported yet",
-                                    share >= 0.85 ? "bad" : share >= 0.7 ? "warn" : "");
-                            }).join("")}</div>
-                            <div class="small muted">Server started ${F.dateTime(s.server.started_at)} · code dated ${F.dateTime(s.server.code_dated)}</div>
-                        </section>
+                            ${healthBeside ? `<div class="st-col st-fill">` : ""}
+                        ${healthBeside ? healthBox : ""}
                 ${settingsClaudeBox(s.ask_claude)}
                 ${settingsAwakeBox(s.keep_awake)}
                 <section class="st-box"><div class="st-head"><h2>Credits and Licences</h2></div>
@@ -7637,6 +7643,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <table class="cl-table"><thead><tr><th>Day</th><th class="num">Yours</th><th class="num">Hourly</th><th class="num">Answered</th><th class="num">Tokens</th><th class="num">Plan Use (est.)</th></tr></thead>
                                 <tbody>${usage || `<tr><td colspan="6" class="muted">No questions yet.</td></tr>`}</tbody></table>
                         </section>
+                        <div class="st-col st-pair">
                 ${(m => !m ? "" : `<section class="st-box"><div class="st-head"><h2>Firewalla MSP</h2>${F.pill(m.set ? "SET UP" : m.source === "removed" ? "REMOVED" : "NOT SET UP", m.set ? "good" : "muted")}</div>
                     <!-- The MSP address and read-only token: add, change, remove (owner, 30 Nov 2026, D-1223). -->
                     <div class="st-list dg-set">
@@ -7662,6 +7669,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <option value="3"${o.agree === 3 ? " selected" : ""}>Addresses 3 or more sources name</option><option value="2"${o.agree === 2 ? " selected" : ""}>Addresses 2 or more sources name (about 4 more lists)</option></select></div>
                     </div>
                     <div class="small muted">${o.msp ? "" : "Needs Firewalla MSP set up above. "}The lists are your MSP's target lists made by the dashboard, the one thing it writes to Firewalla; your own lists and your rules are never touched. A Full Access token can change anything in your MSP, so it is only kept here if you say so. The Upload Method, hits, lists and sources are on ${F.go("Second Opinion", "secondopinion")}.</div></section>`)(s.second_opinion)}
+                        </div>
                     </div>
                 </div>
                 ${(u => !u ? "" : `<section class="st-box"><div class="st-head"><h2>Setup</h2></div>
