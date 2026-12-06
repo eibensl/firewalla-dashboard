@@ -5652,9 +5652,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // Channels and the DFS channels allowed (for the APs whose 5 GHz channel
     // is set by hand; the router's own DFS switch only governs Automatic
     // channels), and the Planned Channel Width of 5 and 2.4 GHz.
-    const RADIO_5G_STARTS = { 80: [36, 52, 100, 116, 132, 149], 40: [36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157],
+    const RADIO_5G_STARTS = { 160: [36, 100], 80: [36, 52, 100, 116, 132, 149], 40: [36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157],
         20: [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161] };
-    const RADIO_PLAN_WIDTHS = [80, 40, 20];   // 5 GHz only: 2.4 GHz is always 20 MHz and 6 GHz 320 MHz, set by Firewalla (D-1405)
+    const RADIO_PLAN_WIDTHS = [160, 80, 40, 20];   // 5 GHz only (160 MHz: 36-64 and 100-128, both with DFS channels, D-1406): 2.4 GHz is always 20 MHz and 6 GHz 320 MHz, set by Firewalla (D-1405)
     const radioDfs = ch => ch >= 52 && ch <= 144;
     const radioBlockChannels = (start, width) => Array.from({ length: Math.max(1, width / 20) }, (_, i) => start + 4 * i);
     // The 20 MHz channels a live 5 GHz radio covers.
@@ -5662,12 +5662,14 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         return s == null ? [Number(channel)] : radioBlockChannels(s, width); };
     const radioWifiPlan = data => { const p = data.equipment_health?.radar?.plan || {};
         return { dfsUse: p.dfs_use !== false, closed: new Set(p.closed || []), width: { "5g": 80, ...(p.width || {}) } }; };
-    const radioBlockOpen = (wp, start, width) => !radioDfs(start) || (wp.dfsUse && !radioBlockChannels(start, width).some(c => wp.closed.has(c)));
+    const radioBlockDfs = (start, width) => radioBlockChannels(start, width).filter(radioDfs);   // a block's DFS channels (36-64 at 160 MHz: 52-64)
+    const radioBlockOpen = (wp, start, width) => { const dfs = radioBlockDfs(start, width); return !dfs.length || (wp.dfsUse && !dfs.some(c => wp.closed.has(c))); };
     // Each band's plan: its width and the channels that start a block at it.
     function radioPlanDefs(wp, count) {
         const w5 = RADIO_5G_STARTS[wp.width["5g"]] ? wp.width["5g"] : 80, all5 = RADIO_5G_STARTS[w5];
-        const opts5 = all5.filter(s => radioBlockOpen(wp, s, w5)), shut = all5.filter(radioDfs).length - opts5.filter(radioDfs).length;
-        const n5 = `${w5} MHz: ${opts5.length} blocks for ${count("5g")} APs, ${!wp.dfsUse ? "DFS channels not used" : shut ? `${shut} DFS block${shut === 1 ? "" : "s"} not allowed` : "DFS channels included"}`;
+        const hasDfs = s => radioBlockDfs(s, w5).length > 0;
+        const opts5 = all5.filter(s => radioBlockOpen(wp, s, w5)), shut = all5.filter(hasDfs).length - opts5.filter(hasDfs).length;
+        const n5 = !opts5.length ? `${w5} MHz: no block is allowed (every ${w5} MHz block has DFS channels), so nothing is planned` : `${w5} MHz: ${opts5.length} block${opts5.length === 1 ? "" : "s"} for ${count("5g")} APs, ${!wp.dfsUse ? "DFS channels not used" : shut ? `${shut} DFS block${shut === 1 ? "" : "s"} not allowed` : "DFS channels included"}`;
         return { "2g": RADIO_PLAN["2g"], "5g": { width: w5, options: opts5, note: n5 }, "6g": RADIO_PLAN["6g"] };
     }
     const BACKHAUL_WORDS = { wired_only: "Wired Only", automatic: "Automatic" };
@@ -6021,6 +6023,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const all = radios.filter(r => r.band === band && !away.includes(r));
         const fixed = all.filter(r => r.autoCh), mine = all.filter(r => !r.autoCh);
         const k = plan.options.length;
+        // No block allowed at this width (160 MHz without DFS channels): nothing to place.
+        if (!k) return all.map(r => ({ ...r, auto: r.autoCh, to: r.channel, toWidth: plan.width, keep: true, widthOnly: false, sharing: [] }))
+            .concat(away.map(r => ({ ...r, follows: true, keep: false, sharing: [] }))).sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
         // On 2.4 GHz a radio is in a block only when it is on the block's own
         // channel (5 Dec 2026, D-1363): channel 3 overlaps 1 and 6 at once, and
         // was read as "in block 1: keep".
@@ -6478,7 +6483,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // every AP on 5 GHz is at the Planned Channel Width (an Automatic
             // channel too: its width can be set), only widths are proposed, no
             // channel or power. 2.4 GHz is always 20 MHz and 6 GHz 320 MHz.
-            const widthFirst = { "5g": plans["5g"].some(p => !p.autoW && Number(p.width) !== planDefs["5g"].width) };
+            // (With no block allowed at the width, 160 MHz without DFS channels, nothing is proposed at all.)
+            const noBlocks = !planDefs["5g"].options.length;
+            const widthFirst = { "5g": !noBlocks && plans["5g"].some(p => !p.autoW && Number(p.width) !== planDefs["5g"].width) };
             ["5g"].forEach(b => { if (!widthFirst[b]) return;
                 plans[b] = plans[b].map(p => offPlan(p) ? { ...p, widthFirst: true }
                     : { ...p, to: p.channel, keep: p.autoW || Number(p.width) === planDefs[b].width, widthOnly: !p.autoW && Number(p.width) !== planDefs[b].width, widthFirst: true, sharing: [] }); });
@@ -6558,12 +6565,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 ${RADIO_PLAN_WIDTHS.map(w => `<option value="${w}"${w === planDefs["5g"].width ? " selected" : ""}>${w} MHz</option>`).join("")}</select></label>`;
             const block80 = s => RADAR_BLOCKS.filter(x => x <= s).pop(), hits30 = s => (rd.blocks || {})[String(block80(s))]?.count || 0;
             const w5 = planDefs["5g"].width;
-            const blockTicks = RADIO_5G_STARTS[w5].filter(radioDfs).map(s => { const chans = radioBlockChannels(s, w5), on = !chans.some(c => wp.closed.has(c)), n = hits30(s);
+            const blockTicks = RADIO_5G_STARTS[w5].filter(s => radioBlockDfs(s, w5).length).map(s => { const chans = radioBlockDfs(s, w5), on = !chans.some(c => wp.closed.has(c)), n = hits30(s);
                 return `<label class="rr-set-tick" data-tip="${F.esc(`${on ? "Allowed: the plan may put an AP here" : "Not allowed: no AP is planned here, and one on it is moved"}. Radar on channels ${block80(s)}-${block80(s) + 12} in 30 days: ${n || "none"}`)}">
                     <input type="checkbox" data-view-action="wp-block" data-value="${chans.join(",")}|${on ? 0 : 1}"${on ? " checked" : ""}> ${w5 === 20 ? s : `${s}-${chans[chans.length - 1]}`}${n ? ` <span class="warn">radar ${n}×</span>` : ""}</label>`; }).join("");
             const dfsSet = `<div class="rr-set-row"><button type="button" class="hw-switch${wp.dfsUse ? " on" : ""}" data-view-action="wp-dfs" data-value="${wp.dfsUse ? 0 : 1}" data-tip="For the APs whose 5 GHz channel you set by hand: whether the plan may use DFS channels (52-144)"><span class="knob"></span> Use DFS Channels (Manual)</button>
                 ${wp.dfsUse ? `<span class="rr-set-ticks"><span class="muted">Allowed:</span>${blockTicks}</span>` : `<span class="muted">channels 36-48 and 149-161 only</span>`}</div>`;
-            const planSet = b => b !== "5g" ? "" : `<div class="rr-set-row">${widthPick}${widthFirst[b] ? `<span class="warn">Set every AP to ${planDefs[b].width} MHz first: channel and power advice follows.</span>` : ""}</div>${dfsSet}`;
+            const planSet = b => b !== "5g" ? "" : `<div class="rr-set-row">${widthPick}${noBlocks ? `<span class="warn">${planDefs[b].width} MHz needs DFS channels: turn Use DFS Channels on, or pick another width.</span>` : widthFirst[b] ? `<span class="warn">Set every AP to ${planDefs[b].width} MHz first: channel and power advice follows.</span>` : ""}</div>${dfsSet}`;
             const recTable = (b, list) => `<div class="st-full"><table class="cl-table tf-table rr-rec"><colgroup>${"<col>".repeat(7)}</colgroup><thead><tr class="th-group"><th></th><th colspan="3" class="rr-g1 rr-gz">Current</th><th colspan="3" class="rr-g1 rr-gz rr-prop">Proposed</th></tr>
                 <tr><th>Access Point</th><th class="num rr-g1" data-export="Current Channel">Channel</th><th class="num" data-export="Current Width">Width</th><th class="num rr-gz" data-export="Current Power">Power</th>
                 <th class="num rr-g1 rr-prop" data-export="Proposed Channel">Channel</th><th class="num rr-prop" data-export="Proposed Width">Width</th><th class="num rr-gz rr-prop" data-export="Proposed Power">Power</th></tr></thead><tbody>${recRows(b, list)}</tbody></table></div>`;

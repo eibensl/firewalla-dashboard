@@ -2634,8 +2634,8 @@ EH_DFS_BLOCKS = (52, 100, 116, 132)   # the radar-watched 80 MHz blocks: 52-64, 
 EH_DFS_20 = tuple(b + 4 * i for b in EH_DFS_BLOCKS for i in range(4))   # each radar-watched 20 MHz channel
 EH_RADAR_CHOICES = {"continue": "Continue DFS Channels", "avoid": "Avoid This Block", "stop": "Stop Using DFS Channels",
                     "noted": "OK (Automatic Channel)"}
-EH_5G_STARTS = {160: (36, 100, 149), 80: (36, 52, 100, 116, 132, 149), 40: (36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157)}
-EH_PLAN_WIDTHS = {"5g": (80, 40, 20)}   # the Planned Channel Width choices, the first the default (2.4 and 6 GHz widths are Firewalla's)
+EH_5G_STARTS = {160: (36, 100), 80: (36, 52, 100, 116, 132, 149), 40: (36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157)}
+EH_PLAN_WIDTHS = {"5g": (80, 160, 40, 20)}   # the Planned Channel Width choices, the first the default (2.4 and 6 GHz widths are Firewalla's)
 
 
 def eh_5g_channels(channel, width):
