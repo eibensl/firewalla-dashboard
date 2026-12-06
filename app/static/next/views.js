@@ -5658,10 +5658,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const extra = b => { const v = use[b]; if (v == null) return cell(v, "%");
                     const t = v >= RADIO_USE.heavy ? ["bad", "heavy"] : v >= RADIO_USE.moderate ? ["warn", "moderate"] : ["good", "light"];
                     return `<td class="num ch-use ${t[0]}" data-sort="${v}" data-tip="${F.esc(`Channel busy ${v}% of the time: ${t[1]} (green under ${RADIO_USE.moderate}%, yellow to ${RADIO_USE.heavy - 1}%, red ${RADIO_USE.heavy}% and over)`)}">${v} %</td>`; };
-                // What the app has for each band (23 Nov 2026): the router always sends
-                // a channel number, automatic or not, so only a mismatch is shown:
-                // "app 116" in yellow when the AP broadcasts on another channel.
+                // What the app has for each band (23 Nov 2026): a set channel shows only
+                // on a mismatch, "app 116" in yellow when the AP broadcasts on another
+                // channel; an Automatic one (no channel sent, D-1394) shows "auto".
+                // Automatic (D-1394): the router sends no saved channel / power for the band.
+                const autoTag = (b, k, what) => a.radio_config?.[b]?.[k] ? `<br><span class="small muted" data-tip="${F.esc(`${what} is Automatic in the Firewalla app: Firewalla sets it, so the dashboard proposes none`)}">auto</span>` : "";
                 const setOn = b => {
+                    if (a.radio_config?.[b]?.channel_auto) return autoTag(b, "channel_auto", "The channel");
                     const v = a.radio_config?.[b]?.channel;
                     if (v == null || v === "" || Number(v) === Number(r[b]?.channel)) return "";
                     return `<br><span class="small warn" data-tip="${F.esc(`The Firewalla app has channel ${v} for this band, but the AP broadcasts on ${r[b]?.channel}. On 5 GHz this is often a DFS channel (52-144) the AP can't use yet: it must listen for radar first, and moves off it when it hears some.`)}">app ${F.esc(String(v))}</span>`;
@@ -5671,10 +5674,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(id)}">${F.esc(a.name)}</a></td>
                     <td class="${bh === "automatic" ? "warn" : ""}">${F.esc(BACKHAUL_WORDS[bh] || bh || "--")}</td><td class="num">${byAp[a.name]?.n || 0}</td>
                     ${BANDS.map(([b]) => off(b) ? dash : cell(byAp[a.name]?.[b] || 0)).join("")}
-                    ${BANDS.map(([b]) => off(b) ? offCells : `${chCell(b)}${cell(r[b]?.width_mhz, "MHz")}${cell(r[b]?.tx_power, "dBm")}${extra(b)}`).join("")}</tr>`;
+                    ${BANDS.map(([b]) => off(b) ? offCells : `${chCell(b)}${cell(r[b]?.width_mhz, "MHz")}${cell(r[b]?.tx_power, "dBm").replace(/<\/td>$/, `${autoTag(b, "power_auto", "TX Power")}</td>`)}${extra(b)}`).join("")}</tr>`;
             }).join("")}</tbody></table>
             <div class="small">${apDfsLine(data)}</div>
-            <div class="small muted">"app N" in yellow under a channel: the Firewalla app has channel N for that band, but the AP broadcasts on the channel shown.</div>`;
+            <div class="small muted">"app N" in yellow under a channel: the Firewalla app has channel N for that band, but the AP broadcasts on the channel shown. "auto" under a channel or power: it is Automatic in the Firewalla app, so the Recommendations propose none for it.</div>`;
     }
     // Alarms: the dashboard's own popup for a message (D-1044).
     function alSay(title, text) {
@@ -5806,7 +5809,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         Object.entries(data.access_points || {}).forEach(([id, a]) => {
             Object.entries(a.radios_live || {}).forEach(([band, r]) => {
                 if (!r || r.channel == null) return;
-                out.push({ id, name: a.name, band, channel: r.channel, width: r.width_mhz, power: r.tx_power, busy: (a.channel_use || {})[band], air: radioAir(band, r.channel, r.width_mhz) });
+                // Automatic channel / power in the Firewalla app (D-1394): no advice for it.
+                const set = (a.radio_config || {})[band] || {};
+                out.push({ id, name: a.name, band, channel: r.channel, width: r.width_mhz, power: r.tx_power, busy: (a.channel_use || {})[band], air: radioAir(band, r.channel, r.width_mhz),
+                    autoCh: !!set.channel_auto, autoPw: !!set.power_auto });
             });
         });
         return out.sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
@@ -5854,23 +5860,29 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // nearby: (air) -> the strongest neighbour network a site walk heard there (D-1283).
     // radar: (AP, air) -> it left that air for radar in the last 7 days (D-1393):
     // it is never moved onto such a block (staying where it is costs nothing).
+    // fixed: a radio whose channel is Automatic in the Firewalla app (owner,
+    // 6 Dec 2026, D-1394): Firewalla picks its channel, so it is never moved
+    // or advised; the others are placed around the air it uses now.
     function radioPlan(band, radios, weight, plan = RADIO_PLAN[band], follows = new Set(), nearby = null, radar = null) {
         const away = band === "6g" ? radios.filter(r => r.band === band && follows.has(r.id)) : [];
-        const mine = radios.filter(r => r.band === band && !away.includes(r));
+        const all = radios.filter(r => r.band === band && !away.includes(r));
+        const fixed = all.filter(r => r.autoCh), mine = all.filter(r => !r.autoCh);
         const k = plan.options.length;
         // On 2.4 GHz a radio is in a block only when it is on the block's own
         // channel (5 Dec 2026, D-1363): channel 3 overlaps 1 and 6 at once, and
         // was read as "in block 1: keep".
         const inBlockOf = (r, ch) => band === "2g" ? Number(r.channel) === Number(ch) : radioOverlap(radioAir(band, ch, plan.width), radioAir(band, r.channel, plan.width));
-        const cur = mine.map(r => plan.options.findIndex(ch => inBlockOf(r, ch)));
-        const w = mine.map(a => mine.map(b => a === b ? 0 : Math.round(100 * (1 + weight(a.id, b.id)))));   // whole numbers (x100), so equal plans tie exactly
+        const curAll = all.map(r => plan.options.findIndex(ch => inBlockOf(r, ch)));
+        const cur = mine.map(r => curAll[all.indexOf(r)]);
+        const wOf = (a, b) => Math.round(100 * (1 + weight(a.id, b.id)));   // whole numbers (x100), so equal plans tie exactly
+        const w = mine.map(a => mine.map(b => a === b ? 0 : wOf(a, b)));
         // 2.4 GHz (owner, 5 Dec 2026, D-1281): how busy each channel already
         // is counts too, mostly other networks and devices you don't control.
         // A channel's busy = the least any of your APs on it now measures;
         // each AP placed there costs that share of a typical shared neighbour.
         const chBusy = new Array(k).fill(null);
-        if (band === "2g") mine.forEach((r, i) => { const u = Number(r.busy); if (cur[i] >= 0 && Number.isFinite(u)) chBusy[cur[i]] = chBusy[cur[i]] == null ? u : Math.min(chBusy[cur[i]], u); });
-        const shared = w.flatMap((row, i) => row.slice(i + 1)), typical = shared.length ? shared.reduce((t, x) => t + x, 0) / shared.length : 1;
+        if (band === "2g") all.forEach((r, i) => { const u = Number(r.busy); if (curAll[i] >= 0 && Number.isFinite(u)) chBusy[curAll[i]] = chBusy[curAll[i]] == null ? u : Math.min(chBusy[curAll[i]], u); });
+        const shared = all.flatMap((a, i) => all.slice(i + 1).map(b => wOf(a, b))), typical = shared.length ? shared.reduce((t, x) => t + x, 0) / shared.length : 1;
         // Site walks (D-1283): a neighbour network on the block, from 0 at
         // -85 dBm to a full typical neighbour at -55 or stronger, by its
         // typical (median) signal on the walks (D-1292: one spot next to it
@@ -5885,6 +5897,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const beside = (x, y) => band !== "2g" && x !== y && airs[x] && airs[y] && Math.min(Math.abs(airs[x][1] - airs[y][0]), Math.abs(airs[y][1] - airs[x][0])) <= 5;
         const busyCost = b => Math.round(Math.max((chBusy[b] ?? 0) / 100, nbrShare(b)) * typical);
         const hit = mine.map(r => airs.map(a => !!(radar && a && radar(r.id, a))));
+        // What each block costs from the Automatic radios where they are now
+        // (D-1394): sharing their air in full, beside it a quarter.
+        const near = (x, y) => band !== "2g" && Math.min(Math.abs(x[1] - y[0]), Math.abs(y[1] - x[0])) <= 5;
+        const fixCost = mine.map(r => airs.map(a => !a ? 0 : fixed.reduce((t, f) => t + (!f.air ? 0 : radioOverlap(f.air, a) ? wOf(r, f) : near(f.air, a) ? Math.round(wOf(r, f) / 4) : 0), 0)));
         // Two passes (owner, 5 Dec 2026, D-1392): the least overlap there
         // can be, then the fewest moves that come within RADIO_PLAN_NEAR of
         // it (five moves were proposed where one gave nine tenths of the
@@ -5898,7 +5914,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Its own block first, so ties keep it where it is.
             const order = [cur[i], ...[...Array(k).keys()].filter(b => b !== cur[i])].filter(b => b >= 0);
             for (const b of order) {
-                let add = busyCost(b) + (b !== cur[i] && hit[i][b] ? RADIO_PLAN_RADAR : 0);
+                let add = busyCost(b) + fixCost[i][b] + (b !== cur[i] && hit[i][b] ? RADIO_PLAN_RADAR : 0);
                 for (let j = 0; j < i; j++) add += pick[j] === b ? w[i][j] : beside(pick[j], b) ? Math.round(w[i][j] / 4) : 0;
                 pick[i] = b;
                 walk(i + 1, overlap + add, moves + (b === cur[i] ? 0 : 1));
@@ -5912,9 +5928,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const block = placed[r.id], inBlock = inBlockOf(r, block);
             // Its own channel when that already sits in the block (only the width changes).
             const to = inBlock ? r.channel : block, keep = inBlock && Number(r.width) === plan.width;
-            const sharing = mine.filter(o => o !== r && placed[o.id] === block).map(o => o.name);
+            const blockAir = airs[plan.options.indexOf(block)];
+            const sharing = [...mine.filter(o => o !== r && placed[o.id] === block), ...fixed.filter(f => f.air && blockAir && radioOverlap(f.air, blockAir))].map(o => o.name);
             return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing, chBusy: chBusy[plan.options.indexOf(block)], nbr: nbr[plan.options.indexOf(block)] };
-        }).concat(away.map(r => ({ ...r, follows: true, keep: false, sharing: [] }))).sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
+        }).concat(fixed.map(r => ({ ...r, auto: true, to: r.channel, toWidth: r.width, keep: true, widthOnly: false,
+            sharing: [...mine.filter(o => { const a = airs[plan.options.indexOf(placed[o.id])]; return a && r.air && radioOverlap(a, r.air); }),
+                ...fixed.filter(f => f !== r && f.air && r.air && radioOverlap(f.air, r.air))].map(o => o.name) })))
+            .concat(away.map(r => ({ ...r, follows: true, keep: false, sharing: [] }))).sort((x, y) => String(x.name).localeCompare(String(y.name), undefined, { numeric: true }));
     }
     // Power advice for one radio (owner, 5 Dec 2026, D-1279; it replaces
     // D-1005's "bring the weakest client to -65 dBm"). The signal the APs
@@ -6091,6 +6111,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         return { act: "keep", text: `${a.target} dBm was tried ${tried}: the same ${was.down_clients} clients' download rates there were ${pct === 0 ? "the same as" : pct > 0 ? `${pct}% higher than` : `${-pct}% lower than`} now, so going back gains nothing. Keep ${r.power} dBm (the rule alone said: ${a.text})`, tone: "muted" };
     }
     function radioPowerAdvice(data, r) {
+        // TX Power Automatic in the Firewalla app (owner, 6 Dec 2026, D-1394): Firewalla sets it, no advice.
+        if (r.autoPw) return { act: "auto", text: "TX Power is Automatic in the Firewalla app: Firewalla sets it, so no power is proposed", tone: "muted" };
         const wp = data.wifi_power || {}, wc = data.wifi_clients || {}, dbm = x => String(Math.round(x)).replace("-", "−");
         const changed = (wp.changed || {})[`${r.id}|${r.band}`];
         if (changed && Date.now() / 1000 - changed < 86400)
@@ -6298,7 +6320,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 // (An AP with no busy reading is not "under 10%": 5 Dec 2026, it counted as 0.)
                 return mine.length && mine.every(r => r.busy != null && Number(r.busy) < 10) ? macs.size : null; };
             ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null) return;
-                plans[b] = plans[b].map(p => p.follows ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
+                plans[b] = plans[b].map(p => p.follows || p.auto ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
             const alt5Def = dfsOn ? RADIO_PLAN_5G_NO_DFS : RADIO_PLAN["5g"];
             const alt5 = radioPlan("5g", radios, weightOn("5g"), alt5Def, new Set(), nearby("5g"), radarOn("5g"));
@@ -6334,6 +6356,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const recRows = (b, list = plans[b]) => list.map(p => {
                 const pw = radioPower(data, p);
                 const why = p.follows ? "Backhaul Mode is Automatic: it follows a neighbouring AP's 6 GHz channel, so no channel of its own holds"
+                    : p.auto ? `Channel is Automatic in the Firewalla app: Firewalla picks it, so none is proposed; the other APs are planned around channel ${p.channel}${p.sharing.length ? `, which shares air with ${p.sharing.join(", ")}` : ""}`
                     : p.idle != null ? `Held: every AP on this band is under 10% busy (${p.idle} client${p.idle === 1 ? "" : "s"} in 24 hours), so sharing a channel costs nothing that matters and moving would drop clients for no gain; the plan comes back once any AP passes 10%`
                     : p.keep ? (p.sharing.length ? `Shares with ${p.sharing.join(", ")} in the plan` : "Already on its own block")
                     : (p.sharing.length ? `Shares its block with ${p.sharing.join(", ")}${Object.keys(pairs).length ? " (they hear each other least)" : " (no roaming data yet to choose who shares)"}` : "A block of its own");
@@ -6341,11 +6364,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const nbrNote = p.nbr && !p.follows ? ` Strongest neighbour network on that channel on your site walks: ${p.nbr.network || "a hidden one"}, typically ${String(Math.round(p.nbr.median)).replace("-", "−")} dBm (${String(Math.round(p.nbr.strongest)).replace("-", "−")} at its strongest).` : "";
                 const tip = F.esc(`${why}.${busyNote}${nbrNote} Power: ${pw.text}.`);
                 const same = `<span class="muted">—</span>`;
-                const ch = p.follows ? `<span class="warn">Wired Only first</span>` : !p.keep && !p.widthOnly ? `<strong>${F.esc(String(p.to))}</strong>` : same;
+                const auto = `<span class="muted">Automatic</span>`;
+                const ch = p.follows ? `<span class="warn">Wired Only first</span>` : p.auto ? auto : !p.keep && !p.widthOnly ? `<strong>${F.esc(String(p.to))}</strong>` : same;
                 const wd = !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
                 // Power (D-1005): the setting to enter, Settling for 24 h after a
                 // change, Pending without a day of data.
-                const pr = pw.act === "down" || pw.act === "up" ? `<strong>${pw.target}</strong>` : pw.act === "settling" ? `<span class="muted">Settling</span>`
+                const pr = pw.act === "down" || pw.act === "up" ? `<strong>${pw.target}</strong>` : pw.act === "auto" ? auto : pw.act === "settling" ? `<span class="muted">Settling</span>`
                     : pw.act === "pending" ? `<span class="muted">Pending</span>` : pw.act === "placement" ? `<span class="warn">Placement</span>` : same;
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td>
                     <td class="num rr-g1">${F.esc(String(p.channel))}</td><td class="num">${F.esc(String(p.width))} MHz</td><td class="num rr-gz">${F.esc(String(p.power ?? "--"))}</td>
@@ -6424,7 +6448,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     const a = (sw.bands[b].aps || {})[id];
                     if (!a) return `<td class="muted" data-sort="-999">Not heard</td>`;
                     const j = radioWalkJudge(data, b, id);
-                    const v = !j ? ["Too few spots", "muted"]
+                    const v = data.access_points?.[id]?.radio_config?.[b]?.power_auto ? ["Power Automatic: no advice", "muted"]   // D-1394
+                        : !j ? ["Too few spots", "muted"]
                         : j.kind === "crowd" ? ["Adds overlap: can come down", "warn"]
                         : j.kind === "gap" ? ["Gap in its area: can go up", "warn"] : ["Fine", "muted"];
                     const tip = [`Strongest at: ${a.best} spots, ${a.border || 0} border spots more (under 3 dB ahead or behind)`, `Alone there (no other AP heard): ${a.alone || 0}`,
@@ -6449,8 +6474,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const pairVerdict = { overlap: ["Heavy overlap: the louder can come down", "warn"], gap: ["Gap: the quieter can go up", "warn"], normal: ["Normal", "muted"], few: ["Too few roams to judge", "muted"] };
             const pairBox = b => { const seen = new Set(), list = plans[b].flatMap(p => radioPairs(data, p).filter(x => { const k = [p.id, x.other].sort().join("|"); if (seen.has(k)) return false; seen.add(k); return true; }).map(x => ({ ...x, me: p })))
                     .sort((x, y) => y.roams - x.roams);
-                const n = list.filter(x => x.verdict === "overlap" || x.verdict === "gap").length, d = x => String(Math.round(x)).replace("-", "−");
-                const rows = list.map(x => { const [t, tone] = pairVerdict[x.verdict] || [x.verdict, "muted"], f = x.from || {};
+                // A pair whose power is Automatic on either AP gets no power advice (D-1394).
+                const autoPw = x => [x.me.id, x.other].filter(id => data.access_points?.[id]?.radio_config?.[b]?.power_auto).map(id => names[id] || id);
+                const said = x => { const ap = autoPw(x); return ap.length && (x.verdict === "overlap" || x.verdict === "gap")
+                    ? [`${x.verdict === "overlap" ? "Heavy overlap" : "Gap"}: power is Automatic on ${ap.join(" and ")}, no advice`, "muted"] : pairVerdict[x.verdict] || [x.verdict, "muted"]; };
+                const n = list.filter(x => said(x)[1] === "warn").length, d = x => String(Math.round(x)).replace("-", "−");
+                const rows = list.map(x => { const [t, tone] = said(x), f = x.from || {};
                     return `<tr><td><a href="#" data-gear="ap:${F.esc(x.me.id)}">${F.esc(x.me.name)}</a> ↔ <a href="#" data-gear="ap:${F.esc(x.other)}">${F.esc(x.name)}</a></td>
                         <td class="num" data-sort="${x.roams}" data-tip="${F.esc(`From ${x.me.name}: ${f[x.me.id] || 0} · from ${x.name}: ${f[x.other] || 0}`)}">${x.roams}</td>
                         <td class="num" data-sort="${x.left}">${d(x.left)}</td><td class="num" data-sort="${x.joined}">${d(x.joined)}</td><td class="num">${x.hung}</td><td class="${tone}">${F.esc(t)}</td></tr>`; }).join("");

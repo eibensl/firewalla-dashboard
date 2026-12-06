@@ -564,12 +564,18 @@ def wifi_status_worker():
                     # What the Firewalla app has set for each band (owner, 23 Nov
                     # 2026: the app showed Lg Shop on 37 while it broadcast on
                     # 165): channel, power and width as configured, unchanged
-                    # (automatic shows as the router sends it).
+                    # (automatic: the band is left out, see channel_auto below).
                     # Backhaul Mode (D-996, the owner's flip test on AP7
                     # Study 24 Nov 2026): meshMode "auto" = Automatic,
                     # "legacy_controller" = Wired Only.
                     "backhaul_mode": {"auto": "automatic", "legacy_controller": "wired_only"}.get(sys_config.get("meshMode"), sys_config.get("meshMode")),
-                    "radio_config": {b: {"channel": channel_config.get(b), "power": power_config.get(b), "width": width_config.get(b)}
+                    # Automatic (owner's flip test on AP7 Study 5 GHz, 6 Dec
+                    # 2026, D-1394): the router leaves the band out of the
+                    # saved channel / txPower; known only when the AP's saved
+                    # settings were read at all.
+                    "radio_config": {b: {"channel": channel_config.get(b), "power": power_config.get(b), "width": width_config.get(b),
+                                         "channel_auto": bool(sys_config) and channel_config.get(b) in (None, ""),
+                                         "power_auto": bool(sys_config) and power_config.get(b) in (None, "")}
                                      for b in ("2g", "5g", "6g")},
                     # How busy each band's channel is, % (D-989): the Wi-Fi
                     # Radios page's radio table.
