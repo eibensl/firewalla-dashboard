@@ -1993,7 +1993,8 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
             if (action === "dc-radar") {
                 const [id, choice, label] = JSON.parse(value);
                 const ask = choice === "avoid" ? ["Release This Block?", `Open ${label} to your access points again?\nThe plan may use it from now on.`, "Release"]
-                    : choice === "stop" ? ["Undo Stop Using DFS Channels?", "Go back to planning with DFS channels?\nThe plan follows the router's DFS setting again.", "Undo"]
+                    : choice === "stop" ? ["Undo Stop Using DFS Channels?", "Go back to planning with DFS channels?\nUse DFS Channels is turned on again.", "Undo"]
+                    : choice === "noted" ? ["Undo This?", `Undo OK for ${label}?\nNothing else changes.`, "Undo"]
                     : ["Undo This Choice?", `Undo Continue DFS Channels for ${label}?\nIf that radar hit is under 30 days old, its pop-up asks again.`, "Undo"];
                 if (await plDialog(ask[0], ask[1], [["yes", ask[2], true], ["no", "Cancel"]]) !== "yes") return null;
                 return plMsg(await post("/api/radar/undo", { id }));
@@ -5642,14 +5643,34 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // 6 GHz 320 MHz (fixed by Firewalla: 3 blocks).
     const RADIO_PLAN = {
         "2g": { width: 20, options: [1, 6, 11], note: "20 MHz on 1, 6 or 11: the only 2.4 GHz channels that don't overlap" },
-        "5g": { width: 80, options: [36, 52, 100, 116, 132, 149], note: "80 MHz: 6 blocks with DFS channels (you accepted DFS), so with 7 APs the two that hear each other least share one" },
+        "5g": { width: 80, options: [36, 52, 100, 116, 132, 149] },   // the 80 MHz blocks; the plan itself comes from radioPlanDefs
         // 6 GHz stays at 320 MHz: Firewalla doesn't let its width change (help
         // pages, 16 Nov 2026), so 3 blocks (1-61, 65-125, 129-189) for 7 APs.
         "6g": { width: 320, options: [37, 101, 165], note: "320 MHz (Firewalla doesn't let the 6 GHz width change): only 3 blocks for 7 APs, so 3, 2 and 2 at best, with the APs that hear each other least sharing" },
     };
-    // 5 GHz with DFS off (owner, 24 Nov 2026, D-997): only 36-48 and 149-161
-    // are left, 2 blocks at 80 MHz; 40 MHz gives 4 (36, 44, 149, 157).
-    const RADIO_PLAN_5G_NO_DFS = { width: 40, options: [36, 44, 149, 157], note: "DFS off: only channels 36-48 and 149-161 are left, so 40 MHz on 36, 44, 149 or 157: 4 blocks for 7 APs, half the width" };
+    // The owner's plan settings (6 Dec 2026, D-1403), kept on the NAS: Use DFS
+    // Channels and the DFS channels allowed (for the APs whose 5 GHz channel
+    // is set by hand; the router's own DFS switch only governs Automatic
+    // channels), and the Planned Channel Width of 5 and 2.4 GHz.
+    const RADIO_5G_STARTS = { 80: [36, 52, 100, 116, 132, 149], 40: [36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157],
+        20: [36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161] };
+    const RADIO_PLAN_WIDTHS = { "5g": [80, 40, 20], "2g": [20, 40] };
+    const radioDfs = ch => ch >= 52 && ch <= 144;
+    const radioBlockChannels = (start, width) => Array.from({ length: Math.max(1, width / 20) }, (_, i) => start + 4 * i);
+    // The 20 MHz channels a live 5 GHz radio covers.
+    const radio5gChannels = (channel, width) => { const s = (RADIO_5G_STARTS[width] || []).filter(x => x <= Number(channel)).pop();
+        return s == null ? [Number(channel)] : radioBlockChannels(s, width); };
+    const radioWifiPlan = data => { const p = data.equipment_health?.radar?.plan || {};
+        return { dfsUse: p.dfs_use !== false, closed: new Set(p.closed || []), width: { "5g": 80, "2g": 20, ...(p.width || {}) } }; };
+    const radioBlockOpen = (wp, start, width) => !radioDfs(start) || (wp.dfsUse && !radioBlockChannels(start, width).some(c => wp.closed.has(c)));
+    // Each band's plan: its width and the channels that start a block at it.
+    function radioPlanDefs(wp, count) {
+        const w5 = RADIO_5G_STARTS[wp.width["5g"]] ? wp.width["5g"] : 80, all5 = RADIO_5G_STARTS[w5];
+        const opts5 = all5.filter(s => radioBlockOpen(wp, s, w5)), shut = all5.filter(radioDfs).length - opts5.filter(radioDfs).length;
+        const n5 = `${w5} MHz: ${opts5.length} blocks for ${count("5g")} APs, ${!wp.dfsUse ? "DFS channels not used" : shut ? `${shut} DFS block${shut === 1 ? "" : "s"} not allowed` : "DFS channels included"}`;
+        const two = wp.width["2g"] === 40 ? { width: 40, options: [1, 11], note: "40 MHz on 1 or 11: only 2 blocks, and they still overlap in part" } : RADIO_PLAN["2g"];
+        return { "2g": two, "5g": { width: w5, options: opts5, note: n5 }, "6g": RADIO_PLAN["6g"] };
+    }
     const BACKHAUL_WORDS = { wired_only: "Wired Only", automatic: "Automatic" };
     // The TX Power range the Firewalla app accepts (owner, 24 Nov 2026,
     // D-1004): 2.4 GHz 6-24 dBm, 5 GHz 6-25, 6 GHz 6-25.
@@ -5780,7 +5801,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const kv = (label, value, tone, tip) => `<div class="rr-kv"${tip ? ` data-tip="${F.esc(tip)}"` : ""}><span>${F.esc(label)}</span><b class="${tone}">${F.esc(value)}</b></div>`;
         const left = `<div class="fx-pane rr-tile"><div class="fx-t">Access Points</div><div class="rr-big">${aps.length}</div>
             ${known ? kv("Backhaul Wired Only", `${wired}/${aps.length}`, wired === aps.length ? "good" : "warn", "APs whose Backhaul Mode is Wired Only (Automatic follows a neighbouring AP's 6 GHz channel)") : ""}
-            ${dfs == null ? "" : kv("5 GHz DFS", dfs ? "On" : "Off", dfs ? "good" : "warn", dfs ? "Every AP may use channels 52-144" : "APs saved on channels 52-144 move to others")}
+            ${dfs == null ? "" : kv("Auto Channels DFS", dfs ? "On" : "Off", "", "The router's 5 GHz DFS Channels switch: whether Automatic channels may use DFS. For channels you set by hand, see Use DFS Channels in Recommendations")}
             ${kv("Ch Changes 24 h", String(changes24), changes24 ? "warn" : "good", "Channel changes in the last 24 hours, every AP and band (Channel Changes, below)")}</div>`;
         const words = {};
         aps.forEach(a => { const v = a.health_verdict || {}; if (v.word) (words[v.word] = words[v.word] || { n: 0, tone: RR_HEALTH[v.state] || "muted" }).n += 1; });
@@ -5823,30 +5844,30 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // 80 MHz blocks: 52-64, 100-112, 116-128, 132-144.
     const RADAR_BLOCKS = [52, 100, 116, 132];
     const radarBlockWords = b => `channels ${b}-${Number(b) + 12}`;
-    const radarAvoidedAirs = rd => (rd.avoided || []).flatMap(x => x.blocks).map(b => radioAir("5g", b, 80));
     // Under the 5 GHz Channel Map: each 80 MHz block and where it stands.
     function radarBlockLine(data) {
-        const rd = data.equipment_health?.radar || {}, dfsOn = data.wifi_settings?.dfs_on !== false;
+        const rd = data.equipment_health?.radar || {}, wp = radioWifiPlan(data);
         const chip = ch => {
             const words = `${ch}-${ch + 12}`, hit = (rd.blocks || {})[String(ch)];
-            const av = (rd.avoided || []).find(x => x.blocks.includes(ch));
             if (!RADAR_BLOCKS.includes(ch)) return [words, "good", "Radar-Free", "No radar rules on these channels"];
-            if (!dfsOn) return [words, "muted", "DFS Off", "5 GHz DFS Channels is off in the Firewalla app"];
+            if (!wp.dfsUse) return [words, "muted", "DFS Not Used", "Use DFS Channels is off in Recommendations › 5 GHz"];
             const last = hit ? `${hit.count} radar hit${hit.count === 1 ? "" : "s"} in 30 days, last ${hit.last.aps.join(", ")} ${F.dateTime(hit.last.at)}` : "No radar hits in 30 days";
-            if (av) return [words, "bad", "Avoided by Your Choice", `You chose Avoid This Block ${F.dateTime(av.at)}: no AP is planned here until you release it on Decisions & Silences. ${last}`];
-            if (hit) return [words, "warn", `Radar ${hit.count}×`, `${last}. Still open to every AP: a hit blocks nothing until you choose`];
-            return [words, "good", "DFS Available", `Radar-watched: an AP listens for radar first and moves off when it hears some. ${last}`];
+            const shut = radioBlockChannels(ch, 80).filter(c => wp.closed.has(c));
+            if (shut.length) return [words, "bad", shut.length === 4 ? "Not Allowed" : "Partly Not Allowed", `Not allowed in Recommendations › 5 GHz${shut.length < 4 ? ` (channels ${shut.join(", ")})` : ""}: no AP is planned there until you allow it again. ${last}`];
+            if (hit) return [words, "warn", `Radar ${hit.count}×`, `${last}. Still allowed: a hit blocks nothing until you choose`];
+            return [words, "good", "DFS Allowed", `Radar-watched: an AP listens for radar first and moves off when it hears some. ${last}`];
         };
         return `<div class="rr-radar-blocks small"><span class="muted">5 GHz blocks, 80 MHz:</span> ${RADIO_PLAN["5g"].options.map(chip).map(([w, tone, word, tip]) =>
-            `<span class="pl-pill ${tone}" data-tip="${F.esc(tip)}">${F.esc(w)} · ${F.esc(word)}</span>`).join(" ")}${(rd.avoided || []).length ? ` ${F.go("Release on Decisions & Silences →", F.target("decided", { show: "radar" }))}` : ""}</div>`;
+            `<span class="pl-pill ${tone}" data-tip="${F.esc(tip)}">${F.esc(w)} · ${F.esc(word)}</span>`).join(" ")}</div>`;
     }
     // The radar pop-up (D-1396): on any page, Easy Mode too, one per radar
     // event (oldest first), kept on the NAS; it closes only by one of its
-    // buttons. With none waiting, the daily reminder while an AP is still on
-    // an avoided block, or on a DFS channel after Stop (or DFS is still on).
-    const RADAR_BUTTONS = [["continue", "Continue DFS Channels", "Keep every DFS block open to every AP: the AP moves back by itself, and a hit blocks nothing"],
-        ["avoid", "Avoid This Block", "No AP is planned on this block until you release it on Decisions & Silences; an AP on it now is moved off in the plan"],
-        ["stop", "Stop Using DFS Channels", "The plan without DFS channels (36-48 and 149-161) becomes the one to follow: you set each AP's channel, then turn 5 GHz DFS Channels off; the steps follow"]];
+    // buttons. Radar on an AP whose channel is Automatic is information with
+    // OK (D-1403). With none waiting, the daily reminder while a hand-set AP
+    // is on a channel that isn't allowed.
+    const RADAR_BUTTONS = [["continue", "Continue DFS Channels", "Keep every allowed DFS block open to every AP: the AP moves back by itself, and a hit blocks nothing"],
+        ["avoid", "Avoid This Block", "This block is unticked under Use DFS Channels (Wi-Fi Radios › Recommendations › 5 GHz) until you tick it again; an AP on it now is moved off in the plan"],
+        ["stop", "Stop Using DFS Channels", "Use DFS Channels is turned off: the plan uses channels 36-48 and 149-161 only, and you set each AP's channel; the steps follow"]];
     let radarBusy = false;
     const radarDone = new Set();
     function radarDialog() {
@@ -5861,16 +5882,16 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         return d;
     }
     const radarToPlan = () => { radarDialog().close(); window.FirewallaDashboard?.showPage?.(F.target("radios", { at: "rr-plan" })); };
-    // Stop Using DFS Channels, Show Me How (safe order: channels first, DFS last).
+    // Stop Using DFS Channels, Show Me How. The router's own DFS switch stays
+    // as it is: it only governs Automatic channels (D-1403).
     function radarStopSteps(data) {
         const aps = Object.values(data.access_points || {});
-        const onDfs = aps.filter(a => { const c = Number(a.radios_live?.["5g"]?.channel); return c >= 52 && c <= 144; });
-        const autos = aps.filter(a => a.radio_config?.["5g"]?.channel_auto);
+        const hand = aps.filter(a => !a.radio_config?.["5g"]?.channel_auto);
+        const onDfs = hand.filter(a => radioDfs(Number(a.radios_live?.["5g"]?.channel)));
         return `<ol class="small">
             <li>In the Firewalla app, Network › Wi-Fi › Wi-Fi Settings (top right): <em>Optimize Wi-Fi Experience</em> off, and don't press Optimize later: it picks every AP's channel again.</li>
-            <li>First, each AP's 5 GHz channel and width as Wi-Fi Radios › Recommendations › 5 GHz shows them now (the plan without DFS channels): Network › Topology › the AP › 5 GHz › Channels.${onDfs.length ? ` On a DFS channel now: ${onDfs.map(a => `${F.esc(a.name)} (channel ${a.radios_live["5g"].channel})`).join(", ")}.` : " No AP is on a DFS channel now."}${autos.length ? ` On Automatic now, give a fixed channel too: ${autos.map(a => F.esc(a.name)).join(", ")}.` : ""}</li>
-            <li>Then turn DFS off. MSP: pick the router › Networks › Wi-Fi › Wi-Fi Settings › <em>5 GHz DFS Channels</em> off. App: Network › Wi-Fi › Wi-Fi Settings (top right) › <em>5 GHz DFS Channels</em> off.</li>
-            <li>A reminder comes once a day until no AP is on a DFS channel and the router reads DFS off.</li></ol>`;
+            <li>Set each AP's 5 GHz channel and width as Wi-Fi Radios › Recommendations › 5 GHz shows them now: Network › Topology › the AP › 5 GHz › Channels.${onDfs.length ? ` On a DFS channel now: ${onDfs.map(a => `${F.esc(a.name)} (channel ${a.radios_live["5g"].channel})`).join(", ")}.` : " No hand-set AP is on a DFS channel now."}</li>
+            <li>A reminder comes once a day while a hand-set AP is still on a DFS channel. An AP on Automatic is left to Firewalla.</li></ol>`;
     }
     views.radarPrompt = data => {
         const rd = data?.equipment_health?.radar;
@@ -5881,7 +5902,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         if (p && !radarDone.has(p.event_at)) {
             const hits = p.hits.map(h => `<li>${F.esc(h.name)} left channel ${F.esc(String(h.from ?? "?"))}${h.radar_chan ? ` (radar on channel ${F.esc(String(h.radar_chan))}${h.radar_freq ? `, ${F.esc(String(h.radar_freq))} MHz` : ""})` : h.sure ? "" : " (worked out: it left its set channel on its own)"} for channel ${F.esc(String(h.to ?? "?"))}, ${F.dateTime(h.at)}</li>`).join("");
             const rec = RADAR_BUTTONS.find(x => x[0] === p.advice) || RADAR_BUTTONS[0];
-            dlg.innerHTML = `<h3>Radar on 5 GHz: ${F.esc(p.blocks.map(radarBlockWords).join(", "))}</h3><div class="radar-pop">
+            // An Automatic channel (D-1403): Firewalla's to handle, so OK only.
+            dlg.innerHTML = p.info ? `<h3>Radar on 5 GHz: ${F.esc(p.blocks.map(radarBlockWords).join(", "))}</h3><div class="radar-pop">
+                <ul class="small">${hits}</ul>
+                <div class="small">The 5 GHz channel here is <strong>Automatic</strong>, so Firewalla picks the channel and handles radar itself; the dashboard plans nothing for it. To change that, use the Firewalla app or MSP: set the AP's 5 GHz channel by hand, or turn <em>5 GHz DFS Channels</em> off in Wi-Fi Settings so Automatic channels stay off DFS.</div>
+                <div class="q-ask-row"><button type="button" class="btn primary" data-radar="noted">OK</button></div>
+                <div class="small bad" data-radar-msg></div></div>`
+                : `<h3>Radar on 5 GHz: ${F.esc(p.blocks.map(radarBlockWords).join(", "))}</h3><div class="radar-pop">
                 <ul class="small">${hits}</ul>
                 <div class="small">Radar hits in the last 30 days: <strong>${p.count_30d}</strong>${p.waiting > 1 ? ` · ${p.waiting} waiting for an answer, oldest first` : ""}.</div>
                 <div class="small rr-basis"><strong>Recommended: ${F.esc(rec[1])}</strong>: ${F.esc(p.why)}.</div>
@@ -5911,10 +5938,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         }
         const m = rd.reminder, today = `reminded:${new Date().toDateString()}`;
         if (!m || radarDone.has(today)) return;
-        const avoidedNames = new Set((m.on_avoided || []).map(x => x.name));
-        const lines = [...(m.on_avoided || []).map(x => `${F.esc(x.name)} is on channel ${F.esc(String(x.channel))}, in ${radarBlockWords(x.block)}, which you chose to avoid`),
-            ...(m.on_dfs || []).filter(x => !avoidedNames.has(x.name)).map(x => `${F.esc(x.name)} is on DFS channel ${F.esc(String(x.channel))}`),
-            ...(m.stop && m.dfs_on ? ["5 GHz DFS Channels is still on in the Firewalla app: turn it off once no AP is on a DFS channel"] : [])];
+        const lines = (m.aps || []).map(x => x.why === "off" ? `${F.esc(x.name)} is on DFS channel ${F.esc(String(x.channel))}, and Use DFS Channels is off`
+            : `${F.esc(x.name)} is on channel ${F.esc(String(x.channel))}, a DFS channel you don't allow`);
+        if (!lines.length) return;
         dlg.innerHTML = `<h3>Reminder: Access Point Channels to Change</h3><div class="radar-pop"><ul class="small">${lines.map(l => `<li>${l}</li>`).join("")}</ul>
             <div class="small muted">Set each one's 5 GHz channel by hand as Wi-Fi Radios › Recommendations shows (the dashboard never changes the router). This comes once a day and stops by itself when nothing is left.</div>
             <div class="q-ask-row"><button type="button" class="btn primary" data-radar-go>Open Wi-Fi Radios</button><button type="button" class="btn" data-radar-close>Remind Me Tomorrow</button></div></div>`;
@@ -5923,12 +5949,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         dlg.querySelector("[data-radar-close]").addEventListener("click", () => { seen(); dlg.close(); });
         dlg.showModal();
     };
-    // 5 GHz DFS, for every AP (D-996): Firewalla's house-wide setting.
+    // The router's 5 GHz DFS switch (D-1402, D-1403): Automatic channels only, a fact.
     function apDfsLine(data) {
         const on = data.wifi_settings?.dfs_on;
-        if (on == null) return `<span class="muted">5 GHz DFS: not read yet.</span>`;
-        return on ? `5 GHz DFS: <span class="good">On</span> <span class="muted">· every AP may use channels 52-144 (it listens for radar first, and moves off when it hears some)</span>`
-            : `5 GHz DFS: <span class="warn">Off</span> <span class="muted">· APs saved on channels 52-144 can't use them and move to others</span>`;
+        if (on == null) return `<span class="muted">Automatic channels may use DFS: not read yet.</span>`;
+        return `Automatic channels may use DFS: <strong>${on ? "On" : "Off"}</strong> <span class="muted">· the router's 5 GHz DFS Channels switch; channels set by hand follow Use DFS Channels in Wi-Fi Radios › Recommendations</span>`;
     }
     // Each AP's live radios: [{id, name, band, channel, width, power, air}].
     function radioList(data) {
@@ -5973,7 +5998,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const weight = (a, b) => { const p = pairs[[a, b].sort().join("|")] || {}; return p.weight ?? p.roams ?? 0; };
         return { pairs, weight };
     }
-    const RADIO_PLAN_RADAR = 1e7;   // what an AP on a block you chose to avoid costs: more than any overlap (D-1396)
+    const RADIO_PLAN_NODES = 3e6;   // placings tried per pass at most (20 MHz on 5 GHz has 24 blocks: the best found by then stands)
     const RADIO_PLAN_NEAR = 0.05;   // a plan within this share of the least overlap is as good: the measurements aren't finer (D-1392)
     // The recommended plan for one band (owner, 23 Nov 2026): every way of
     // placing the APs on the plan's blocks is tried (7 APs: at most 6^7) and
@@ -5985,12 +6010,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // neighbouring AP's channel, so none of their own holds; left out of the
     // placing, each told to set Wired Only first.
     // nearby: (air) -> the strongest neighbour network a site walk heard there (D-1283).
-    // radar: (AP, air) -> that air is in a block you chose to avoid (D-1396,
-    // replacing D-1393's per-AP rule): no AP is placed there, nor stays there.
+    // DFS blocks you don't allow aren't among the plan's blocks (D-1403), so
+    // no AP is placed there and one on such a block is moved.
     // fixed: a radio whose channel is Automatic in the Firewalla app (owner,
     // 6 Dec 2026, D-1394): Firewalla picks its channel, so it is never moved
     // or advised; the others are placed around the air it uses now.
-    function radioPlan(band, radios, weight, plan = RADIO_PLAN[band], follows = new Set(), nearby = null, radar = null) {
+    function radioPlan(band, radios, weight, plan = RADIO_PLAN[band], follows = new Set(), nearby = null) {
         const away = band === "6g" ? radios.filter(r => r.band === band && follows.has(r.id)) : [];
         const all = radios.filter(r => r.band === band && !away.includes(r));
         const fixed = all.filter(r => r.autoCh), mine = all.filter(r => !r.autoCh);
@@ -6023,7 +6048,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const airs = plan.options.map(ch => radioAir(band, ch, plan.width));
         const beside = (x, y) => band !== "2g" && x !== y && airs[x] && airs[y] && Math.min(Math.abs(airs[x][1] - airs[y][0]), Math.abs(airs[y][1] - airs[x][0])) <= 5;
         const busyCost = b => Math.round(Math.max((chBusy[b] ?? 0) / 100, nbrShare(b)) * typical);
-        const hit = mine.map(r => airs.map(a => !!(radar && a && radar(r.id, a))));
         // What each block costs from the Automatic radios where they are now
         // (D-1394): sharing their air in full, beside it a quarter.
         const near = (x, y) => band !== "2g" && Math.min(Math.abs(x[1] - y[0]), Math.abs(y[1] - x[0])) <= 5;
@@ -6032,16 +6056,17 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         // can be, then the fewest moves that come within RADIO_PLAN_NEAR of
         // it (five moves were proposed where one gave nine tenths of the
         // gain and two all but 2 points in 3,339).
-        let best = null, bestCost = [Infinity, Infinity], limit = Infinity;
+        let best = null, bestCost = [Infinity, Infinity], limit = Infinity, nodes = 0;
         const pick = new Array(mine.length);
         const walk = (i, overlap, moves) => {
+            if (++nodes > RADIO_PLAN_NODES) return;
             if (limit === Infinity ? overlap > bestCost[0] || (overlap === bestCost[0] && moves >= bestCost[1])
                 : overlap > limit || moves > bestCost[1] || (moves === bestCost[1] && overlap >= bestCost[0])) return;
             if (i === mine.length) { best = pick.slice(); bestCost = [overlap, moves]; return; }
             // Its own block first, so ties keep it where it is.
             const order = [cur[i], ...[...Array(k).keys()].filter(b => b !== cur[i])].filter(b => b >= 0);
             for (const b of order) {
-                let add = busyCost(b) + fixCost[i][b] + (hit[i][b] ? RADIO_PLAN_RADAR : 0);
+                let add = busyCost(b) + fixCost[i][b];
                 for (let j = 0; j < i; j++) add += pick[j] === b ? w[i][j] : beside(pick[j], b) ? Math.round(w[i][j] / 4) : 0;
                 pick[i] = b;
                 walk(i + 1, overlap + add, moves + (b === cur[i] ? 0 : 1));
@@ -6049,6 +6074,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         };
         walk(0, 0, 0);
         limit = Math.floor(bestCost[0] * (1 + RADIO_PLAN_NEAR));
+        nodes = 0;
         walk(0, 0, 0);
         const placed = Object.fromEntries(mine.map((r, i) => [r.id, plan.options[best[i]]]));
         return mine.map(r => {
@@ -6397,6 +6423,14 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 if ((r.replaced || []).length) say(`Replaced the older walk on that floor (${r.replaced.join(", ")}).`);
                 return r;
             }
+            // The plan settings (D-1403): Use DFS Channels, a DFS block allowed or not, the Planned Channel Width.
+            if (action === "wp-dfs" || action === "wp-block" || action === "wp-width") {
+                const [key, v] = String(value).split("|");
+                const r = await post("/api/wifi-plan", action === "wp-dfs" ? { dfs_use: value === "1" }
+                    : action === "wp-block" ? { channels: key.split(",").map(Number), allowed: v === "1" } : { band: key, width: Number(v) });
+                if (!r?.ok) { say(r?.error || "Not saved: the dashboard's server needs a restart for this."); return null; }
+                return r;
+            }
             if (action === "sw-delete") {
                 if (!window.confirm("Delete this site walk? Its readings can't be brought back; you can add the CSV again.")) return null;
                 const r = await post("/api/site-walk/delete", { id: Number(value) });
@@ -6412,15 +6446,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Neighbours table is gone, D-1010).
             const { pairs, weight } = radioNeighbours(data);
             const names = Object.fromEntries(Object.entries(data.access_points || {}).map(([id, a]) => [id, a.name]));
-            // DFS on or off decides the 5 GHz plan; the other is shown as the
-            // alternative (D-997). Not read yet: on, as the owner accepted (D-888).
-            const dfsOn = data.wifi_settings?.dfs_on !== false;
-            // Radar choices (D-1396): after Stop Using DFS Channels the DFS-off
-            // plan is the one to follow while the router still has DFS on.
-            const rd = data.equipment_health?.radar || {};
-            const noDfs = !dfsOn || !!rd.stop;
+            // The owner's plan settings (D-1403) decide each band's blocks; the
+            // radar choices (D-1396) are part of the same state.
+            const rd = data.equipment_health?.radar || {}, wp = radioWifiPlan(data);
             const follows = new Set(Object.entries(data.access_points || {}).filter(([, a]) => a.backhaul_mode === "automatic").map(([id]) => id));
-            const planDefs = { "2g": RADIO_PLAN["2g"], "5g": noDfs ? RADIO_PLAN_5G_NO_DFS : RADIO_PLAN["5g"], "6g": RADIO_PLAN["6g"] };
+            const planDefs = radioPlanDefs(wp, b => radios.filter(r => r.band === b).length);
             const nearby = b => b === "6g" ? null : air => radioNeighbourOn(data, b, air);
             // Site walks (D-1291, D-1292): where the walks measured a pair,
             // what sharing a block costs is how often they were under 20 dB
@@ -6437,12 +6467,18 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return (x, y) => { const ap = radioApart(data, b, x, y);
                     return ap ? 10 * ap.share : walked && most > 0 ? 10 * weight(x, y) / most : weight(x, y); };
             };
-            // Radar (owner, 5 Dec 2026, D-1396; it replaces D-1393's per-AP 7-day
-            // rule): a hit blocks nothing by itself; a block you chose to avoid
-            // is closed to every AP until you release it.
-            const avoided = radarAvoidedAirs(rd);
-            const radarOn = b => b !== "5g" || !avoided.length ? null : (id, air) => avoided.some(a => radioOverlap(a, air));
-            const plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weightOn(b), planDefs[b], follows, nearby(b), radarOn(b))]));
+            let plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weightOn(b), planDefs[b], follows, nearby(b))]));
+            // A hand-set AP on a DFS channel that isn't allowed (D-1403) is
+            // moved whatever else holds the band.
+            const offPlan = p => p.band === "5g" && !p.auto && radio5gChannels(p.channel, Number(p.width)).some(c => radioDfs(c) && (!wp.dfsUse || wp.closed.has(c)));
+            // One width per band first (owner, 6 Dec 2026, D-1403): until
+            // every AP on 2.4 or 5 GHz is at the Planned Channel Width (an
+            // Automatic channel too: its width can be set), only widths are
+            // proposed, no channel or power. 6 GHz is always 320 MHz.
+            const widthFirst = Object.fromEntries(["2g", "5g"].map(b => [b, plans[b].some(p => Number(p.width) !== planDefs[b].width)]));
+            ["2g", "5g"].forEach(b => { if (!widthFirst[b]) return;
+                plans[b] = plans[b].map(p => offPlan(p) ? { ...p, widthFirst: true }
+                    : { ...p, to: p.channel, keep: Number(p.width) === planDefs[b].width, widthOnly: Number(p.width) !== planDefs[b].width, widthFirst: true, sharing: [] }); });
             // A lightly used band (owner, 5 Dec 2026, D-1282; D-1295: busy
             // alone, whatever the client count): every AP under 10% busy, so
             // sharing a channel costs nothing that matters and no channel
@@ -6453,13 +6489,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const mine = radios.filter(r => r.band === b);
                 // (An AP with no busy reading is not "under 10%": 5 Dec 2026, it counted as 0.)
                 return mine.length && mine.every(r => r.busy != null && Number(r.busy) < 10) ? macs.size : null; };
-            // An AP on a block you chose to avoid (D-1396) still moves, held or not.
-            const onAvoided = p => p.band === "5g" && !p.auto && avoided.some(a => radioOverlap(a, p.air));
-            ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null) return;
-                plans[b] = plans[b].map(p => p.follows || onAvoided(p) ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
+            ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null || widthFirst[b]) return;
+                plans[b] = plans[b].map(p => p.follows || offPlan(p) ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
-            const alt5Def = noDfs ? RADIO_PLAN["5g"] : RADIO_PLAN_5G_NO_DFS;
-            const alt5 = radioPlan("5g", radios, weightOn("5g"), alt5Def, new Set(), nearby("5g"), radarOn("5g"));
             // Channel changes: each AP's Radio History summary (only bands that changed).
             const rh = data.equipment_health?.radio_history || {};
             const changes = Object.entries(rh).flatMap(([id, h]) => (h.bands || []).filter(b => /channel change/.test(b.lines[0] || "") && !/^0 channel/.test(b.lines[0]))
@@ -6487,14 +6519,16 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // are the Proposed cells' hover tip.
             const recRows = (b, list = plans[b]) => list.map(p => {
                 const pw = radioPower(data, p);
-                const why = p.follows ? "Backhaul Mode is Automatic: it follows a neighbouring AP's 6 GHz channel, so no channel of its own holds"
+                const off = offPlan(p) ? `Channel ${p.channel} is a DFS channel ${wp.dfsUse ? "you don't allow" : "and Use DFS Channels is off"}, so it moves. ` : "";
+                const why = off + (p.follows ? "Backhaul Mode is Automatic: it follows a neighbouring AP's 6 GHz channel, so no channel of its own holds"
+                    : p.widthFirst && !off ? `Set every AP on this band to the Planned Channel Width (${p.toWidth} MHz) first: channel and power advice follows once they all match${p.auto ? "; this AP's channel is Automatic, its width can still be set" : ""}`
                     : p.auto ? `Channel is Automatic in the Firewalla app: Firewalla picks it, so none is proposed; the other APs are planned around channel ${p.channel}${p.sharing.length ? `, which shares air with ${p.sharing.join(", ")}` : ""}${p.widthOnly ? `. Its width can still be set: ${p.toWidth} MHz` : ""}${p.idle != null ? `. Held: every AP on this band is under 10% busy` : ""}`
                     : p.idle != null ? `Held: every AP on this band is under 10% busy (${p.idle} client${p.idle === 1 ? "" : "s"} in 24 hours), so sharing a channel costs nothing that matters and moving would drop clients for no gain; the plan comes back once any AP passes 10%`
                     : p.keep ? (p.sharing.length ? `Shares with ${p.sharing.join(", ")} in the plan` : "Already on its own block")
-                    : (p.sharing.length ? `Shares its block with ${p.sharing.join(", ")}${Object.keys(pairs).length ? " (they hear each other least)" : " (no roaming data yet to choose who shares)"}` : "A block of its own");
+                    : (p.sharing.length ? `Shares its block with ${p.sharing.join(", ")}${Object.keys(pairs).length ? " (they hear each other least)" : " (no roaming data yet to choose who shares)"}` : "A block of its own"));
                 const busyNote = b === "2g" && p.chBusy != null && !p.follows ? ` Channel ${p.keep || p.widthOnly ? p.channel : p.to} is about ${Math.round(p.chBusy)}% busy where your APs on it now measure it.` : "";
                 const nbrNote = p.nbr && !p.follows ? ` Strongest neighbour network on that channel on your site walks: ${p.nbr.network || "a hidden one"}, typically ${String(Math.round(p.nbr.median)).replace("-", "−")} dBm (${String(Math.round(p.nbr.strongest)).replace("-", "−")} at its strongest).` : "";
-                const tip = F.esc(`${why}.${busyNote}${nbrNote} Power: ${pw.text}.`);
+                const tip = F.esc(`${why}.${busyNote}${nbrNote}${p.widthFirst ? "" : ` Power: ${pw.text}.`}`);
                 const same = `<span class="muted">—</span>`;
                 // Automatic (owner, 6 Dec 2026, D-1395): "(A)" after a current
                 // value that is Automatic, N/A in its Proposed cells; the width is
@@ -6504,7 +6538,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const wd = !p.follows && !p.keep && Number(p.width) !== Number(p.toWidth) ? `<strong>${F.esc(String(p.toWidth))} MHz</strong>` : same;
                 // Power (D-1005): the setting to enter, Settling for 24 h after a
                 // change, Pending without a day of data.
-                const pr = pw.act === "down" || pw.act === "up" ? `<strong>${pw.target}</strong>` : pw.act === "auto" ? auto : pw.act === "settling" ? `<span class="muted">Settling</span>`
+                const pr = pw.act === "auto" ? auto : p.widthFirst ? same : pw.act === "down" || pw.act === "up" ? `<strong>${pw.target}</strong>` : pw.act === "settling" ? `<span class="muted">Settling</span>`
                     : pw.act === "pending" ? `<span class="muted">Pending</span>` : pw.act === "placement" ? `<span class="warn">Placement</span>` : same;
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td>
                     <td class="num rr-g1">${F.esc(String(p.channel))}${a(p.autoCh)}</td><td class="num">${F.esc(String(p.width))} MHz</td><td class="num rr-gz">${F.esc(String(p.power ?? "--"))}${a(p.autoPw)}</td>
@@ -6513,21 +6547,27 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const sixNote = (() => { const six = Object.values(data.wifi_stations || {}).filter(st => st.band === "6g");
                 const idle = radios.filter(r => r.band === "6g" && !six.some(st => st.ap_id === r.id)).map(r => r.name);
                 return ` Only ${six.length} client${six.length === 1 ? "" : "s"} use${six.length === 1 ? "s" : ""} 6 GHz now${idle.length ? `; none on ${F.esc(idle.join(", "))}, where 6 GHz adds overlap for no one` : ""}.`; })();
-            // 5 GHz: DFS on or off and the radar choices (D-997, D-1396). The
-            // page follows the router's DFS setting and never advises against it;
-            // radar hits ask you in a pop-up, and your choice steers the plan.
-            // Kept short (owner, 6 Dec 2026, D-1399); the details are on the block chips under the Channel Map.
-            const blocks30 = Object.entries(rd.blocks || {});
-            const radarLine = blocks30.length ? ` Radar in 30 days: ${blocks30.map(([b, x]) => `${b}-${Number(b) + 12} ${x.count}×`).join(", ")}.` : " No radar in 30 days.";
-            const avoidLine = (rd.avoided || []).length ? ` Avoided: ${rd.avoided.flatMap(x => x.blocks).map(b => `${b}-${b + 12}`).join(", ")} (${F.go("release", F.target("decided", { show: "radar" }))}).` : "";
-            const dfsVerdict = !dfsOn ? `<div class="small rr-basis"><strong>DFS is off</strong>: channels 36-48 and 149-161 only.</div>`
-                : rd.stop ? `<div class="small rr-basis warn"><strong>You chose Stop Using DFS Channels</strong>: set the channels below, then turn DFS off (Show Me How). DFS is still on.</div>`
-                : `<div class="small rr-basis"><strong>DFS is on.</strong>${radarLine}${avoidLine}</div>`;
+            // The plan settings (owner, 6 Dec 2026, D-1403), kept short: the
+            // Planned Channel Width (5 and 2.4 GHz); on 5 GHz, Use DFS Channels
+            // and a tick per DFS block at that width, with its radar hits; the
+            // router's own switch as a fact.
+            const widthPick = b => `<label class="rr-set"><strong>Planned Channel Width</strong> <select data-view-action="wp-width" data-value="${b}" aria-label="Planned Channel Width, ${F.esc(F.band(b))}">
+                ${RADIO_PLAN_WIDTHS[b].map(w => `<option value="${w}"${w === planDefs[b].width ? " selected" : ""}>${w} MHz</option>`).join("")}</select></label>`;
+            const block80 = s => RADAR_BLOCKS.filter(x => x <= s).pop(), hits30 = s => (rd.blocks || {})[String(block80(s))]?.count || 0;
+            const w5 = planDefs["5g"].width;
+            const blockTicks = RADIO_5G_STARTS[w5].filter(radioDfs).map(s => { const chans = radioBlockChannels(s, w5), on = !chans.some(c => wp.closed.has(c)), n = hits30(s);
+                return `<label class="rr-set-tick" data-tip="${F.esc(`${on ? "Allowed: the plan may put an AP here" : "Not allowed: no AP is planned here, and one on it is moved"}. Radar on channels ${block80(s)}-${block80(s) + 12} in 30 days: ${n || "none"}`)}">
+                    <input type="checkbox" data-view-action="wp-block" data-value="${chans.join(",")}|${on ? 0 : 1}"${on ? " checked" : ""}> ${w5 === 20 ? s : `${s}-${chans[chans.length - 1]}`}${n ? ` <span class="warn">radar ${n}×</span>` : ""}</label>`; }).join("");
+            const routerDfs = data.wifi_settings?.dfs_on;
+            const dfsSet = `<div class="rr-set-row"><button type="button" class="hw-switch${wp.dfsUse ? " on" : ""}" data-view-action="wp-dfs" data-value="${wp.dfsUse ? 0 : 1}" data-tip="For the APs whose 5 GHz channel you set by hand: whether the plan may use DFS channels (52-144)"><span class="knob"></span> Use DFS Channels</button>
+                ${wp.dfsUse ? `<span class="rr-set-ticks"><span class="muted">Allowed:</span>${blockTicks}</span>` : `<span class="muted">channels 36-48 and 149-161 only</span>`}</div>
+                ${routerDfs == null ? "" : `<div class="small muted">Automatic channels may use DFS: ${routerDfs ? "On" : "Off"} (router setting).${wp.dfsUse && !routerDfs ? ` <span class="warn">With it off, Firewalla may move a hand-set AP off its DFS channel (seen 6 Dec 2026).</span>` : ""}</div>`}`;
+            const planSet = b => b === "6g" ? "" : `<div class="rr-set-row">${widthPick(b)}${widthFirst[b] ? `<span class="warn">Set every AP to ${planDefs[b].width} MHz first: channel and power advice follows.</span>` : b === "2g" && planDefs[b].width === 40 ? `<span class="warn">40 MHz on 2.4 GHz overlaps almost everything: 20 MHz is the usual choice.</span>` : ""}</div>${b === "5g" ? dfsSet : ""}`;
             const recTable = (b, list) => `<div class="st-full"><table class="cl-table tf-table rr-rec"><colgroup>${"<col>".repeat(7)}</colgroup><thead><tr class="th-group"><th></th><th colspan="3" class="rr-g1 rr-gz">Current</th><th colspan="3" class="rr-g1 rr-gz rr-prop">Proposed</th></tr>
                 <tr><th>Access Point</th><th class="num rr-g1" data-export="Current Channel">Channel</th><th class="num" data-export="Current Width">Width</th><th class="num rr-gz" data-export="Current Power">Power</th>
                 <th class="num rr-g1 rr-prop" data-export="Proposed Channel">Channel</th><th class="num rr-prop" data-export="Proposed Width">Width</th><th class="num rr-gz rr-prop" data-export="Proposed Power">Power</th></tr></thead><tbody>${recRows(b, list)}</tbody></table></div>`;
             // A radio to change: a new channel or width, Wired Only first, or a lower power (D-1001, D-1003).
-            const toDo = p => !p.keep || ["down", "up"].includes(radioPower(data, p).act);
+            const toDo = p => !p.keep || (!p.widthFirst && ["down", "up"].includes(radioPower(data, p).act));
             // Edge Clients (owner, 5 Dec 2026, D-1279): each radio's clients
             // the power advice rests on: the ones it hears weakly or sends to
             // slowly, and its weakest two, from the last 24 hours.
@@ -6627,12 +6667,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         : `<div class="small muted">Collecting: each roam between two APs on this band adds a row.</div>`}</details>`; };
             const bandBlock = b => { const n = plans[b].filter(toDo).length;
                 return `<div class="rr-band-block"><h3 class="rr-band-title">${F.band(b)} <span class="small ${n ? "warn" : "muted"}">· ${n ? `${n} to change` : "nothing to change"}</span></h3>
-                    ${b === "5g" ? dfsVerdict : ""}
+                    ${planSet(b)}
                     <div class="small muted">${F.esc(planDefs[b].note)}.${b === "6g" ? sixNote : ""}</div>
                     ${recTable(b)}
                     ${edgeBox(b)}
                     ${pairBox(b)}
-                    ${b === "5g" ? `<details class="rr-alt"><summary class="small"><strong>${noDfs ? "With" : "Without"} DFS Channels</strong> <span class="muted">· ${F.esc(alt5Def.note)}</span></summary>${recTable("5g", alt5)}</details>` : ""}</div>`; };
+                    </div>`; };
             const toChange = ["6g", "5g", "2g"].reduce((t, b) => t + plans[b].filter(toDo).length, 0);
             return `<div class="status-view network-view radios-view">
                 ${rrGauges(data, changes.reduce((t, c) => t + c.n, 0))}

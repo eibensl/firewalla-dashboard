@@ -2612,6 +2612,10 @@ span.ct-planned { color: var(--warn-text); }
 /* Radar pop-up and the 5 GHz block states (D-1396) */
 .radar-dialog { max-width: 680px; }
 .radar-pop ul, .radar-pop ol { margin: 0 0 8px; padding-left: 20px; }
+/* The plan settings above a band's table (D-1403): Planned Channel Width, Use DFS Channels and its block ticks */
+.rr-set-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 4px 0; }
+.rr-set-ticks { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }
+.rr-set-tick { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
 .rr-radar-blocks { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0 2px; }
 .gear-pic { display: inline-flex; align-items: center; gap: 8px; }
 .as-art-grid { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: flex-end; }

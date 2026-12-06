@@ -107,12 +107,17 @@ def wifi_status_worker():
             config_data = config_response.json()
 
             configured_assets = config_data.get("assets") or {}
-            # House-wide Wi-Fi settings (D-996): 5 GHz DFS is on unless
-            # Firewalla's autoDisableDfsChannels is true (found 24 Nov 2026).
+            # House-wide Wi-Fi settings. 5 GHz DFS (owner's flip in MSP, 6 Dec 2026,
+            # D-1402): useDfsChannels, sent only once the switch has been turned off
+            # (absent = on). autoDisableDfsChannels (read as the switch from D-996,
+            # by its name, never flipped) stayed false through the flip: it is not
+            # the switch. The switch governs Automatic channels; raw keeps every
+            # house-wide on/off as sent, for the next field to identify.
             global_wifi = config_data.get("globalSysConfig") or {}
-            if "autoDisableDfsChannels" in global_wifi:
-                state["wifi_settings"] = {"dfs_on": not global_wifi.get("autoDisableDfsChannels"),
-                                          "auto_steer": global_wifi.get("autoSteer"), "read_at": time.time()}
+            if global_wifi:
+                state["wifi_settings"] = {"dfs_on": global_wifi.get("useDfsChannels") is not False,
+                                          "auto_steer": global_wifi.get("autoSteer"), "read_at": time.time(),
+                                          "raw": {k: v for k, v in global_wifi.items() if isinstance(v, (bool, int, float, str))}}
             # Each Wi-Fi network's name by its id (to-do item 20, D-1150), so a
             # group tied to one can say which; the name only, never its password.
             if isinstance(config_data.get("profile"), dict):
@@ -2467,7 +2472,7 @@ def eh_short(ch):
     if k == "backhaul":
         return ["Backhaul Mode: Wired Only" if ok else "Backhaul Mode: Automatic (set Wired Only)"]
     if k == "dfs":
-        return ["5 GHz DFS: on" if ok else "5 GHz DFS: off (APs saved on channels 52-144 move)"]
+        return [f"Automatic channels may use DFS: {v}"]
     return []
 
 
@@ -2611,14 +2616,63 @@ def eh_radar_read(c, now):
 # APs) asks the owner once, on any page: Continue DFS Channels, Avoid This
 # Block or Stop Using DFS Channels. The answer is kept here (all browsers),
 # listed on Decisions & Silences and undone there. A hit blocks nothing by
-# itself; Avoid closes the 80 MHz block to every AP until released; Stop is
-# an intention (the dashboard never changes the router), followed by the
-# DFS-off plan. While an AP is still on an avoided block, or on any DFS
-# channel after Stop (or DFS is still on), a reminder comes once a day.
+# itself.
+# The owner's plan settings (6 Dec 2026, D-1403) are one state with those
+# answers: Use DFS Channels (for the APs whose 5 GHz channel is set by hand),
+# the DFS channels not allowed, and the Planned Channel Width of 5 and
+# 2.4 GHz. Avoid This Block closes that block's channels (opening them again
+# releases it); Stop Using DFS Channels turns Use DFS Channels off. The
+# router's own DFS switch only says whether Automatic channels may use DFS:
+# it is shown as a fact and steers nothing here. Radar on an AP whose channel
+# is Automatic is Firewalla's to handle: an information pop-up with OK.
+# While a hand-set AP is on a channel that isn't allowed, a reminder comes
+# once a day. The dashboard never changes the router.
 EH_RADAR_EVENT_GAP = 600       # hits this close together are one event
 EH_RADAR_DAYS = 30             # the counts the popup and its advice go by
 EH_DFS_BLOCKS = (52, 100, 116, 132)   # the radar-watched 80 MHz blocks: 52-64, 100-112, 116-128, 132-144
-EH_RADAR_CHOICES = {"continue": "Continue DFS Channels", "avoid": "Avoid This Block", "stop": "Stop Using DFS Channels"}
+EH_DFS_20 = tuple(b + 4 * i for b in EH_DFS_BLOCKS for i in range(4))   # each radar-watched 20 MHz channel
+EH_RADAR_CHOICES = {"continue": "Continue DFS Channels", "avoid": "Avoid This Block", "stop": "Stop Using DFS Channels",
+                    "noted": "OK (Automatic Channel)"}
+EH_5G_STARTS = {160: (36, 100, 149), 80: (36, 52, 100, 116, 132, 149), 40: (36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157)}
+EH_PLAN_WIDTHS = {"5g": (80, 40, 20), "2g": (20, 40)}   # the Planned Channel Width choices, the first the default
+
+
+def eh_5g_channels(channel, width):
+    """The 20 MHz channels a 5 GHz radio covers at its width."""
+    n, w = safe_number(channel), int(safe_number(width) or 20)
+    if n is None:
+        return []
+    start = max((s for s in EH_5G_STARTS.get(w, ()) if s <= n), default=None)
+    return [int(n)] if start is None else [start + 4 * i for i in range(w // 20)]
+
+
+def eh_wifi_plan(c):
+    """The owner's plan settings as kept: dfs_use (None = never set), the
+    DFS channels not allowed, each band's Planned Channel Width."""
+    p = eh_meta(c, "wifi_plan") or {}
+    return {"dfs_use": p.get("dfs_use"), "closed": sorted(set(p.get("closed") or [])),
+            "width": {b: (p.get("width") or {}).get(b) or w[0] for b, w in EH_PLAN_WIDTHS.items()}}
+
+
+def eh_manual_5g():
+    """{AP: its saved 5 GHz channel} for the APs whose 5 GHz channel is set by
+    hand, and whether any AP's settings were read at all."""
+    manual, read = {}, False
+    for uid, a in (state.get("access_points") or {}).items():
+        cfg = ((a or {}).get("radio_config") or {}).get("5g") or {}
+        if "channel_auto" in cfg:
+            read = True
+            if not cfg["channel_auto"] and cfg.get("channel") not in (None, ""):
+                manual[uid] = safe_number(cfg["channel"])
+    return manual, read
+
+
+def eh_dfs_use(plan, manual, read):
+    """Use DFS Channels: the owner's setting; never set, on only when a
+    hand-set AP is already on a DFS channel (on until the settings are read)."""
+    if plan["dfs_use"] is not None:
+        return bool(plan["dfs_use"])
+    return not read or any(eh_dfs_block(ch) for ch in manual.values())
 
 
 def eh_dfs_block(channel):
@@ -2691,42 +2745,71 @@ def eh_radar_advice(events, event):
 
 def eh_radar_state(c, now):
     """What the pages need: the popup to show (the oldest unanswered event),
-    the daily reminder, the avoided blocks, Stop, and each block's hits."""
+    the daily reminder, the plan settings, and each block's hits."""
     store = eh_radar_choices(c)
+    plan = eh_wifi_plan(c)
+    manual, read = eh_manual_5g()
+    dfs_use = eh_dfs_use(plan, manual, read)
+    closed = set(plan["closed"])
     events = eh_radar_events(eh_radar_hits(c, now - EH_RADAR_DAYS * 86400))
-    dfs_on = (state.get("wifi_settings") or {}).get("dfs_on")
     active = [x for x in store["choices"] if not x.get("ended_at")]
     avoided = [x for x in active if x["kind"] == "avoid"]
     stop = next((x for x in reversed(active) if x["kind"] == "stop"), None)
-    avoided_blocks = sorted({b for x in avoided for b in x.get("blocks") or []})
+    radios_now = eh.get("radios_now") or {}
+    # An event is the owner's to answer when a hand-set AP was hit or sits on
+    # its block; otherwise (Automatic channels only) it is information.
+    def by_hand(e):
+        return any(h["uid"] in manual for h in e["hits"]) or any(
+            eh_dfs_block(ch) in e["blocks"] or eh_dfs_block(((radios_now.get(uid) or {}).get("5g") or {}).get("channel")) in e["blocks"]
+            for uid, ch in manual.items())
     prompt = None
     waiting = [e for e in events if not eh_radar_answered(store, e)]
-    if waiting and dfs_on is not False:
-        e = waiting[0]
-        advice, why = eh_radar_advice(events, e)
+    for e in waiting:
+        info = not by_hand(e)
+        if not info and not dfs_use:
+            continue   # DFS channels aren't used for hand-set APs: nothing to choose
+        advice, why = ("noted", "") if info else eh_radar_advice(events, e)
         prompt = {"event_at": e["at"], "aps": e["aps"], "blocks": e["blocks"], "waiting": len(waiting), "count_30d": len(events),
                   "hits": [{k: h.get(k) for k in ("at", "name", "from", "to", "radar_chan", "radar_freq", "sure")} for h in e["hits"]],
-                  "advice": advice, "why": why}
-    # Where each AP's 5 GHz is now, for the reminder.
-    on_dfs, on_avoided = [], []
-    for uid, r in (eh.get("radios_now") or {}).items():
-        b = eh_dfs_block(((r or {}).get("5g") or {}).get("channel"))
-        if b:
-            on_dfs.append({"name": r.get("name") or uid, "channel": r["5g"]["channel"], "block": b})
-            if b in avoided_blocks:
-                on_avoided.append(on_dfs[-1])
+                  "advice": advice, "why": why, "info": info}
+        break
+    # Hand-set APs on a channel that isn't allowed now, for the reminder.
+    off_plan = []
+    for uid, r in radios_now.items():
+        live = (r or {}).get("5g") or {}
+        mine = [ch for ch in eh_5g_channels(live.get("channel"), live.get("width")) if ch in EH_DFS_20]
+        if uid in manual and mine and (not dfs_use or closed.intersection(mine)):
+            off_plan.append({"name": r.get("name") or uid, "channel": live["channel"], "why": "closed" if dfs_use else "off"})
     reminder = None
-    if (on_avoided or (stop and (on_dfs or dfs_on))) and store.get("reminded") != datetime.fromtimestamp(now).strftime("%Y-%m-%d"):
-        reminder = {"on_avoided": on_avoided, "stop": bool(stop), "on_dfs": on_dfs if stop else [], "dfs_on": dfs_on}
+    if off_plan and store.get("reminded") != datetime.fromtimestamp(now).strftime("%Y-%m-%d"):
+        reminder = {"aps": sorted(off_plan, key=lambda x: natural_key(x["name"]))}
     blocks = {}
     for e in events:
         for b in e["blocks"]:
             x = blocks.setdefault(str(b), {"count": 0, "last": None})
             x["count"] += 1
             x["last"] = {"at": e["at"], "aps": e["aps"]}
-    return {"prompt": prompt, "reminder": reminder, "dfs_on": dfs_on, "blocks": blocks,
+    return {"prompt": prompt, "reminder": reminder, "dfs_on": (state.get("wifi_settings") or {}).get("dfs_on"), "blocks": blocks,
+            "plan": {"dfs_use": dfs_use, "dfs_set": plan["dfs_use"] is not None, "closed": plan["closed"], "width": plan["width"]},
             "avoided": [{"id": x["id"], "blocks": x["blocks"], "at": x["at"], "aps": x.get("aps") or []} for x in avoided],
             "stop": {"id": stop["id"], "at": stop["at"]} if stop else None}
+
+
+def eh_wifi_plan_tidy(c, store, plan, now):
+    """Keeps the radar choices in step with the plan settings and saves both:
+    an Avoid whose block is open again has ended, as has a Stop once Use DFS
+    Channels is on."""
+    closed = set(plan["closed"])
+    for x in store["choices"]:
+        if x.get("ended_at"):
+            continue
+        if x["kind"] == "stop" and plan["dfs_use"] is not False:
+            x["ended_at"] = now
+        if x["kind"] == "avoid" and not any(b + 4 * i in closed for b in x.get("blocks") or [] for i in range(4)):
+            x["ended_at"] = now
+    eh_meta(c, "wifi_plan", plan)
+    eh_meta(c, "radar_choices", store)
+    eh_radar_publish(c, now)
 
 
 def eh_radar_publish(c, now):
@@ -2743,7 +2826,7 @@ def api_radar_choose(payload: dict = Body(default={})):
     choice = fields.choice("choice", tuple(EH_RADAR_CHOICES))
     event_at = safe_number(payload.get("event_at"))
     if not choice or event_at is None:
-        return {"ok": False, "error": "Pick one of the three buttons"}
+        return {"ok": False, "error": "Pick one of the buttons"}
     now = time.time()
     with eh_lock, eh_db() as c:
         events = eh_radar_events(eh_radar_hits(c, now - EH_RADAR_DAYS * 86400))
@@ -2758,8 +2841,14 @@ def api_radar_choose(payload: dict = Body(default={})):
         store["choices"].append({"id": f"radar-{int(now)}", "kind": choice, "at": now, "event_at": event["at"], "blocks": event["blocks"],
                                  "aps": event["aps"], "from": hit.get("from"), "to": hit.get("to"), "radar_chan": hit.get("radar_chan"),
                                  "advice": advice, "count_30d": len(events)})
-        eh_meta(c, "radar_choices", store)
-        eh_radar_publish(c, now)
+        # One state with the plan settings (D-1403): Avoid closes the block's
+        # channels, Stop turns Use DFS Channels off.
+        plan = eh_wifi_plan(c)
+        if choice == "avoid":
+            plan["closed"] = sorted(set(plan["closed"]) | {b + 4 * i for b in event["blocks"] for i in range(4)})
+        if choice == "stop":
+            plan["dfs_use"] = False
+        eh_wifi_plan_tidy(c, store, plan, now)
     return {"ok": True}
 
 
@@ -2774,8 +2863,36 @@ def api_radar_undo(payload: dict = Body(default={})):
         if not x:
             return {"ok": False, "error": "Already undone"}
         x["ended_at"] = now
-        eh_meta(c, "radar_choices", store)
-        eh_radar_publish(c, now)
+        plan = eh_wifi_plan(c)
+        if x["kind"] == "avoid":   # released: its channels are allowed again, unless another Avoid holds them
+            held = {b + 4 * i for o in store["choices"] if o["kind"] == "avoid" and not o.get("ended_at") for b in o.get("blocks") or [] for i in range(4)}
+            plan["closed"] = sorted(ch for ch in plan["closed"] if ch in held or eh_dfs_block(ch) not in (x.get("blocks") or []))
+        if x["kind"] == "stop":
+            plan["dfs_use"] = True
+        eh_wifi_plan_tidy(c, store, plan, now)
+    return {"ok": True}
+
+
+@app.post("/api/wifi-plan")
+def api_wifi_plan(payload: dict = Body(default={})):
+    """The owner's plan settings from Wi-Fi Radios, Recommendations: one of
+    {dfs_use: bool}, {channels: [...], allowed: bool} (DFS channels) or
+    {band, width} (the Planned Channel Width)."""
+    now = time.time()
+    with eh_lock, eh_db() as c:
+        plan, store = eh_wifi_plan(c), eh_radar_choices(c)
+        if isinstance(payload.get("dfs_use"), bool):
+            plan["dfs_use"] = payload["dfs_use"]
+        elif isinstance(payload.get("allowed"), bool) and isinstance(payload.get("channels"), list):
+            channels = {int(n) for n in map(safe_number, payload["channels"]) if n in EH_DFS_20}
+            if not channels:
+                return {"ok": False, "error": "Those aren't DFS channels"}
+            plan["closed"] = sorted(set(plan["closed"]) - channels if payload["allowed"] else set(plan["closed"]) | channels)
+        elif payload.get("band") in EH_PLAN_WIDTHS and safe_number(payload.get("width")) in EH_PLAN_WIDTHS[payload["band"]]:
+            plan["width"][payload["band"]] = int(safe_number(payload["width"]))
+        else:
+            return {"ok": False, "error": "Nothing to change"}
+        eh_wifi_plan_tidy(c, store, plan, now)
     return {"ok": True}
 
 
@@ -2817,8 +2934,10 @@ def radar_digest(now):
     return {"hits_24h": [{"ap": h["name"], "left_channel": h["from"], "went_to": h["to"], "radar_channel": h.get("radar_chan")} for h in hits],
             "owner_choices_24h": [{"choice": EH_RADAR_CHOICES[x["kind"]], "aps": x.get("aps"), "blocks": [eh_block_words(b) for b in x.get("blocks") or []]}
                                   for x in store["choices"] if x["at"] >= now - 86400],
-            "avoided_blocks_now": [eh_block_words(b) for x in st.get("avoided") or [] for b in x["blocks"]],
-            "stop_using_dfs_chosen": bool(st.get("stop")), "router_dfs_on": st.get("dfs_on"),
+            "owner_uses_dfs_channels_for_hand_set_aps": (st.get("plan") or {}).get("dfs_use"),
+            "dfs_channels_the_owner_does_not_allow": (st.get("plan") or {}).get("closed") or [],
+            "hand_set_aps_on_a_channel_not_allowed": [f"{x['name']} (channel {x['channel']})" for x in (st.get("reminder") or {}).get("aps") or []],
+            "router_lets_automatic_channels_use_dfs": st.get("dfs_on"),
             "waiting_for_an_answer": bool(st.get("prompt"))}
 
 
@@ -4200,7 +4319,6 @@ EH_CLEARS = {
     "cpu": "clears when the CPU is less busy", "memory": "clears when more memory is free",
     "storage": "clears when more storage is free", "temperature": "clears when it cools down",
     "backhaul": "clears when its Backhaul Mode is Wired Only again",
-    "dfs": "clears when 5 GHz DFS is on again",
 }
 
 
@@ -4895,11 +5013,12 @@ def eh_router_checks(c, unit, now):
         rec.setdefault("tunnel_down_at", now)
     tunnel_steady = tunnel_ok or now - rec["tunnel_down_at"] < EH_FAIL_HOLD
     note("tunnel", tunnel_steady, "link", lambda was: "up" if was else "down", "up" if tunnel_steady else "down")
-    # 5 GHz DFS for every access point (D-996): off, the APs leave saved DFS
-    # channels (52-144) for others, as they did before 24 Nov 2026.
+    # The router's 5 GHz DFS switch (D-1402, D-1403): whether Automatic
+    # channels may use DFS. A fact, right either way (the owner's own Use DFS
+    # Channels, for hand-set APs, is on Wi-Fi Radios).
     wifi = state.get("wifi_settings") or {}
     if "dfs_on" in wifi:
-        add("dfs", "5 GHz DFS (Access Points)", wifi["dfs_on"], "On" if wifi["dfs_on"] else "Off: APs saved on channels 52-144 move to others")
+        add("dfs", "Automatic Channels May Use DFS", True, "On" if wifi["dfs_on"] else "Off")
     box = state.get("msp_box") or {}
     if box:
         seen = safe_number(box.get("last_seen"))
