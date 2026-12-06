@@ -2621,8 +2621,7 @@ def eh_radar_read(c, now):
 # itself.
 # The owner's plan settings (6 Dec 2026, D-1403) are one state with those
 # answers: Use DFS Channels (for the APs whose 5 GHz channel is set by hand),
-# the DFS channels not allowed, and the Planned Channel Width of 5 and
-# 2.4 GHz. Avoid This Block closes that block's channels (opening them again
+# the DFS channels not allowed, and the Planned Channel Width of 5 GHz. Avoid This Block closes that block's channels (opening them again
 # releases it); Stop Using DFS Channels turns Use DFS Channels off. The
 # router's own DFS switch only says whether Automatic channels may use DFS:
 # it is shown as a fact and steers nothing here. Radar on an AP whose channel
@@ -2636,7 +2635,7 @@ EH_DFS_20 = tuple(b + 4 * i for b in EH_DFS_BLOCKS for i in range(4))   # each r
 EH_RADAR_CHOICES = {"continue": "Continue DFS Channels", "avoid": "Avoid This Block", "stop": "Stop Using DFS Channels",
                     "noted": "OK (Automatic Channel)"}
 EH_5G_STARTS = {160: (36, 100, 149), 80: (36, 52, 100, 116, 132, 149), 40: (36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157)}
-EH_PLAN_WIDTHS = {"5g": (80, 40, 20), "2g": (20, 40)}   # the Planned Channel Width choices, the first the default
+EH_PLAN_WIDTHS = {"5g": (80, 40, 20)}   # the Planned Channel Width choices, the first the default (2.4 and 6 GHz widths are Firewalla's)
 
 
 def eh_5g_channels(channel, width):
