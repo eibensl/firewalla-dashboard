@@ -2624,11 +2624,11 @@ span.ct-planned { color: var(--warn-text); }
 .rr-cov-key { display: inline-flex; align-items: center; gap: 6px; }
 .rr-cov-key i { width: 14px; height: 14px; border-radius: 2px; }
 .rr-cov-floor { margin: 12px 0 4px; font-size: var(--fs-title); }
-.rr-cov-row { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-start; }
-.rr-cov-map { margin: 0; }
+.rr-cov-row { display: flex; flex-wrap: nowrap; gap: 14px 28px; align-items: flex-start; }
+.rr-cov-map { margin: 0; flex: 1 1 0; min-width: 0; }
 .rr-cov-map figcaption { margin-bottom: 4px; font-weight: 600; }
 .rr-cov-ticks { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-bottom: 6px; }
-.rr-cov-map svg { display: block; }
+.rr-cov-map svg { display: block; width: 100%; height: auto; }
 .rr-cov-excellent { fill: var(--cov-excellent); background: var(--cov-excellent); }
 .rr-cov-very_good { fill: var(--cov-very_good); background: var(--cov-very_good); }
 .rr-cov-good { fill: var(--cov-good); background: var(--cov-good); }
@@ -2638,6 +2638,50 @@ span.ct-planned { color: var(--warn-text); }
 .rr-cov-map rect:hover { stroke: #fff; stroke-width: 1.5; }
 .rr-cov-ap { fill: #fff; stroke: #10151c; stroke-width: 1.5; pointer-events: none; }
 .rr-cov-name { fill: #fff; stroke: #10151c; stroke-width: 3; paint-order: stroke; font-size: 12px; font-weight: 700; pointer-events: none; }
+/* Zoomable maps and floor-plan maps (D-1427): marks, names and lines keep their size at any zoom (--z = zoom). */
+.rr-cov-svg { cursor: grab; touch-action: none; user-select: none; }
+.rr-cov-svg:active { cursor: grabbing; }
+.rr-cov-svg rect { vector-effect: non-scaling-stroke; }
+.rr-cov-plan .rr-cov-cells { opacity: 0.55; }
+.rr-cov-plan { background: #fff; }
+.rr-cov-line { stroke: #1f6feb; stroke-width: 3; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; }
+.rr-cov-zoom-btns { font-weight: 400; margin-left: 8px; }
+.rr-scale { margin-top: 2px; white-space: nowrap; }
+.rr-scale input { width: 4.5em; text-align: center; }
+/* Marks (D-1428): drawn at the same size at any zoom; APs by mounting, devices as dots, lining-up points as diamonds. */
+.rr-mk { transform: scale(calc(1 / var(--z, 1))); }
+.rr-mk-ap { fill: #fff; stroke: #10151c; stroke-width: 1.5; }
+.rr-mk-sugg { fill: rgba(255, 255, 255, .5); stroke-dasharray: 3 2; }
+.rr-mk-face { stroke: #10151c; stroke-width: 3; }
+.rr-mk-dev { fill: #1f6feb; stroke: #fff; stroke-width: 1.2; }
+.rr-mk-pt { fill: #a259ff; stroke: #10151c; stroke-width: 1.5; }
+.rr-mk-letter { fill: #fff; stroke: #10151c; stroke-width: 2.5; paint-order: stroke; font-size: 10px; font-weight: 800; pointer-events: none; }
+.rr-anchor-fls { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 3px; }
+.rr-anchor-fl { font-size: var(--fs-small, 12px); color: var(--muted, #9aa); align-self: center; }
+.rr-anchor-key { display: inline-block; min-width: 22px; padding: 1px 4px; border-radius: 4px; text-align: center; font-weight: 800; color: #fff; text-shadow: 0 0 2px #000, 0 0 2px #000; border: 1px solid #10151c; }
+.rr-mk-ghost { opacity: .55; }
+.rr-mk-ghost .rr-mk-ap { stroke-dasharray: 2 2; }
+.rr-mk-sel .rr-mk-ap, .rr-mk-sel .rr-mk-dev, .rr-mk-sel .rr-mk-pt { stroke: #ff9f1c; stroke-width: 3; }
+.rr-cov-svg .rr-mk-at { pointer-events: none; }
+.rr-cov-svg .rr-mk-at[data-tip] { pointer-events: all; }
+.rr-cov-large .rr-mk-at[data-mark] { pointer-events: all; cursor: move; }
+.rr-cov-svg[data-plan] { cursor: pointer; }
+.rr-plan-pop { position: fixed; inset: 3vh 2vw; z-index: 901; display: flex; flex-direction: column; background: var(--panel); color: var(--text);
+    border: 1px solid var(--line-strong); border-radius: 10px; padding: 12px 14px; }
+.rr-plan-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.rr-plan-close { margin-left: auto; }
+.rr-plan-body { display: flex; gap: 14px; min-height: 0; flex: 1; }
+.rr-plan-map { flex: 1; min-width: 0; display: flex; align-items: flex-start; justify-content: center; overflow: hidden; }
+.rr-plan-map svg { flex: none; }
+.rr-plan-side { width: 330px; flex: none; overflow-y: auto; }
+.rr-plan-side h4 { margin: 12px 0 4px; }
+.rr-plan-btns { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 6px; }
+.rr-plan-hint { margin: 6px 0; padding: 6px 8px; border: 1px solid #ff9f1c; border-radius: 6px; }
+.rr-plan-t { width: 100%; border-collapse: collapse; }
+.rr-plan-t td { padding: 3px 4px; vertical-align: top; text-align: left; }
+.rr-plan-t select { max-width: 100%; }
+.rr-plan-on td { background: rgba(255, 159, 28, .15); }
+.rr-plan-side > select { width: 100%; margin-bottom: 4px; }
 /* The plan settings above a band's table (D-1403): Planned Channel Width, Use DFS Channels and its block ticks */
 .rr-set-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 4px 0; }
 .rr-set-ticks { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }

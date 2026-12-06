@@ -3253,7 +3253,7 @@ Alarms like it flag the menu, Status and email again.`, [["yes", "Unmute", true]
             const use = byMac[info.mac] || {};
             return { ...info, ip: d.ip || "", reserved: (usage?.reserved || {})[info.mac] || [], firstFound: F.num(d.first_found), live: rate ? (rate.down || 0) + (rate.up || 0) : 0,
                 down: use.download_bytes || 0, up: use.upload_bytes || 0, data24: (use.download_bytes || 0) + (use.upload_bytes || 0),
-                channel: st.channel, standard: wifiStandard(st.phy_mode), link: D.wifiLink(st), vlan: wired.vlan_id,
+                channel: F.ch(st.band, st.channel, data.access_points?.[st.ap_id]?.radios_live?.[st.band]?.width_mhz), standard: wifiStandard(st.phy_mode), link: D.wifiLink(st), vlan: wired.vlan_id,
                 isolation: (usage?.isolation || {})[info.mac] || "",
                 isNew: d.first_found && now - d.first_found < CL_NEW_DAYS * 86400, private: isPrivateMac(info.mac) };
         });
@@ -5594,7 +5594,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     const c = byAp[a.name] || { n: 0 };
                     const bands = BANDS.filter(([b]) => c[b]).map(([b, l]) => `${c[b]} on ${l}`).join(" · ");
                     const radios = a.radio_settings || {};
-                    const ch = BANDS.filter(([b]) => radios[b]).map(([b]) => radios[b].channel).join("/");
+                    const ch = BANDS.filter(([b]) => radios[b]).map(([b]) => F.ch(b, radios[b].channel, radios[b].width_mhz)).join("/");
                     const up = a.uplink_type === "ap" ? `mesh via ${a.uplink_name}` : `${a.uplink_name || "--"}${a.uplink_port ? " " + a.uplink_port : ""}`;
                     return netTile("ap:" + id, D.gearHealth(a), "Access point", a.name, [
                         { html: `${c.n} client${c.n === 1 ? "" : "s"}${bands ? " · " + bands + " GHz" : ""}` },
@@ -5713,10 +5713,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 const setOn = b => {
                     if (a.radio_config?.[b]?.channel_auto) return "";
                     const v = a.radio_config?.[b]?.channel;
-                    if (v == null || v === "" || Number(v) === Number(r[b]?.channel)) return "";
+                    // The same block is the same air (D-1423): only another block is a mismatch.
+                    if (v == null || v === "" || Number(F.ch(b, v, r[b]?.width_mhz)) === Number(F.ch(b, r[b]?.channel, r[b]?.width_mhz))) return "";
                     return `<br><span class="small warn" data-tip="${F.esc(`The Firewalla app has channel ${v} for this band, but the AP broadcasts on ${r[b]?.channel}. On 5 GHz this is often a DFS channel (52-144) the AP can't use yet: it must listen for radar first, and moves off it when it hears some.`)}">app ${F.esc(String(v))}</span>`;
                 };
-                const chCell = b => `<td class="num" data-sort="${r[b]?.channel ?? ""}">${r[b]?.channel ?? `<span class="muted">--</span>`}${r[b]?.channel == null ? "" : autoTag(b, "channel_auto", "The channel")}${setOn(b)}</td>`;
+                const chCell = b => `<td class="num" data-sort="${r[b]?.channel ?? ""}"${F.ch(b, r[b]?.channel, r[b]?.width_mhz) != r[b]?.channel ? ` data-tip="${F.esc(`The AP's own channel is ${r[b]?.channel}, in the same ${r[b]?.width_mhz} MHz block`)}"` : ""}>${F.ch(b, r[b]?.channel, r[b]?.width_mhz) ?? `<span class="muted">--</span>`}${r[b]?.channel == null ? "" : autoTag(b, "channel_auto", "The channel")}${setOn(b)}</td>`;
                 const bh = a.backhaul_mode;
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(id)}">${F.esc(a.name)}</a></td>
                     <td class="${bh === "automatic" ? "warn" : ""}">${F.esc(BACKHAUL_WORDS[bh] || bh || "--")}</td><td class="num">${byAp[a.name]?.n || 0}</td>
@@ -5779,8 +5780,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const bands = RR_BANDS.map(([b, label]) => {
                 if (live && typeof live === "object" && !live[b]) return `<span class="rr-cell rr-sb off"><span class="rr-sb-meta"><span>off</span></span></span>`;
                 const v = Number((a.channel_use || {})[b]) || 0, n = mine.filter(s => s.band === b).length;
-                return `<span class="rr-cell rr-sb ${rrTone(v)}" data-tip="${F.esc(`${label}: channel ${(live[b] || {}).channel ?? "--"}, air busy ${v}% of the time, ${n} client${n === 1 ? "" : "s"}`)}"><span class="rr-sb-track"><i style="width:${Math.max(3, v)}%"></i></span>
-                    <span class="rr-sb-meta"><span>ch ${F.esc(String((live[b] || {}).channel ?? "--"))} · <b>${v}%</b></span><span class="rr-word-${b}">${n} client${n === 1 ? "" : "s"}</span></span></span>`;
+                return `<span class="rr-cell rr-sb ${rrTone(v)}" data-tip="${F.esc(`${label}: channel ${F.ch(b, (live[b] || {}).channel, (live[b] || {}).width_mhz) ?? "--"}, air busy ${v}% of the time, ${n} client${n === 1 ? "" : "s"}`)}"><span class="rr-sb-track"><i style="width:${Math.max(3, v)}%"></i></span>
+                    <span class="rr-sb-meta"><span>ch ${F.esc(String(F.ch(b, (live[b] || {}).channel, (live[b] || {}).width_mhz) ?? "--"))} · <b>${v}%</b></span><span class="rr-word-${b}">${n} client${n === 1 ? "" : "s"}</span></span></span>`;
             }).join("");
             const hv = a.health_verdict || {}, tone = RR_HEALTH[hv.state] || "muted", bh = a.backhaul_mode;
             // Its fixed clients that stayed on it all day (D-1010).
@@ -5966,7 +5967,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 if (!r || r.channel == null) return;
                 // Automatic channel / power in the Firewalla app (D-1394): no advice for it.
                 const set = (a.radio_config || {})[band] || {};
+                // Own and outside air (owner, 6 Dec 2026, D-1416): outside =
+                // busy minus the radio's own traffic, over 24 hours once there
+                // are, else the last 15 minutes; none before the server has read it.
+                const ra = (data.radio_air || {})[`${id}|${band}`] || {};
                 out.push({ id, name: a.name, band, channel: r.channel, width: r.width_mhz, power: r.tx_power, busy: (a.channel_use || {})[band], air: radioAir(band, r.channel, r.width_mhz),
+                    outside: ra.outside_24h ?? ra.outside ?? null, own: ra.own ?? null, quietOutside: ra.quiet_outside ?? null, quietHours: ra.quiet_hours || 0,
                     autoCh: !!set.channel_auto, autoPw: !!set.power_auto, autoW: band !== "5g" || !!set.width_auto });
             });
         });
@@ -5986,8 +5992,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const rows = mine.map(r => {
             const clash = mine.filter(o => o !== r && radioOverlap(o.air, r.air)).map(o => o.name);
             const left = Math.max(0, (r.air[0] - lo) / span * 100), width = Math.min(100 - left, (r.air[1] - r.air[0]) / span * 100);
-            const tip = `${r.name}: channel ${r.channel}, ${r.width} MHz, ${Math.round(r.air[0])}-${Math.round(r.air[1])} MHz` + (clash.length ? ` · overlaps ${clash.join(", ")}` : " · no other AP of yours here");
-            return `<div class="rr-row"><span class="rr-name small">${F.esc(r.name)}</span><span class="rr-lane"><span class="rr-seg ${clash.length ? overlapClass : ""}" style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%" data-tip="${F.esc(tip)}">${F.esc(String(r.channel))}</span></span></div>`;
+            const std = F.ch(band, r.channel, r.width);
+            const tip = `${r.name}: channel ${std}${std != r.channel ? ` (its own ${r.channel}, the same block)` : ""}, ${r.width} MHz, ${Math.round(r.air[0])}-${Math.round(r.air[1])} MHz` + (clash.length ? ` · overlaps ${clash.join(", ")}` : " · no other AP of yours here");
+            return `<div class="rr-row"><span class="rr-name small">${F.esc(r.name)}</span><span class="rr-lane"><span class="rr-seg ${clash.length ? overlapClass : ""}" style="left:${left.toFixed(2)}%;width:${width.toFixed(2)}%" data-tip="${F.esc(tip)}">${F.esc(String(std))}</span></span></div>`;
         }).join("");
         // The band's name alone, large (owner, 24 Nov 2026, D-1007); the
         // overlaps show in the strips' red and amber.
@@ -6032,15 +6039,31 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const inBlockOf = (r, ch) => band === "2g" ? Number(r.channel) === Number(ch) : radioOverlap(radioAir(band, ch, plan.width), radioAir(band, r.channel, plan.width));
         const curAll = all.map(r => plan.options.findIndex(ch => inBlockOf(r, ch)));
         const cur = mine.map(r => curAll[all.indexOf(r)]);
-        const wOf = (a, b) => Math.round(100 * (1 + weight(a.id, b.id)));   // whole numbers (x100), so equal plans tie exactly
+        // Sharing costs by the traffic the pair carries (owner, 6 Dec 2026,
+        // D-1416): two APs that hear each other but move little data hardly
+        // contend. Their own air together, full cost from RADIO_SHARE_LOAD.full
+        // %, never under RADIO_SHARE_LOAD.least of it (beacons, the next busy
+        // hour); full cost until the server has read both.
+        const loadOf = (a, b) => a.own == null || b.own == null ? 1 : Math.max(RADIO_SHARE_LOAD.least, Math.min(1, (a.own + b.own) / RADIO_SHARE_LOAD.full));
+        const wRaw = (a, b) => 100 * (1 + weight(a.id, b.id));
+        const wOf = (a, b) => Math.round(wRaw(a, b) * loadOf(a, b));   // whole numbers (x100), so equal plans tie exactly
         const w = mine.map(a => mine.map(b => a === b ? 0 : wOf(a, b)));
         // 2.4 GHz (owner, 5 Dec 2026, D-1281): how busy each channel already
         // is counts too, mostly other networks and devices you don't control.
         // A channel's busy = the least any of your APs on it now measures;
         // each AP placed there costs that share of a typical shared neighbour.
-        const chBusy = new Array(k).fill(null);
-        if (band === "2g") all.forEach((r, i) => { const u = Number(r.busy); if (curAll[i] >= 0 && Number.isFinite(u)) chBusy[curAll[i]] = chBusy[curAll[i]] == null ? u : Math.min(chBusy[curAll[i]], u); });
-        const shared = all.flatMap((a, i) => all.slice(i + 1).map(b => wOf(a, b))), typical = shared.length ? shared.reduce((t, x) => t + x, 0) / shared.length : 1;
+        // Every band, and the outside air only (owner, 6 Dec 2026, D-1416):
+        // busy minus the AP's own traffic, so an AP's own clients don't count
+        // against its channel (busy itself until the server has read it).
+        const chBusy = new Array(k).fill(null), chMeasured = new Array(k).fill(false);
+        // Your other APs on the block are counted by the pairs, so a block's
+        // load is busy less the own traffic of every AP of yours on it.
+        // (Raw busy, own traffic in it, counts on 2.4 GHz only, as before D-1416.)
+        const ownOn = new Array(k).fill(0);
+        all.forEach((r, i) => { if (curAll[i] >= 0 && r.own != null) ownOn[curAll[i]] += Number(r.own) || 0; });
+        all.forEach((r, i) => { const u = r.outside != null ? Math.max(0, Number(r.outside) + (Number(r.own) || 0) - ownOn[curAll[i]]) : Number(r.busy); if (curAll[i] >= 0 && r.busy != null && (r.outside != null || band === "2g") && Number.isFinite(u)) {
+            chBusy[curAll[i]] = chBusy[curAll[i]] == null ? u : Math.min(chBusy[curAll[i]], u); chMeasured[curAll[i]] ||= r.outside != null; } });
+        const shared = all.flatMap((a, i) => all.slice(i + 1).map(b => wRaw(a, b))), typical = shared.length ? shared.reduce((t, x) => t + x, 0) / shared.length : 1;
         // Site walks (D-1283): a neighbour network on the block, from 0 at
         // -85 dBm to a full typical neighbour at -55 or stronger, by its
         // typical (median) signal on the walks (D-1292: one spot next to it
@@ -6053,7 +6076,22 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         // pair placed so costs a quarter of sharing one.
         const airs = plan.options.map(ch => radioAir(band, ch, plan.width));
         const beside = (x, y) => band !== "2g" && x !== y && airs[x] && airs[y] && Math.min(Math.abs(airs[x][1] - airs[y][0]), Math.abs(airs[y][1] - airs[x][0])) <= 5;
-        const busyCost = b => Math.round(Math.max((chBusy[b] ?? 0) / 100, nbrShare(b)) * typical);
+        // Measured beats estimated (owner, 6 Dec 2026, D-1416): a block one of
+        // your APs measures counts its measured load; the walk's neighbour
+        // estimate only for a block none of them is on (the larger of the two
+        // let a −62 dBm neighbour make channel 6 at 3% count as much as 11 at 73%).
+        const busyCost = b => Math.round((chBusy[b] != null ? chBusy[b] / 100 : nbrShare(b)) * typical);
+        // Onto DFS only for a clear gain (owner, 6 Dec 2026, D-1422): moving an
+        // AP from a channel without DFS onto a DFS block costs RADIO_DFS_MOVE
+        // of a typical shared neighbour (a minute's listening for radar on
+        // each move, and radar can push it off later).
+        const dfsBlock = plan.options.map(s => band === "5g" && radioBlockDfs(s, plan.width).length > 0), dfsMove = Math.round(RADIO_DFS_MOVE * typical);
+        // Every move must pay for itself (6 Dec 2026, D-1424): once quiet APs
+        // share for almost nothing, tiny gains read as large shares of a small
+        // total and the plan shuffled APs (3 moves on a 5 GHz band at most 12%
+        // busy). A move costs RADIO_MOVE_COST of a typical shared neighbour
+        // (its clients drop for a moment), so only a clear gain moves.
+        const moveCost = Math.round(RADIO_MOVE_COST * typical);
         // What each block costs from the Automatic radios where they are now
         // (D-1394): sharing their air in full, beside it a quarter.
         const near = (x, y) => band !== "2g" && Math.min(Math.abs(x[1] - y[0]), Math.abs(y[1] - x[0])) <= 5;
@@ -6072,7 +6110,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Its own block first, so ties keep it where it is.
             const order = [cur[i], ...[...Array(k).keys()].filter(b => b !== cur[i])].filter(b => b >= 0);
             for (const b of order) {
-                let add = busyCost(b) + fixCost[i][b];
+                let add = busyCost(b) + fixCost[i][b] + (b !== cur[i] && dfsBlock[b] && !(cur[i] >= 0 && dfsBlock[cur[i]]) ? dfsMove : 0) + (cur[i] >= 0 && b !== cur[i] ? moveCost : 0);
                 for (let j = 0; j < i; j++) add += pick[j] === b ? w[i][j] : beside(pick[j], b) ? Math.round(w[i][j] / 4) : 0;
                 pick[i] = b;
                 walk(i + 1, overlap + add, moves + (b === cur[i] ? 0 : 1));
@@ -6088,8 +6126,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Its own channel when that already sits in the block (only the width changes).
             const to = inBlock ? r.channel : block, keep = inBlock && Number(r.width) === plan.width;
             const blockAir = airs[plan.options.indexOf(block)];
-            const sharing = [...mine.filter(o => o !== r && placed[o.id] === block), ...fixed.filter(f => f.air && blockAir && radioOverlap(f.air, blockAir))].map(o => o.name);
-            return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing, chBusy: chBusy[plan.options.indexOf(block)], nbr: nbr[plan.options.indexOf(block)] };
+            const mates = [...mine.filter(o => o !== r && placed[o.id] === block), ...fixed.filter(f => f.air && blockAir && radioOverlap(f.air, blockAir))];
+            const bi = plan.options.indexOf(block);
+            return { ...r, to, toWidth: plan.width, keep, widthOnly: inBlock && !keep, sharing: mates.map(o => o.name), sharingIds: mates.map(o => o.id), blocks: k, aps: all.length,
+                chBusy: chBusy[bi], chMeasured: chMeasured[bi], nbr: nbr[bi] };
         // An Automatic channel still takes a set width (owner, 6 Dec 2026, D-1397): only that is proposed.
         }).concat(fixed.map(r => ({ ...r, auto: true, to: r.channel, toWidth: plan.width, keep: Number(r.width) === plan.width, widthOnly: Number(r.width) !== plan.width,
             sharing: [...mine.filter(o => { const a = airs[plan.options.indexOf(placed[o.id])]; return a && r.air && radioOverlap(a, r.air); }),
@@ -6135,12 +6175,36 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // tested an AP at 23, 5 Dec 2026, D-1298).
     const RADIO_PWR_CAP = { "2g": 17, "5g": 20, "6g": 22 };
     const RADIO_USE = { moderate: 40, heavy: 70 };   // Ch Use colours (D-1293)
+    const RADIO_MOVE_COST = 0.3;   // the cost of any channel move, in typical shared neighbours (D-1424)
+    const RADIO_DFS_MOVE = 0.5;   // the cost of moving onto DFS, in typical shared neighbours (D-1422)
+    const RADIO_SHARE_LOAD = { full: 20, least: 0.25 };   // own air % of a sharing pair for full cost; the least share of it (D-1416)
     const RADIO_EDGE = { rssi: -75, snr: 20, slow: 0.4, fixedRssi: -62, fixedSnr: 30, movingSnr: 25, busy: 40, spread: 6, step: 3 };
     // A radio's clients over 24 hours, named, weakest first.
     function radioClients(data, r) {
         const names = Object.fromEntries((data.devices || []).map(d => [String(d.mac || "").toUpperCase(), d.name]));
         return (((data.wifi_clients || {}).radios || {})[`${r.id}|${r.band}`] || [])
-            .map(c => ({ ...c, name: names[c.mac] || c.mac })).sort((x, y) => x.rssi - y.rssi);
+            .map(c => { const s = c.moving ? null : radioSpot(data, c.mac, r.band);
+                return { ...c, name: names[c.mac] || c.mac, spot: s, spotAp: s?.sig[r.id] ?? null, spotPw: Number(r.power) }; })
+            .sort((x, y) => x.rssi - y.rssi);
+    }
+    // What a placed fixed device hears (owner, 6 Dec 2026, D-1436): the floor
+    // scan's readings around its spot on the plan (within 1.5 m, else 3 m),
+    // each AP's median, already moved to the power the AP runs at now
+    // (D-1286). null when the device isn't placed or no scan spot is near.
+    const RADIO_SPOT = { near: 1.5, far: 3 };
+    function radioSpot(data, mac, band) {
+        const sw = data.site_walk || {}, d = ((sw.places || {}).devices || {})[String(mac || "").toUpperCase()];
+        const w = d && (sw.walks || []).find(x => x.level === d.level && x.map?.plan);
+        const pts = w ? w.map.bands[band] || [] : [];
+        if (!pts.length) return null;
+        const mx = d.x * w.map.plan.mpp, my = d.y * w.map.plan.mpp, dist = pts.map(p => [p, Math.hypot(p[0] - mx, p[1] - my)]);
+        let near = dist.filter(x => x[1] <= RADIO_SPOT.near);
+        if (!near.length) near = dist.filter(x => x[1] <= RADIO_SPOT.far);
+        if (!near.length) return null;
+        const sig = {};
+        w.map.aps.forEach((ap, i) => { const v = near.map(x => x[0][2][i]).filter(s => s != null).sort((a, c) => a - c);
+            if (v.length) sig[ap] = v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2; });
+        return { sig, spots: near.length };
     }
     // How a fixed client probably hears its AP on 2.4 GHz (owner, 5 Dec
     // 2026, D-1281). The AP reports how it hears the client; smart-home
@@ -6148,9 +6212,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // hears the AP about that difference weaker. Its data moves too seldom
     // for the speed check to show it. null on other bands, for moving
     // clients, or when the AP's power isn't reported.
-    const RADIO_CLIENT_TX = { "2g": 17 }, RADIO_HEARS_MIN = -70;
+    const RADIO_CLIENT_TX = { "2g": 17 }, RADIO_HEARS_MIN = -70, RADIO_HEARS_SLACK = 3;   // slack: the estimate's uncertainty, dB (D-1419)
+    // A placed device (D-1436): read at its spot on the floor scan instead,
+    // on every band, moved by the power change asked about.
     function radioHears(c, band, power) {
         const tx = RADIO_CLIENT_TX[band], p = Number(power);
+        if (!c.moving && c.spotAp != null && Number.isFinite(p) && Number.isFinite(c.spotPw)) return c.spotAp + (p - c.spotPw);
         return tx == null || c.moving || !Number.isFinite(p) ? null : c.rssi - (tx - p);
     }
     // One client's state on its radio r: weak (the AP hears it weakly), slow
@@ -6197,53 +6264,451 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // (NetLens: no measured floor plan), drawn as NetLens draws them (y
     // upwards). An AP is marked where it was read strongest, on its own
     // floor. Kept until the walks or the ticks change.
-    const WALK_MAP = { cell: 1, near: 2.5, reach: 5, wide: 440, px: 14, apMark: -45, unheard: -95 };
+    const WALK_MAP = { cell: 1, near: 2.5, reach: 5, wide: 440, large: 1000, px: 14, apMark: -45, unheard: -95, zoomMax: 8 };
     const walkMapKept = { key: null, html: "" }, walkMapOff = new Set();
-    function walkMaps(sw, names) {
+    // Zoom (owner, 6 Dec 2026, D-1427): every map zooms (wheel, or + and −)
+    // and pans (drag); double-click or Reset shows the whole floor. Per map
+    // ("floor|band", the large view "L|floor|band"): [x, y, width] of what
+    // shows, in the map's own units; kept while the dashboard stays open.
+    // The drawn maps are kept with a place-holder for the view, so zooming
+    // never redraws the squares.
+    const walkZoom = new Map();
+    function walkView(key, W, H) {
+        const v = walkZoom.get(key);
+        if (!v) return [0, 0, W, H];
+        const w = Math.min(W, Math.max(W / WALK_MAP.zoomMax, v[2])), h = w * H / W;
+        return [Math.min(Math.max(0, v[0]), W - w), Math.min(Math.max(0, v[1]), H - h), w, h];
+    }
+    // Marks keep their size on screen at any zoom and any map size (D-1431):
+    // --z is the map's on-screen pixels per unit (zoom x how much the map is
+    // shrunk to fit), set after each draw and on every zoom.
+    function walkScale(svg) {
+        const vw = Number((svg.getAttribute("viewBox") || "").split(" ")[2]), r = svg.getBoundingClientRect().width;
+        if (vw > 0 && r > 0) svg.style.setProperty("--z", (r / vw).toFixed(3));
+    }
+    let walkScaleAsk = 0;
+    new MutationObserver(() => { if (!walkScaleAsk) walkScaleAsk = requestAnimationFrame(() => { walkScaleAsk = 0; document.querySelectorAll("svg[data-cov-zoom]").forEach(walkScale); }); })
+        .observe(document.documentElement, { childList: true, subtree: true });
+    window.addEventListener("resize", () => document.querySelectorAll("svg[data-cov-zoom]").forEach(walkScale));
+    function walkViewSet(svg, v) {
+        const W = Number(svg.dataset.w), H = Number(svg.dataset.h), key = svg.dataset.covZoom;
+        walkZoom.set(key, v);
+        const [x, y, w, h] = walkView(key, W, H);
+        if (w >= W - 0.01) walkZoom.delete(key);
+        svg.setAttribute("viewBox", `${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}`);
+        walkScale(svg);
+    }
+    const walkVb = (k, W, H) => { const [x, y, w, h] = walkView(k, W, H); return `viewBox="${x.toFixed(2)} ${y.toFixed(2)} ${w.toFixed(2)} ${h.toFixed(2)}" style="--z: ${(W / w).toFixed(3)}"`; };
+    // The large view (owner, 6 Dec 2026, D-1428): a click on a floor-plan map
+    // opens that floor large, to place APs, fixed devices and the points that
+    // line floors up. walkOpen: { level, band, sel: { kind, key } or null }.
+    let walkOpen = null, walkData = null;
+    // Pointer work on the maps: drag pans (or moves a mark in the large view),
+    // a click opens the large view from a small map, or puts the picked item
+    // where you clicked in the large view. Changes go through the page's
+    // hidden sw-js button, so they take the page's usual save-and-redraw way.
+    function walkJs(msg) {
+        const b = document.querySelector('[data-view-action="sw-js"]');
+        if (b) { b.dataset.value = JSON.stringify(msg); b.click(); }
+    }
+    function walkSvgPoint(svg, e) {
+        const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY;
+        return p.matrixTransform(svg.getScreenCTM().inverse());
+    }
+    (function () {
+        let drag = null;
+        const unit = svg => Number(svg.getAttribute("viewBox").split(" ")[2]) / svg.getBoundingClientRect().width;
+        document.addEventListener("wheel", e => {
+            const svg = e.target.closest?.("svg[data-cov-zoom]");
+            if (!svg || !e.deltaY) return;
+            e.preventDefault();
+            const [x, y, w] = svg.getAttribute("viewBox").split(" ").map(Number), r = svg.getBoundingClientRect(), u = unit(svg);
+            const px = x + (e.clientX - r.left) * u, py = y + (e.clientY - r.top) * u, f = e.deltaY < 0 ? 1 / 1.25 : 1.25, nw = w * f;
+            walkViewSet(svg, [px - (px - x) * f, py - (py - y) * f, nw]);
+        }, { passive: false });
+        document.addEventListener("pointerdown", e => {
+            const svg = e.button === 0 && e.target.closest?.("svg[data-cov-zoom]");
+            if (!svg) return;
+            const [x, y, w] = svg.getAttribute("viewBox").split(" ").map(Number);
+            const mark = svg.dataset.large ? e.target.closest("[data-mark]") : null;
+            drag = { svg, x, y, w, cx: e.clientX, cy: e.clientY, u: unit(svg), mark, moved: false };
+            e.preventDefault();
+        });
+        document.addEventListener("pointermove", e => {
+            if (!drag) return;
+            if (Math.hypot(e.clientX - drag.cx, e.clientY - drag.cy) > 4) drag.moved = true;
+            if (!drag.moved) return;
+            if (drag.mark) {
+                const p = walkSvgPoint(drag.svg, e);
+                drag.mark.setAttribute("transform", `translate(${p.x.toFixed(1)} ${p.y.toFixed(1)})`);
+                return;
+            }
+            walkViewSet(drag.svg, [drag.x - (e.clientX - drag.cx) * drag.u, drag.y - (e.clientY - drag.cy) * drag.u, drag.w]);
+        });
+        document.addEventListener("pointerup", e => {
+            const d = drag;
+            drag = null;
+            if (!d) return;
+            const svg = d.svg;
+            if (!svg.dataset.large) {
+                if (!d.moved && svg.dataset.plan) walkJs({ do: "open", key: svg.dataset.covZoom });
+                return;
+            }
+            const p = walkSvgPoint(svg, e);
+            if (d.mark && d.moved) walkJs({ do: "put", mark: d.mark.dataset.mark, ux: p.x, uy: p.y });
+            else if (d.mark) walkJs({ do: "sel", mark: d.mark.dataset.mark });
+            else if (!d.moved) walkJs({ do: "put", ux: p.x, uy: p.y });
+        });
+        document.addEventListener("dblclick", e => {
+            const svg = e.target.closest?.("svg[data-cov-zoom]");
+            if (svg) walkViewSet(svg, [0, 0, Infinity]);
+        });
+        document.addEventListener("keydown", e => {
+            if (e.key === "Escape" && walkOpen) walkJs({ do: "close" });
+        });
+    })();
+    // A floor's map frame: metres from the picture's top left on a floor-plan
+    // scan (y downwards), NetLens's own places on a walk (y upwards). Takes in
+    // the picture and every spot (outdoor ones too: a bird-feeder camera in the
+    // backyard).
+    function walkGeom(w, wide) {
+        const M = WALK_MAP, all = Object.values(w.map.bands).flat(), plan = w.map.plan;
+        let x0 = Math.min(...all.map(p => p[0])) - M.near, x1 = Math.max(...all.map(p => p[0])) + M.near;
+        let y0 = Math.min(...all.map(p => p[1])) - M.near, y1 = Math.max(...all.map(p => p[1])) + M.near;
+        if (plan) {
+            x0 = Math.min(x0, 0); y0 = Math.min(y0, 0);
+            x1 = Math.max(x1, plan.w * plan.mpp); y1 = Math.max(y1, plan.h * plan.mpp);
+        }
+        const cols = Math.ceil((x1 - x0) / M.cell), rows = Math.ceil((y1 - y0) / M.cell);
+        const px = plan ? wide / cols : Math.min(M.px, wide / cols), W = cols * px, H = rows * px;   // map units: display pixels
+        const toX = x => (x - x0) / M.cell * px, toY = y => plan ? (y - y0) / M.cell * px : (y1 - y) / M.cell * px;
+        // A point on the map -> plan picture pixels (floor-plan scans only).
+        const toPlan = (ux, uy) => [(x0 + ux / px * M.cell) / plan.mpp, (y0 + uy / px * M.cell) / plan.mpp];
+        return { plan, x0, y0, cols, rows, px, W, H, toX, toY, toPlan, mx: x => toX(x * plan.mpp), my: y => toY(y * plan.mpp) };
+    }
+    // One band's map of one floor: the picture, the coloured squares (the
+    // strongest of the ticked APs, weighed from the spots near each square),
+    // and the measured line.
+    function walkLayer(w, b, g, names) {
+        const M = WALK_MAP, grade = v => WALK_GRADES.find(x => v >= x[3]), dBm = v => String(Math.round(v)).replace("-", "−");
+        const pts = w.map.bands[b] || [], plan = g.plan;
+        const heard = w.map.aps.map((_, i) => i).filter(i => pts.some(p => p[2][i] != null));
+        const on = heard.filter(i => !walkMapOff.has(`${w.level}|${b}|${w.map.aps[i]}`));
+        let cells = "";
+        for (let r = 0; r < g.rows && on.length; r++) for (let c = 0; c < g.cols; c++) {
+            const cx = g.x0 + (c + 0.5) * M.cell, cy = g.y0 + (r + 0.5) * M.cell, sum = on.map(() => 0);
+            let wsum = 0, nd = Infinity;
+            for (const p of pts) {
+                const d = Math.hypot(p[0] - cx, p[1] - cy);
+                if (d > M.reach) continue;
+                const k = 1 / Math.max(d, 0.3) ** 2;
+                on.forEach((i, n) => { sum[n] += k * (p[2][i] ?? M.unheard); });
+                wsum += k;
+                if (d < nd) nd = d;
+            }
+            if (nd > M.near) continue;
+            const n = sum.indexOf(Math.max(...sum)), v = sum[n] / wsum, gr = grade(v), ap = w.map.aps[on[n]];
+            cells += `<rect x="${(c * g.px).toFixed(1)}" y="${((plan ? r : g.rows - 1 - r) * g.px).toFixed(1)}" width="${(g.px + 0.5).toFixed(1)}" height="${(g.px + 0.5).toFixed(1)}" class="rr-cov-${gr[0]}" data-tip="${F.esc(`${dBm(v)} dBm · ${gr[1]} · ${names[ap] || ap}`)}"/>`;
+        }
+        const picture = plan ? `<image href="/api/site-walk/plan/${plan.id}" x="${g.mx(0).toFixed(1)}" y="${g.my(0).toFixed(1)}" width="${(g.mx(plan.w) - g.mx(0)).toFixed(1)}" height="${(g.my(plan.h) - g.my(0)).toFixed(1)}" preserveAspectRatio="none"/>` : "";
+        const line = plan?.line ? `<line x1="${g.mx(plan.line[0]).toFixed(1)}" y1="${g.my(plan.line[1]).toFixed(1)}" x2="${g.mx(plan.line[2]).toFixed(1)}" y2="${g.my(plan.line[3]).toFixed(1)}" class="rr-cov-line" data-tip="${F.esc(`Measured line: ${plan.length} m`)}"/>` : "";
+        return { heard, on, inner: `${picture}<g class="rr-cov-cells">${cells}</g>${line}`, pts };
+    }
+    // A mark: an AP by its mounting (owner, 6 Dec 2026, D-1428: ceiling a
+    // circle, desk a square, wall a circle with an arrow the way its front
+    // faces), a device a small dot, a lining-up point a diamond. Drawn at the
+    // same size at any zoom (the inner group scales by 1 / zoom).
+    function walkMark(x, y, kind, label, o = {}) {
+        const shape = kind === "desk" ? `<rect x="-4.5" y="-4.5" width="9" height="9" class="rr-mk-ap"/>`
+            : kind === "wall" ? `<circle r="5" class="rr-mk-ap"/><line x1="0" y1="0" x2="${(14 * Math.sin((o.facing || 0) * Math.PI / 180)).toFixed(1)}" y2="${(-14 * Math.cos((o.facing || 0) * Math.PI / 180)).toFixed(1)}" class="rr-mk-face"/>`
+            : kind === "device" ? `<circle r="3.5" class="rr-mk-dev"/>`
+            : kind === "point" ? `<rect x="-7" y="-7" width="14" height="14" transform="rotate(45)" class="rr-mk-pt"${o.color ? ` style="fill: ${o.color}"` : ""}/>${o.letter ? `<text y="4" text-anchor="middle" class="rr-mk-letter">${F.esc(o.letter)}</text>` : ""}`
+            : `<circle r="${o.suggest ? 6 : 5}" class="rr-mk-ap${o.suggest ? " rr-mk-sugg" : ""}"/>`;
+        const name = label ? `<text x="${o.left ? -9 : 9}" y="4" class="rr-cov-name"${o.left ? ` text-anchor="end"` : ""}>${F.esc(label)}</text>` : "";
+        return `<g class="rr-mk-at${o.ghost ? " rr-mk-ghost" : ""}${o.sel ? " rr-mk-sel" : ""}" transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"${o.mark ? ` data-mark="${F.esc(o.mark)}"` : ""}${o.tip ? ` data-tip="${F.esc(o.tip)}"` : ""}><g class="rr-mk">${shape}${name}</g></g>`;
+    }
+    // Each AP's own spot on its floor: where it was placed (D-1428), else the
+    // suggestion: where its signal was strongest on its floor (5 GHz, else
+    // this band). {x, y, placed} in plan pixels, or map units without a plan.
+    function walkApSpot(sw, w, b, g, ap) {
+        const pl = ((sw.places || {}).aps || {})[ap];
+        if (g.plan && pl && pl.level === w.level) return { ux: g.mx(pl.x), uy: g.my(pl.y), placed: pl.mount === "wall" ? { ...pl, facing: walkWallFacing(w, ap, pl.x, pl.y) } : pl };
+        const i = w.map.aps.indexOf(ap), pts = ((w.map.bands["5g"] || []).some(p => p[2][i] != null) ? w.map.bands["5g"] : w.map.bands[b]) || [];
+        const top = i < 0 ? null : pts.filter(p => p[2][i] != null).sort((p, q) => q[2][i] - p[2][i])[0];
+        return top ? { ux: g.toX(top[0]), uy: g.toY(top[1]), placed: null, signal: top[2][i] } : null;
+    }
+    function walkMaps(sw, names, devNames) {
         const walks = WALK_LEVELS.map(([lv]) => (sw.walks || []).find(w => w.level === lv && w.map)).filter(Boolean);
-        const key = JSON.stringify([walks.map(w => [w.level, w.map]), sw.ap_floors, walks.flatMap(w => w.map.aps.map(a => names[a])), [...walkMapOff]]);
-        if (walkMapKept.key === key) return walkMapKept.html;
-        const M = WALK_MAP, grade = v => WALK_GRADES.find(g => v >= g[3]);
-        const dBm = v => String(Math.round(v)).replace("-", "−");
-        const floors = walks.map(w => {
-            const all = Object.values(w.map.bands).flat();
-            const x0 = Math.min(...all.map(p => p[0])) - M.near, x1 = Math.max(...all.map(p => p[0])) + M.near;
-            const y0 = Math.min(...all.map(p => p[1])) - M.near, y1 = Math.max(...all.map(p => p[1])) + M.near;
-            const cols = Math.ceil((x1 - x0) / M.cell), rows = Math.ceil((y1 - y0) / M.cell), px = Math.min(M.px, M.wide / cols);
-            const maps = ["2g", "5g", "6g"].filter(b => (w.map.bands[b] || []).length).map(b => {
-                const pts = w.map.bands[b];
-                const heard = w.map.aps.map((_, i) => i).filter(i => pts.some(p => p[2][i] != null));
-                const on = heard.filter(i => !walkMapOff.has(`${w.level}|${b}|${w.map.aps[i]}`));
-                let cells = "";
-                for (let r = 0; r < rows && on.length; r++) for (let c = 0; c < cols; c++) {
-                    const cx = x0 + (c + 0.5) * M.cell, cy = y0 + (r + 0.5) * M.cell, sum = on.map(() => 0);
-                    let wsum = 0, nd = Infinity;
-                    for (const p of pts) {
-                        const d = Math.hypot(p[0] - cx, p[1] - cy);
-                        if (d > M.reach) continue;
-                        const k = 1 / Math.max(d, 0.3) ** 2;
-                        on.forEach((i, n) => { sum[n] += k * (p[2][i] ?? M.unheard); });
-                        wsum += k;
-                        if (d < nd) nd = d;
-                    }
-                    if (nd > M.near) continue;
-                    const n = sum.indexOf(Math.max(...sum)), v = sum[n] / wsum, g = grade(v), ap = w.map.aps[on[n]];
-                    cells += `<rect x="${(c * px).toFixed(1)}" y="${((rows - 1 - r) * px).toFixed(1)}" width="${(px + 0.5).toFixed(1)}" height="${(px + 0.5).toFixed(1)}" class="rr-cov-${g[0]}" data-tip="${F.esc(`${dBm(v)} dBm · ${g[1]} · ${names[ap] || ap}`)}"/>`;
-                }
-                // Each ticked AP at its strongest spot, if this is its floor (not set: only when read very strong).
-                const marks = on.map(i => {
-                    const ap = w.map.aps[i], top = pts.filter(p => p[2][i] != null).sort((p, q) => q[2][i] - p[2][i])[0], fl = (sw.ap_floors || {})[ap];
-                    if (fl ? fl.level !== w.level : top[2][i] < M.apMark) return "";
-                    const mx = (top[0] - x0) / M.cell * px, my = (y1 - top[1]) / M.cell * px, left = mx > cols * px * 0.6;
-                    return `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4" class="rr-cov-ap"/><text x="${(mx + (left ? -7 : 7)).toFixed(1)}" y="${(my + 4).toFixed(1)}" class="rr-cov-name"${left ? ` text-anchor="end"` : ""}>${F.esc(names[ap] || ap)}</text>`; }).join("");
-                const ticks = heard.map(i => { const ap = w.map.aps[i];
-                    return `<label class="rr-set-tick"><input type="checkbox" data-view-action="sw-map-ap" data-value="${F.esc(`${w.level}|${b}|${ap}`)}"${on.includes(i) ? " checked" : ""}> ${F.esc(names[ap] || ap)}</label>`; }).join("");
-                return `<figure class="rr-cov-map" style="max-width: ${Math.max(Math.ceil(cols * px), 300)}px"><figcaption>${F.esc(F.band(b))}</figcaption><div class="rr-cov-ticks small">${ticks}</div><svg width="${Math.ceil(cols * px)}" height="${Math.ceil(rows * px)}" viewBox="0 0 ${Math.ceil(cols * px)} ${Math.ceil(rows * px)}" role="img" aria-label="${F.esc(`${walkLevelName(w.level)} ${F.band(b)} coverage map`)}">${cells}${marks}</svg></figure>`; }).join("");
-            return `<h4 class="rr-cov-floor">${F.esc(walkLevelName(w.level))}</h4><div class="rr-cov-row">${maps}</div>`; }).join("");
+        const placed = Object.keys((sw.places || {}).devices || {});
+        const key = JSON.stringify([walks.map(w => [w.level, w.map]), sw.ap_floors, sw.places, walks.flatMap(w => w.map.aps.map(a => names[a])), placed.map(m => devNames[m]), [...walkMapOff], walkPixVer]);
+        if (walkMapKept.key !== key) {
+            walkMapKept.key = key;
+            walkMapKept.html = walkMapsDraw(sw, names, walks, devNames);
+        }
+        return walkMapKept.html.replace(/\{\{vb:([^|}]+\|[^|}]+)\|([\d.]+)\|([\d.]+)\}\}/g, (_, k, W, H) => walkVb(k, Number(W), Number(H)));
+    }
+    // Grouped by band, the floors side by side (owner, 6 Dec 2026, D-1428).
+    // A floor-plan map opens large on a click.
+    // Anchors and placed devices on a floor's map (owner, 6 Dec 2026,
+    // D-1431): on every map, opened or not; the name on hover.
+    function walkPlaced(sw, w, g, names, devNames) {
+        if (!g.plan) return "";
+        const P = sw.places || {};
+        const anchors = Object.entries(P.points || {}).map(([k, pt]) => { const m = (pt.at || {})[w.level]; if (!m) return "";
+            const ap = k.startsWith("ap:") ? k.slice(3) : null, letter = ap ? "AP" : walkAnchorLetter(k);
+            const color = ap ? "#ffffff" : WALK_ANCHOR_COLOURS[(Number(k.slice(1)) - 1) % WALK_ANCHOR_COLOURS.length];
+            return walkMark(g.mx(m.x), g.my(m.y), "point", "", { letter, color, tip: ap ? `Anchor: ${names[ap] || ap} above or below` : `Anchor ${letter}${pt.name && pt.name !== letter ? ` · ${pt.name}` : ""}` }); }).join("");
+        const devices = Object.entries(P.devices || {}).filter(([, d]) => d.level === w.level)
+            .map(([m, d]) => walkMark(g.mx(d.x), g.my(d.y), "device", "", { tip: devNames[m] || m })).join("");
+        return anchors + devices;
+    }
+    function walkMapsDraw(sw, names, walks, devNames) {
+        const M = WALK_MAP, geoms = new Map(walks.map(w => [w.level, walkGeom(w, M.wide)]));
+        const bands = ["2g", "5g", "6g"].filter(b => walks.some(w => (w.map.bands[b] || []).length)).map(b => {
+            const maps = walks.filter(w => (w.map.bands[b] || []).length).map(w => {
+                const g = geoms.get(w.level), L = walkLayer(w, b, g, names);
+                // Each ticked AP not placed yet on its suggested spot, if this is its floor (not set: only when read very strong).
+                // A placed AP shows on every band's map of its floor, ticked or not (owner, 6 Dec 2026, D-1432).
+                const placedAps = Object.entries((sw.places || {}).aps || {}).filter(([, pl]) => g.plan && pl.level === w.level).map(([ap]) => ap);
+                const marks = [...new Set([...L.on.map(i => w.map.aps[i]), ...placedAps])].map(ap => {
+                    const fl = (sw.ap_floors || {})[ap], s = walkApSpot(sw, w, b, g, ap);
+                    if (!s || (!s.placed && (fl ? fl.level !== w.level : (s.signal ?? 0) < M.apMark))) return "";
+                    return walkMark(s.ux, s.uy, s.placed?.mount || "ceiling", names[ap] || ap, { left: s.ux > g.W * 0.6, facing: s.placed?.facing, tip: `${names[ap] || ap}${s.placed ? "" : " (suggested spot: not placed yet)"}` });
+                }).join("") + walkPlaced(sw, w, g, names, devNames);
+                const ticks = L.heard.map(i => { const ap = w.map.aps[i];
+                    return `<label class="rr-set-tick"><input type="checkbox" data-view-action="sw-map-ap" data-value="${F.esc(`${w.level}|${b}|${ap}`)}"${L.on.includes(i) ? " checked" : ""}> ${F.esc(names[ap] || ap)}</label>`; }).join("");
+                const zk = `${w.level}|${b}`, zoom = ["in", "out", "reset"].map(z => btn("plain", "sw-zoom", `${zk}|${z}`, { in: "+", out: "−", reset: "Reset" }[z])).join(" ");
+                return `<figure class="rr-cov-map" style="max-width: ${Math.max(Math.ceil(g.W), 300)}px"><figcaption>${F.esc(walkLevelName(w.level))} <span class="rr-cov-zoom-btns small">${zoom}${g.plan ? ` ${btn("plain", "sw-open", zk, "Open")}` : ""}</span></figcaption><div class="rr-cov-ticks small">${ticks}</div><svg class="rr-cov-svg${g.plan ? " rr-cov-plan" : ""}" data-cov-zoom="${F.esc(zk)}"${g.plan ? ` data-plan="1" data-tip="Click to open it large: place access points and devices"` : ""} data-w="${g.W.toFixed(2)}" data-h="${g.H.toFixed(2)}" width="${Math.ceil(g.W)}" height="${Math.ceil(g.H)}" {{vb:${zk}|${g.W.toFixed(2)}|${g.H.toFixed(2)}}} role="img" aria-label="${F.esc(`${walkLevelName(w.level)} ${F.band(b)} coverage map`)}">${L.inner}${marks}</svg></figure>`; }).join("");
+            return `<h4 class="rr-cov-floor">${F.esc(F.band(b))}</h4><div class="rr-cov-row">${maps}</div>`; }).join("");
         const legend = WALK_GRADES.map(g => `<span class="rr-cov-key"><i class="rr-cov-${g[0]}"></i>${g[1]} <span class="muted">${g[2]}</span></span>`).join("");
-        walkMapKept.key = key;
-        walkMapKept.html = floors ? `<div class="rr-cover"><div class="rr-cov-legend small">${legend}</div>${floors}</div>` : "";
-        return walkMapKept.html;
+        return bands ? `<div class="rr-cover"><div class="rr-cov-legend small">${legend}</div>${bands}</div>` : "";
+    }
+    // Lining floors up (owner, 6 Dec 2026, D-1426, D-1428): a point marked on
+    // two floors (an AP's own spot and where it sits above or below, or a
+    // point of your own such as a stair corner) pairs the floors. From two or
+    // more pairs, the best shift, turn and size from one floor's metres to
+    // the other's (least squares); each pair's misfit in metres, and the
+    // size, which should be close to 1 when both scales are right.
+    // -> { fit(x, y) -> [x, y], size, misfit: [[key, m]], n } or null.
+    function walkPairs(sw, from, to) {
+        const P = sw.places || {}, out = [];
+        const spot = (key, lv) => {
+            if (key.startsWith("ap:")) { const a = (P.aps || {})[key.slice(3)]; if (a && a.level === lv) return [a.x, a.y]; }
+            const m = ((P.points || {})[key]?.at || {})[lv];
+            return m ? [m.x, m.y] : null;
+        };
+        const keys = new Set([...Object.keys(P.points || {}), ...Object.keys(P.aps || {}).map(a => `ap:${a}`)]);
+        keys.forEach(k => { const a = spot(k, from.level), b = spot(k, to.level); if (a && b) out.push([k, a, b]); });
+        return out;
+    }
+    function walkFit(sw, from, to) {
+        const pairs = walkPairs(sw, from, to);
+        if (pairs.length < 2) return { n: pairs.length };
+        const fm = from.map.plan.mpp, tm = to.map.plan.mpp;
+        const A = pairs.map(p => [p[1][0] * fm, p[1][1] * fm]), B = pairs.map(p => [p[2][0] * tm, p[2][1] * tm]);
+        const ma = A.reduce((s, p) => [s[0] + p[0] / A.length, s[1] + p[1] / A.length], [0, 0]), mb = B.reduce((s, p) => [s[0] + p[0] / B.length, s[1] + p[1] / B.length], [0, 0]);
+        let re = 0, im = 0, nn = 0;
+        A.forEach((p, i) => { const ax = p[0] - ma[0], ay = p[1] - ma[1], bx = B[i][0] - mb[0], by = B[i][1] - mb[1]; re += bx * ax + by * ay; im += by * ax - bx * ay; nn += ax * ax + ay * ay; });
+        if (!nn) return { n: pairs.length };
+        const cr = re / nn, ci = im / nn;
+        const fit = (x, y) => { const ax = x - ma[0], ay = y - ma[1]; return [mb[0] + cr * ax - ci * ay, mb[1] + ci * ax + cr * ay]; };
+        const misfit = pairs.map((p, i) => { const q = fit(A[i][0], A[i][1]); return [p[0], Math.hypot(q[0] - B[i][0], q[1] - B[i][1])]; });
+        return { n: pairs.length, size: Math.hypot(cr, ci), fit, misfit };
+    }
+    // Anchor letters and colours (D-1429): p1 = A, p2 = B, … p27 = AA; never reused while the anchor exists.
+    const WALK_ANCHOR_COLOURS = ["#e6194b", "#3cb44b", "#4363d8", "#f58231", "#911eb4", "#00a6b4", "#f032e6", "#9a6324", "#808000", "#000075"];
+    const walkAnchorLetter = k => { let n = Number(String(k).slice(1)), s = ""; while (n > 0) { n -= 1; s = String.fromCharCode(65 + n % 26) + s; n = Math.floor(n / 26); } return s || "?"; };
+    // A wall AP's facing (owner, 6 Dec 2026, D-1434, D-1435; no choice on
+    // the page): flat on its wall, its front faces straight out into the
+    // room. The wall is the nearest dark line of the plan picture within
+    // 1 m of the mark; the AP faces away from it, square to it. A mark set
+    // on the line itself: square to the line, on the side the scan heard it
+    // louder. No line near: toward where the scan heard it louder (spots
+    // within 8 m, louder ones pulling harder), to the nearest of eight
+    // directions. 0 = toward the top of the picture.
+    const walkPix = {};
+    let walkPixVer = 0;
+    function walkPlanPix(plan) {
+        const k = plan.id, have = walkPix[k];
+        if (have !== undefined) return typeof have === "object" ? have : null;
+        walkPix[k] = "loading";
+        const img = new Image();
+        img.onload = () => {
+            const c = document.createElement("canvas"); c.width = img.naturalWidth; c.height = img.naturalHeight;
+            const x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(img, 0, 0);
+            walkPix[k] = { w: c.width, h: c.height, d: x.getImageData(0, 0, c.width, c.height).data, sc: c.width / (plan.w || c.width) };
+            walkPixVer++;
+        };
+        img.onerror = () => { walkPix[k] = "failed"; };
+        img.src = `/api/site-walk/plan/${plan.id}`;
+        return null;
+    }
+    function walkWallFacing(w, ap, x, y) {
+        const i = w.map.aps.indexOf(ap), mpp = w.map.plan.mpp, ax = x * mpp, ay = y * mpp;
+        let vx = 0, vy = 0;
+        if (i >= 0) Object.values(w.map.bands).forEach(pts => (pts || []).forEach(p => {
+            const s = p[2][i], dx = p[0] - ax, dy = p[1] - ay, d = Math.hypot(dx, dy);
+            if (s == null || d < 0.5 || d > 8) return;
+            const pull = Math.max(0, s + 90) ** 2;
+            vx += dx / d * pull; vy += dy / d * pull;
+        }));
+        const pix = walkPlanPix(w.map.plan);
+        if (pix) {
+            const dark = (px, py) => { const X = Math.round(px * pix.sc), Y = Math.round(py * pix.sc);
+                if (X < 0 || Y < 0 || X >= pix.w || Y >= pix.h) return false;
+                const o = (Y * pix.w + X) * 4; return pix.d[o + 3] > 0 && (pix.d[o] + pix.d[o + 1] + pix.d[o + 2]) / 3 < 110; };
+            const R = Math.max(5, Math.round(1 / mpp)), ray = a => { const sx = Math.sin(a * Math.PI / 180), sy = -Math.cos(a * Math.PI / 180);
+                return t => dark(x + sx * t, y + sy * t); };
+            if (dark(x, y)) {
+                // On the line: the short way through it is square to the wall.
+                const run = a => { const r = ray(a); let t = 1; while (t <= R && r(t)) t++; return t; };
+                const across = run(0) + run(180), along = run(90) + run(270);
+                if (across <= along) return vy > 0 ? 180 : 0;
+                return vx < 0 ? 270 : 90;
+            }
+            let best = null;
+            for (let a = 0; a < 360; a += 45) {
+                const r = ray(a); let t = 1; while (t <= R && !r(t)) t++;
+                const near = t + (a % 90 ? 0.5 : 0);
+                if (t <= R && (!best || near < best.near)) best = { a, near };
+            }
+            if (best) return (best.a + 180) % 360;
+        }
+        if (!vx && !vy) return 0;
+        return (Math.round(Math.atan2(vx, -vy) * 180 / Math.PI / 45) * 45 + 360) % 360;
+    }
+    // The large view of one floor (D-1428).
+    function walkLarge(data, sw, names) {
+        const o = walkOpen, walks = (sw.walks || []).filter(w => w.level && w.map?.plan);
+        const w = walks.find(x => x.level === o.level);
+        if (!w) { walkOpen = null; return ""; }
+        const b = (w.map.bands[o.band] || []).length ? o.band : Object.keys(w.map.bands)[0];
+        // Drawn at the size it shows (its units are screen pixels, so marks keep their size): as large as the window allows beside the panel.
+        const g0 = walkGeom(w, 1000), wide = Math.round(Math.max(300, Math.min(window.innerWidth * 0.96 - 400, (window.innerHeight * 0.94 - 90) * g0.W / g0.H)));
+        o.wide = wide;
+        const g = walkGeom(w, wide), L = walkLayer(w, b, g, names), P = sw.places || {}, sel = o.sel;
+        const isSel = (kind, key) => sel && sel.kind === kind && sel.key === key;
+        const floorOf = ap => (sw.ap_floors || {})[ap]?.level;
+        // APs of this floor: placed, or at the suggested spot.
+        const apsHere = Object.keys(data.access_points || {}).filter(ap => floorOf(ap) === w.level).sort((x, y) => String(names[x]).localeCompare(String(names[y])));
+        const apMarks = apsHere.map(ap => { const s = walkApSpot(sw, w, b, g, ap); if (!s) return "";
+            return walkMark(s.ux, s.uy, s.placed?.mount || "ceiling", names[ap] || ap, { suggest: !s.placed, facing: s.placed?.facing, mark: `ap|${ap}`, sel: isSel("ap", ap), left: s.ux > g.W * 0.7,
+                tip: s.placed ? `${names[ap]}: placed · drag to move` : `${names[ap]}: suggested spot (strongest signal here) · drag it to where the AP is` }); }).join("");
+        // Fixed devices: every Wi-Fi client never seen moving.
+        const devName = Object.fromEntries((data.devices || []).map(d => [String(d.mac || "").toUpperCase(), d.name]));
+        const fixed = new Map();
+        Object.values((data.wifi_clients || {}).radios || {}).forEach(rows => rows.forEach(c => { const m = String(c.mac).toUpperCase(); fixed.set(m, (fixed.get(m) ?? true) && !c.moving); }));
+        const fixedMacs = [...fixed].filter(([, f]) => f).map(([m]) => m).sort((x, y) => String(devName[x] || x).localeCompare(String(devName[y] || y)));
+        const devsHere = fixedMacs.filter(m => (P.devices || {})[m]?.level === w.level);
+        const devMarks = devsHere.map(m => { const d = P.devices[m];
+            return walkMark(g.mx(d.x), g.my(d.y), "device", isSel("device", m) ? devName[m] || m : "", { mark: `device|${m}`, sel: isSel("device", m), tip: `${devName[m] || m} · drag to move` }); }).join("");
+        // Lining up: this floor's points, and the APs of other floors seen through each fit.
+        const others = walks.filter(x => x.level !== w.level);
+        const fits = others.map(x => ({ w: x, f: walkFit(sw, x, w) }));
+        const ptKeys = [...Object.keys(P.points || {}).filter(k => !k.startsWith("ap:")), ...Object.keys(P.aps || {}).filter(a => P.aps[a].level !== w.level).map(a => `ap:${a}`)];
+        // Anchor points (owner, 6 Dec 2026, D-1429): one anchor is one spot
+        // marked on two or more floors. Each of your own gets a letter and a
+        // colour, the same on every floor (A is A on both), so the pair is
+        // plain at a glance; an AP's own anchor is named after the AP.
+        const ptName = (k, nm) => k.startsWith("ap:") ? `${names[k.slice(3)] || k.slice(3)} (${walkLevelName(P.aps[k.slice(3)]?.level)})`
+            : `${walkAnchorLetter(k)}${(nm ?? P.points?.[k]?.name) ? ` · ${nm ?? P.points[k].name}` : ""}`;
+        const ptLook = k => k.startsWith("ap:") ? { letter: "AP", color: "#ffffff" } : { letter: walkAnchorLetter(k), color: WALK_ANCHOR_COLOURS[(Number(k.slice(1)) - 1) % WALK_ANCHOR_COLOURS.length] };
+        const ptMarks = ptKeys.map(k => { const m = ((P.points || {})[k]?.at || {})[w.level]; if (!m) return "";
+            const label = k.startsWith("ap:") ? `${names[k.slice(3)] || k.slice(3)} ${WALK_LEVELS.findIndex(l => l[0] === P.aps[k.slice(3)]?.level) > WALK_LEVELS.findIndex(l => l[0] === w.level) ? "above" : "below"}` : P.points[k]?.name || "";
+            return walkMark(g.mx(m.x), g.my(m.y), "point", label, { ...ptLook(k), mark: `point|${k}`, sel: isSel("point", k), tip: `Anchor ${ptName(k)} · drag to move` }); }).join("");
+        const ghosts = fits.filter(x => x.f.fit).flatMap(x => Object.entries(P.aps || {}).filter(([ap, a]) => a.level === x.w.level && !((P.points || {})[`ap:${ap}`]?.at || {})[w.level]).map(([ap, a]) => {
+            const q = x.f.fit(a.x * x.w.map.plan.mpp, a.y * x.w.map.plan.mpp), up = WALK_LEVELS.findIndex(l => l[0] === x.w.level) > WALK_LEVELS.findIndex(l => l[0] === w.level);
+            return walkMark(g.toX(q[0]), g.toY(q[1]), a.mount || "ceiling", `${names[ap]} (${up ? "above" : "below"})`, { ghost: true, facing: a.mount === "wall" ? walkWallFacing(x.w, ap, a.x, a.y) : 0, tip: `${names[ap]} on the ${walkLevelName(x.w.level)}, worked out from the lining-up points` }); })).join("");
+        const zk = `L|${w.level}|${b}`;
+        const svg = `<svg class="rr-cov-svg rr-cov-plan rr-cov-large" data-large="1" data-cov-zoom="${F.esc(zk)}" data-w="${g.W.toFixed(2)}" data-h="${g.H.toFixed(2)}" width="${Math.ceil(g.W)}" height="${Math.ceil(g.H)}" ${walkVb(zk, g.W, g.H)} role="img" aria-label="${F.esc(`${walkLevelName(w.level)} plan`)}">${L.inner}${ghosts}${ptMarks}${devMarks}${apMarks}</svg>`;
+        // The panel.
+        const bandBtns = ["2g", "5g", "6g"].filter(x => (w.map.bands[x] || []).length).map(x => btn(x === b ? "primary" : "plain", "sw-band", x, F.band(x))).join(" ");
+        const floorBtns = walks.map(x => btn(x.level === w.level ? "primary" : "plain", "sw-open", `${x.level}|${b}`, walkLevelName(x.level))).join(" ");
+        const hint = sel ? `<div class="rr-plan-hint">Click the plan where <strong>${F.esc(sel.kind === "ap" ? names[sel.key] : sel.kind === "device" ? devName[sel.key] || sel.key : ptName(sel.key, sel.name))}</strong> is. ${btn("plain", "sw-js", JSON.stringify({ do: "sel" }), "Cancel")}</div>` : "";
+        const apRows = apsHere.map(ap => { const pl = (P.aps || {})[ap]?.level === w.level ? P.aps[ap] : null, mount = pl?.mount || "ceiling";
+            return `<tr${isSel("ap", ap) ? ` class="rr-plan-on"` : ""}><td><a href="#" data-view-action="sw-js" data-value="${F.esc(JSON.stringify({ do: "sel", mark: `ap|${ap}` }))}">${F.esc(names[ap] || ap)}</a><div class="small muted">${pl ? "Placed" : "Suggested spot"}</div></td>
+                <td><select data-view-action="sw-mount" data-value="${F.esc(ap)}" aria-label="Mounting" data-tip="Ceiling: on the ceiling, or a wall brace that holds it level like one. Desk: on a desk or shelf. Wall (Flat): flat against the wall, its front facing into the room.">${["ceiling", "desk", "wall"].map(m => `<option value="${m}"${mount === m ? " selected" : ""}>${{ ceiling: "Ceiling", desk: "Desk", wall: "Wall (Flat)" }[m]}</option>`).join("")}</select>
+                <select data-view-action="sw-movable" data-value="${F.esc(ap)}" aria-label="Movable or Fixed" data-tip="Fixed: stays where it is (wired there, say); the dashboard never advises moving it. Movable: it may advise a better spot.">${[["", "Fixed"], ["1", "Movable"]].map(([k, n]) => `<option value="${k}"${!!(sw.ap_movable || {})[ap] === !!k ? " selected" : ""}>${n}</option>`).join("")}</select>
+                </td></tr>`; }).join("");
+        const unplacedDev = fixedMacs.filter(m => !(P.devices || {})[m]);
+        const devPick = `<select data-view-action="sw-pick" data-value="device" aria-label="Place a device"><option value="">Place a device… (${unplacedDev.length})</option>${unplacedDev.map(m => `<option value="${F.esc(m)}">${F.esc(devName[m] || m)}</option>`).join("")}</select>`;
+        const devRows = devsHere.map(m => `<tr${isSel("device", m) ? ` class="rr-plan-on"` : ""}><td><a href="#" data-view-action="sw-js" data-value="${F.esc(JSON.stringify({ do: "sel", mark: `device|${m}` }))}">${F.esc(devName[m] || m)}</a></td><td>${btn("plain", "sw-js", JSON.stringify({ do: "remove", mark: `device|${m}` }), "Remove")}</td></tr>`).join("");
+        const fitRows = fits.map(x => { const f = x.f;
+            return `<div class="small">${F.esc(walkLevelName(x.w.level))}: ${f.fit ? `${f.n} anchors, lined up within ${Math.max(...f.misfit.map(q => q[1])).toFixed(1)} m · size ${f.size.toFixed(2)}${Math.abs(f.size - 1) > 0.1 ? ` <span class="warn">(a scale may be off)</span>` : ""}` : `<span class="warn">${f.n} of 2 anchors marked on both</span>`}</div>`; }).join("");
+        // Each anchor's row: its letter and colour as on the plan, and the floors it is marked on.
+        const ptRows = ptKeys.map(k => { const here = ((P.points || {})[k]?.at || {})[w.level], look = ptLook(k);
+            // One button per floor (owner, 6 Dec 2026, D-1430): "Place on 2nd Floor" opens that floor
+            // with this anchor picked, so the same anchor goes on every floor you choose; "✓" floors move it.
+            const on = walks.map(x => { const fl = walkLevelName(x.level).replace(/ \(.*\)/, "");
+                if (k.startsWith("ap:") && P.aps[k.slice(3)]?.level === x.level) return `<span class="rr-anchor-fl">${F.esc(fl)}: the AP</span>`;
+                const has = ((P.points || {})[k]?.at || {})[x.level];
+                return btn(has ? "plain" : "primary", "sw-js", JSON.stringify({ do: "goto", level: x.level, mark: `point|${k}` }), has ? `${F.esc(fl)} ✓` : `Place on ${F.esc(fl)}`, has ? `Marked on the ${fl}: open it to move the mark` : `Open the ${fl} and click where this anchor is`); }).join(" ");
+            return `<tr${isSel("point", k) ? ` class="rr-plan-on"` : ""}><td><span class="rr-anchor-key" style="background: ${look.color}">${F.esc(look.letter)}</span></td><td><strong>${F.esc(k.startsWith("ap:") ? ptName(k) : P.points?.[k]?.name || `Anchor ${look.letter}`)}</strong>${k.startsWith("ap:") ? "" : ` ${btn("plain", "sw-js", JSON.stringify({ do: "rename", key: k }), "Rename…")}`}<div class="rr-anchor-fls">${on}</div></td>
+                <td>${here ? btn("plain", "sw-js", JSON.stringify({ do: "remove", mark: `point|${k}` }), "Remove Here", "Take this anchor off this floor (its marks on other floors stay)") : ""}</td></tr>`; }).join("");
+        const panel = `<div class="rr-plan-side">
+            <div class="rr-plan-btns">${floorBtns}</div><div class="rr-plan-btns">${bandBtns}</div>${hint}
+            <h4>Access Points</h4><table class="rr-plan-t"><tbody>${apRows || `<tr><td class="muted">No AP set on this floor (Access Points table below).</td></tr>`}</tbody></table>
+            <h4>Fixed Devices</h4>${devPick}<table class="rr-plan-t"><tbody>${devRows}</tbody></table>
+            <h4>Anchor Points</h4>${fitRows}${btn("plain", "sw-js", JSON.stringify({ do: "addpt" }), "Add Anchor…")}<table class="rr-plan-t"><tbody>${ptRows}</tbody></table>
+        </div>`;
+        return `<div class="q-pop-back" data-view-action="sw-js" data-value='{"do":"close"}'></div>
+            <section class="rr-plan-pop rr-cover" role="dialog" aria-modal="true" aria-label="${F.esc(walkLevelName(w.level))} plan">
+                <div class="rr-plan-head"><strong>${F.esc(walkLevelName(w.level))} · ${F.esc(F.band(b))}</strong> <span class="small muted">drag an item to move it · wheel to zoom · drag the plan to pan</span>
+                    <span class="rr-cov-zoom-btns small">${["in", "out", "reset"].map(z => btn("plain", "sw-zoom", `${zk}|${z}`, { in: "+", out: "−", reset: "Reset" }[z])).join(" ")}</span>
+                    <button type="button" class="btn plain rr-plan-close" data-view-action="sw-js" data-value='{"do":"close"}'>Close</button></div>
+                <div class="rr-plan-body"><div class="rr-plan-map">${svg}</div>${panel}</div>
+            </section>`;
+    }
+    // The large view's changes (D-1428): { do: open, close, sel, put, remove, addpt }.
+    async function walkAct(data, msg) {
+        const sw = data.site_walk || {}, P = sw.places || {};
+        if (msg.do === "open") { const [level, band] = String(msg.key).split("|"); walkOpen = { level, band, sel: null }; return "local"; }
+        if (!walkOpen) return null;
+        if (msg.do === "close") { walkOpen = null; return "local"; }
+        if (msg.do === "goto") {
+            const [kind, ...k] = String(msg.mark || "").split("|");
+            walkOpen.level = msg.level;
+            walkOpen.sel = { kind, key: k.join("|") };
+            return "local";
+        }
+        if (msg.do === "rename") {
+            const pt = (P.points || {})[msg.key], at = Object.entries(pt?.at || {})[0];
+            if (!at) return null;
+            const asked = window.prompt(`A new name for anchor ${walkAnchorLetter(msg.key)}:`, pt.name || "");
+            if (asked === null || !asked.trim()) return null;
+            const r = await post("/api/site-walk/place", { kind: "point", key: msg.key, level: at[0], x: at[1].x, y: at[1].y, name: asked.trim() });
+            if (!r.ok) { say(r.error || "Couldn't rename it."); return null; }
+            return r;
+        }
+        if (msg.do === "sel") { const [kind, ...k] = String(msg.mark || "").split("|"); walkOpen.sel = msg.mark ? { kind, key: k.join("|") } : null; return "local"; }
+        if (msg.do === "addpt") {
+            const key = `p${Math.max(0, ...Object.keys(P.points || {}).filter(k => /^p\d+$/.test(k)).map(k => Number(k.slice(1)))) + 1}`;
+            const asked = window.prompt(`Anchor ${walkAnchorLetter(key)}: a name you'll recognise on every floor (optional, e.g. Stair Corner):`, "");
+            if (asked === null) return null;
+            const name = asked.trim();
+            walkOpen.sel = { kind: "point", key, name };
+            return "local";
+        }
+        const w = (sw.walks || []).find(x => x.level === walkOpen.level && x.map?.plan);
+        if (!w) return null;
+        const [kind, ...k] = msg.mark ? String(msg.mark).split("|") : [walkOpen.sel?.kind, walkOpen.sel?.key];
+        const key = msg.mark ? k.join("|") : walkOpen.sel?.key;
+        if (!kind || !key) return null;
+        if (msg.do === "remove") {
+            const r = await post("/api/site-walk/place", { kind, key, level: walkOpen.level, remove: true });
+            if (!r.ok) { say(r.error || "Not saved: the dashboard's server needs a restart for this."); return null; }
+            return r;
+        }
+        if (msg.do === "put") {
+            const g = walkGeom(w, walkOpen.wide || WALK_MAP.large), [x, y] = g.toPlan(msg.ux, msg.uy);
+            const body = { kind, key, level: walkOpen.level, x, y };
+            if (kind === "point") body.name = walkOpen.sel?.key === key && walkOpen.sel?.name ? walkOpen.sel.name : undefined;
+            const r = await post("/api/site-walk/place", body);
+            if (!r.ok) { say(r.error || "Not saved: the dashboard's server needs a restart for this."); return null; }
+            walkOpen.sel = null;
+            return r;
+        }
+        return null;
     }
     const walkLevelName = lv => (WALK_LEVELS.find(x => x[0] === lv) || [null, "Floor Not Set"])[1];
     function radioWalkJudge(data, band, id) {
@@ -6366,9 +6831,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         return { act: "keep", text: `${radioGapSays(g6)}: about right`, tone: "muted" };
                 }
                 else {
-                    const t = Math.max(fl6, p6 - st, o5 + 3);
-                    if (p6 > o5 + 3 && t < p6)
-                        return { act: "down", target: t, text: `${p6} dBm on 6 GHz is more than 3 dB over its own 5 GHz power of ${o5} dBm: 6 GHz should sit from level with it to 3 dB over, so its cell matches the 5 GHz one and a phone isn't held on a distant AP's 6 GHz. ${t} dBm, then judge again`, tone: "good" };
+                    // No walk reading for this AP (owner, 6 Dec 2026, D-1418): the
+                    // settings rule never lowers 6 GHz. Your walks hear 6 GHz under
+                    // 5 GHz even at about 10 dB more power (it fades faster through
+                    // walls), so "3 dB over 5 GHz" would make the cell too small.
+                    if (p6 > o5 + 3)
+                        return { act: "keep", text: `${p6} dBm on 6 GHz against ${o5} dBm on its 5 GHz; no site walk measures this AP's 6 GHz against its 5 GHz, and where your walks do, 6 GHz at about 10 dB more power is still heard under 5 GHz: keep it`, tone: "muted" };
                     const u = Math.min(hi6, p6 + st, o5);
                     if (p6 < o5 && u > p6)
                         return { act: "up", target: u, text: `${p6} dBm on 6 GHz is under its own 5 GHz power of ${o5} dBm: 6 GHz fades a little faster, so it should sit from level with 5 GHz to 3 dB over. ${u} dBm, then judge again`, tone: "warn" };
@@ -6394,7 +6862,15 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const names = list => list.slice(0, 3).map(c => c.name).join(", ") + (list.length > 3 ? ` and ${list.length - 3} more` : "");
         const kinds = rows.map(c => ({ c, k: radioEdge(c, r).kind }));
         const weak = kinds.filter(x => !x.c.moving && x.k === "weak").map(x => x.c), slow = kinds.filter(x => x.k === "slow").map(x => x.c), quiet = kinds.filter(x => x.k === "quiet").map(x => x.c);
-        const margin = rows.every(c => c.moving ? (c.snr ?? 99) >= E.movingSnr : (c.snr ?? 0) >= E.fixedSnr && c.rssi >= E.fixedRssi);
+        const hasMargin = c => c.moving ? (c.snr ?? 99) >= E.movingSnr : (c.snr ?? 0) >= E.fixedSnr && c.rssi >= E.fixedRssi;
+        const margin = rows.every(hasMargin);
+        // A fixed client now on another AP never raises this one (owner, 6 Dec
+        // 2026, D-1425): it moved away, often on purpose (a camera
+        // was moved off one AP to spread 2.4 GHz), and more power would pull
+        // it back.
+        const onNow = new Map(Object.entries(data.wifi_stations || {}).map(([m, s]) => [String(m).toUpperCase(), s]));
+        const gone = rows.filter(c => { const s = onNow.get(String(c.mac).toUpperCase()); return !c.moving && s?.ap_id != null && String(s.ap_id) !== String(r.id); });
+        const stays = c => !gone.includes(c), marginStay = rows.filter(stays).every(hasMargin), quietStay = quiet.filter(stays), slowStay = slow.filter(stays), weakStay = weak.filter(stays);
         const used = (data.access_points?.[r.id]?.channel_use || {})[r.band], busy = used != null && used >= E.busy;
         // 2.4 GHz (D-1281): kept 3 to 6 dB under the same AP's 5 GHz power, so
         // phones prefer 5 GHz and the 2.4 GHz cells stay small; where the AP
@@ -6402,28 +6878,47 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         // 6 GHz (D-1282): from its own 5 GHz power to 3 dB over.
         const own5 = r.band === "2g" || r.band === "6g" ? Number((data.access_points?.[r.id]?.radios_live || {})["5g"]?.tx_power) : NaN, tied = Number.isFinite(own5);
         const six = r.band === "6g", bg = r.band !== "5g" ? radioBandGap(data, r.id, r.band) : null, [gBottom, gTop] = bg ? radioGapRange(bg, now) : [];
-        const top = bg ? gTop : !tied ? mid + E.spread : six ? own5 + 3 : own5 - 3, bottom = bg ? gBottom : !tied ? mid - E.spread : six ? own5 : own5 - 6;
+        // 6 GHz without a walk reading has no top from its 5 GHz (D-1418).
+        const top = bg ? gTop : !tied ? mid + E.spread : six ? hi : own5 - 3, bottom = bg ? gBottom : !tied ? mid - E.spread : six ? own5 : own5 - 6;
         // Whole numbers only (5 Dec 2026, D-1364): the middle of an even count of
         // APs can be a half, and the app takes whole dBm: the most is rounded
         // down, the least up.
-        const up = Math.min(hi, now + E.step, Math.floor(top)), down = Math.max(floor, now - E.step, Math.ceil(bottom));
+        // 5 GHz never comes down so far that the AP's own 2.4 GHz is heard
+        // over it on the walks (owner, 6 Dec 2026, D-1419: one AP, 0.5 dB
+        // apart, was sent 3 dB down with 20 clients already on its 2.4 GHz).
+        const g24 = r.band === "5g" ? radioBandGap(data, r.id, "2g") : null, floor5 = g24 ? Math.ceil(now - (g24.median - g24.lo)) : -Infinity;
+        const up = Math.min(hi, now + E.step, Math.floor(top)), down = Math.max(floor, now - E.step, Math.ceil(bottom), floor5);
         // Room to come down: on 2.4 GHz every fixed client should still hear
         // the AP at -70 dBm or better at the lower power; elsewhere every
         // client has margin.
         const estimated = RADIO_CLIENT_TX[r.band] != null;
-        const room = pw => estimated ? rows.every(c => { const h = radioHears(c, r.band, pw); return h == null || h >= RADIO_HEARS_MIN; }) : margin;
-        const edge = rows[0], about = `${rows.length} client${rows.length === 1 ? "" : "s"} in 24 hours, weakest ${edge.name} at ${dbm(edge.rssi)} dBm${edge.snr != null ? `, SNR ${Math.round(edge.snr)}` : ""}${borders ? `; ${borders} border client${borders === 1 ? "" : "s"} left out${unsteered ? ` (${unsteered} can't be steered: no 802.11v, so ${unsteered === 1 ? "it chooses" : "they choose"} on ${unsteered === 1 ? "its" : "their"} own)` : ""}` : ""}`;
-        const roomText = estimated ? `every fixed client should still hear it at −70 dBm or better (${about})` : `Its clients have margin (${about})`;
-        if (slow.length && up > now)
-            return { act: "up", target: up, slow: true, text: `the AP's speed to ${names(slow)} runs under 40% of its best here while the AP hears ${slow.length === 1 ? "it" : "them"} well: the AP is too quiet for ${slow.length === 1 ? "it" : "them"}. ${up} dBm, then judge again`, tone: "warn" };
-        if (weak.length)
-            return { act: "placement", text: `the AP hears ${names(weak)} weakly (under −75 dBm or SNR under 20): more AP power can't reach the client's side. Keep the power; move the client or an AP closer`, tone: "warn" };
+        // Placed devices (D-1436) count on every band: each still hears it at -70 or better.
+        const room = pw => rows.every(c => { const h = radioHears(c, r.band, pw); return h == null || h >= RADIO_HEARS_MIN; }) && (estimated || margin);
+        const edge = rows[0], about = `${rows.length} client${rows.length === 1 ? "" : "s"} in 24 hours, weakest ${edge.name} at ${dbm(edge.rssi)} dBm${edge.snr != null ? `, SNR ${Math.round(edge.snr)}` : ""}${gone.length ? `; ${names(gone)} now on another AP, not raised for` : ""}${borders ? `; ${borders} border client${borders === 1 ? "" : "s"} left out${unsteered ? ` (${unsteered} can't be steered: no 802.11v, so ${unsteered === 1 ? "it chooses" : "they choose"} on ${unsteered === 1 ? "its" : "their"} own)` : ""}` : ""}`;
+        const spotted = rows.filter(c => c.spotAp != null).length;
+        const roomText = estimated ? `every fixed client should still hear it at −70 dBm or better (${about})` : `Its clients have margin${spotted ? `, and the ${spotted} placed on the floor plan should still hear it at −70 dBm or better` : ""} (${about})`;
+        if (slowStay.length && up > now)
+            return { act: "up", target: up, slow: true, text: `the AP's speed to ${names(slowStay)} runs under 40% of its best here while the AP hears ${slowStay.length === 1 ? "it" : "them"} well: the AP is too quiet for ${slowStay.length === 1 ? "it" : "them"}. ${up} dBm, then judge again`, tone: "warn" };
+        if (weakStay.length) {
+            // Placed (D-1436): the AP the floor scan hears loudest at its spot, when 6 dB or more over this one.
+            const better = weakStay.map(c => { const s = c.spot?.sig || {}, [ap, v] = Object.entries(s).filter(([a]) => a !== String(r.id)).sort((x, y) => y[1] - x[1])[0] || [];
+                return ap && v >= (c.spotAp ?? -999) + 6 ? `at ${c.name}'s spot your floor scan hears ${(data.access_points?.[ap] || {}).name || ap} at ${dbm(v)} dBm${c.spotAp != null ? `, this AP at ${dbm(c.spotAp)}` : ""}` : ""; }).filter(Boolean);
+            return { act: "placement", text: `the AP hears ${names(weakStay)} weakly (under −75 dBm or SNR under 20): more AP power can't reach the client's side. Keep the power; move the client or an AP closer${better.length ? ` (${better.slice(0, 2).join("; ")})` : ""}`, tone: "warn" };
+        }
         // A client that probably hears the AP under -70 (D-1281): up 3 dB, as
         // far as the AP's own 5 GHz power (2.4 GHz never louder than it).
+        // Only when clearly under -70 (owner, 6 Dec 2026, D-1419): the hearing
+        // is an estimate, so within RADIO_HEARS_SLACK of -70 it raises
+        // nothing, nor where the walks say this radio already adds overlap.
         const quietUp = Math.min(hi, now + E.step, tied && !six ? own5 : Math.floor(mid + E.spread));
-        if (quiet.length && quietUp > now) {
-            const h = Math.min(...quiet.map(c => radioHears(c, r.band, now)));
-            return { act: "up", target: quietUp, text: `${names(quiet)} probably hear${quiet.length === 1 ? "s" : ""} the AP at about ${dbm(h)} dBm (the AP hears ${quiet.length === 1 ? "it" : "them"} at ${dbm(quiet[0].rssi)}; smart-home devices send at about ${RADIO_CLIENT_TX[r.band]} dBm, the AP at ${now}): ${quietUp} dBm, then judge again`, tone: "warn" };
+        const wj = r.band !== "6g" ? radioWalkJudge(data, r.band, r.id) : null;
+        const clear = quietStay.filter(c => radioHears(c, r.band, now) < RADIO_HEARS_MIN - RADIO_HEARS_SLACK);
+        if (clear.length && quietUp > now && wj?.kind !== "crowd") {
+            const h = Math.min(...clear.map(c => radioHears(c, r.band, now)));
+            const measured = clear.every(c => c.spotAp != null);
+            return { act: "up", target: quietUp, text: measured
+                ? `${names(clear)} hear${clear.length === 1 ? "s" : ""} the AP at about ${dbm(h)} dBm, read at ${clear.length === 1 ? "its" : "their"} spot${clear.length === 1 ? "" : "s"} on your floor scan: ${quietUp} dBm, then judge again`
+                : `${names(clear)} probably hear${clear.length === 1 ? "s" : ""} the AP at about ${dbm(h)} dBm (the AP hears ${clear.length === 1 ? "it" : "them"} at ${dbm(clear[0].rssi)}; smart-home devices send at about ${RADIO_CLIENT_TX[r.band]} dBm, the AP at ${now}): ${quietUp} dBm, then judge again`, tone: "warn" };
         }
         // Roam evidence (D-1280).
         const aps = data.access_points || {}, apName = id => aps[id]?.name || id;
@@ -6441,9 +6936,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         if (gap.length && up > now)
             return { act: "up", target: up, text: `clients leave it and join ${gap.map(p => p.name).join(", ")} (or the other way) under −72 dBm on both sides (${gap[0].roams} roams ${gap[0].since ? "since the last power change of the two" : "in 7 days"}, typical ${dbm(gap[0].left)} to ${dbm(gap[0].joined)} dBm): a gap between them, and it is the quieter. ${up} dBm, then judge again`, tone: "warn" };
         // Site walk evidence (D-1283; by area, not floor, D-1290), 2.4 and 5 GHz.
-        const wj = r.band !== "6g" ? radioWalkJudge(data, r.band, r.id) : null;
         if (wj?.kind === "crowd" && room(down) && down < now)
             return { act: "down", target: down, text: `on your site walks it was heard at −67 dBm or better at ${wj.a.strong} spots, ${wj.a.crowd} of them where 3 or more of your APs were that strong, and it was the strongest at only ${wj.a.best}: it adds overlap more than coverage. ${roomText}: ${down} dBm, then judge again`, tone: "good" };
+        if (wj?.kind === "crowd" && g24 && floor5 >= now && now - E.step >= floor)
+            return { act: "keep", text: `on your site walks it adds overlap more than coverage, but its 2.4 GHz is heard only ${g24.median} dB under its 5 GHz: lower 5 GHz and phones would favour 2.4 GHz. Lower its 2.4 GHz first`, tone: "muted" };
         if (wj?.kind === "gap" && up > now)
             return { act: "up", target: up, text: `on your site walks it was the strongest of your APs at ${wj.a.best} spots (any floor, border spots left out), and at ${wj.a.weak_best} of them under −67 dBm: a gap in its own area. ${up} dBm, then judge again`, tone: "warn" };
         const toTop = tied || bg ? Math.max(floor, now - E.step, top) : down;   // 2.4 GHz: back to 3 dB under its 5 GHz
@@ -6455,14 +6951,21 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 : `${now} dBm is more than ${E.spread} dB above your APs' middle of ${mid} dBm on this band: a loud AP pulls its neighbours' clients. ${roomText}: ${toTop} dBm, then judge again`, tone: "good" };
         if (room(down) && busy && (r.sharing || []).length && down < now)
             return { act: "down", target: down, text: `it shares its channel with ${r.sharing.join(", ")} on a busy band (${used}% used). ${roomText}: ${down} dBm, then judge again`, tone: "good" };
-        if (now < bottom && !margin && up > now)
+        if (now < bottom && !marginStay && up > now && wj?.kind !== "crowd")   // not where the walks say it adds overlap (D-1419), nor for clients now elsewhere (D-1425)
             return { act: "up", target: up, text: bg ? `${radioGapSays(bg)}, and not every client has margin (${about}): ${up} dBm, then judge again` : six
                 ? `${now} dBm on 6 GHz is under its own 5 GHz power of ${own5} dBm and not every client has margin (${about}): ${up} dBm, then judge again`
                 : tied
                 ? `${now} dBm on 2.4 GHz is more than 6 dB under its own 5 GHz power of ${own5} dBm and not every client has margin (${about}): ${up} dBm, then judge again`
                 : `${now} dBm is more than ${E.spread} dB under your APs' middle of ${mid} dBm and not every client has margin (${about}): ${up} dBm, then judge again`, tone: "warn" };
-        if (quiet.length)
-            return { act: "keep", text: `${names(quiet)} probably hear${quiet.length === 1 ? "s" : ""} the AP under −70 dBm, but ${tied ? `2.4 GHz is already at its own 5 GHz power (${own5} dBm)` : `it is already ${E.spread} dB over your APs' middle`}: keep it; move the client or an AP closer${tied ? ", or raise the AP's 5 GHz first" : ""}`, tone: "warn" };
+        if (quietStay.length) {
+            // Read at placed devices' spots (D-1436) rather than estimated.
+            const read = quietStay.every(c => c.spotAp != null);
+            const why = clear.length && wj?.kind === "crowd" ? (read ? `your site walks say this radio already adds overlap` : `your site walks say this radio already adds overlap, and the estimate (smart-home devices taken to send at ${RADIO_CLIENT_TX[r.band]} dBm) is too rough to raise it on`)
+                : !clear.length ? `that is within ${RADIO_HEARS_SLACK} dB of −70, closer than ${read ? "a floor scan reads" : "the estimate can tell"}`
+                : tied ? `2.4 GHz is already at its own 5 GHz power (${own5} dBm)` : `it is already ${E.spread} dB over your APs' middle`;
+            const ceiling = clear.length && wj?.kind !== "crowd";
+            return { act: "keep", text: `${names(quietStay)} ${read ? "" : "probably "}hear${quietStay.length === 1 ? "s" : ""} the AP at about −70 dBm or under${read ? ` (read at ${quietStay.length === 1 ? "its spot" : "their spots"} on your floor scan)` : ""}, but ${why}: keep it${ceiling ? `; move the client or an AP closer${tied ? ", or raise the AP's 5 GHz first" : ""}` : "; move the client or an AP closer only if it drops off"}`, tone: ceiling ? "warn" : "muted" };
+        }
         return { act: "keep", text: `the power is about right: ${about}${margin ? ", all with margin" : ""}${bg ? `; ${radioGapSays(bg)}` : tied ? (six ? `; 6 GHz sits ${now - own5} dB over its 5 GHz` : `; 2.4 GHz sits ${own5 - now} dB under its 5 GHz`) : ""}`, tone: "muted" };
     }
 
@@ -6480,13 +6983,58 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 if (!file) return null;
                 if (file.size > 2_300_000) { say("That file is too large (over 2.3 MB): export one floor at a time."); return null; }
                 const r = await post("/api/site-walk/upload", { file: file.name, html: await file.text(), level: String(value) });
-                say(r.ok ? `${walkLevelName(r.level)}: added ${file.name}, ${r.readings} readings${(r.replaced || []).length ? ` (replaces ${r.replaced.join(", ")})` : ""}.` : (r.error || "Couldn't add the walk."));
+                say(r.ok ? `${walkLevelName(r.level)}: added ${file.name}, ${r.spots != null ? `${r.spots} spots${r.repeats ? ` (${r.repeats} repeated scans left out)` : ""}` : `${r.readings} readings`}${(r.replaced || []).length ? ` (replaces ${r.replaced.join(", ")})` : ""}.` : (r.error || "Couldn't add the walk."));
                 return r.ok ? r : null;
             }
             // Coverage Map (D-1412): an AP ticked or unticked on one map; only the page changes.
             if (action === "sw-map-ap") {
                 if (!walkMapOff.delete(value)) walkMapOff.add(value);
                 return "local";
+            }
+            // The large view of a floor plan (D-1428): opening it, its band, placing and mounting.
+            if (action === "sw-js") return walkAct(walkData || {}, JSON.parse(value || "{}"));
+            if (action === "sw-open") { const [level, band] = String(value).split("|"); walkOpen = { level, band, sel: null }; return "local"; }
+            if (action === "sw-band") { if (walkOpen) walkOpen.band = value; return "local"; }
+            if (action === "sw-pick") { const [kind, key] = String(value).split("|"); if (walkOpen && key) walkOpen.sel = { kind, key }; return "local"; }
+            // Movable or Fixed (owner, 6 Dec 2026, D-1437).
+            if (action === "sw-movable") {
+                const [ap, v] = String(value).split("|");
+                const r = await post("/api/site-walk/ap-movable", { ap, movable: !!v });
+                if (!r.ok) { say(r.error || "Not saved: the dashboard's server needs a restart for this."); return null; }
+                return r;
+            }
+            if (action === "sw-mount") {
+                const [ap, v] = String(value).split("|"), sw = (walkData || {}).site_walk || {}, w = (sw.walks || []).find(x => x.level === walkOpen?.level && x.map?.plan);
+                if (!w) return null;
+                const body = { kind: "ap", key: ap, level: w.level, mount: v };
+                // Not placed yet: placed at its suggested spot with it.
+                if (((sw.places || {}).aps || {})[ap]?.level !== w.level) {
+                    const g = walkGeom(w, walkOpen.wide || WALK_MAP.large), s = walkApSpot(sw, w, walkOpen.band, g, ap);
+                    if (!s) { say("Place the AP on the plan first."); return null; }
+                    [body.x, body.y] = g.toPlan(s.ux, s.uy);
+                }
+                const r = await post("/api/site-walk/place", body);
+                if (!r.ok) { say(r.error || "Not saved: the dashboard's server needs a restart for this."); return null; }
+                return r;
+            }
+            // Coverage Map zoom buttons (D-1427): + and − about the middle of what shows; Reset the whole floor.
+            if (action === "sw-zoom") {
+                const parts = String(value).split("|"), z = parts.pop(), k = parts.join("|");
+                const svg = [...document.querySelectorAll("svg[data-cov-zoom]")].find(s => s.dataset.covZoom === k);
+                if (!svg) return null;
+                const [x, y, w, h] = svg.getAttribute("viewBox").split(" ").map(Number), f = z === "in" ? 1 / 1.5 : 1.5;
+                walkViewSet(svg, z === "reset" ? [0, 0, Infinity] : [x + w / 2 - w * f / 2, y + h / 2 - h * f / 2, w * f]);
+                return null;
+            }
+            // A floor-plan scan's measured line (D-1427): its real length in metres; empty = NetLens's again.
+            if (action === "sw-scale") {
+                const parts = String(value).split("|"), id = Number(parts[0]), txt = parts.slice(1).join("|").trim();
+                const m = txt.match(/^([\d.]+)\s*(m|ft|')?$/i), length = !txt ? 0 : m ? Number(m[1]) * (/f|'/i.test(m[2] || "") ? 0.3048 : 1) : NaN;
+                if (!Number.isFinite(length)) { say("Give the length in metres (2.44) or feet (8 ft)."); return null; }
+                const r = await post("/api/site-walk/scale", { id, length });
+                if (!r.ok) { say(r.error || "Not saved: the dashboard's server needs a restart for this."); return null; }
+                say(`Measured line: ${r.length} m.`);
+                return r;
             }
             // Floors (D-1284): a walk's floor (another walk on it is replaced), an AP's floor.
             if (action === "sw-floor" || action === "sw-ap-floor") {
@@ -6569,6 +7117,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null || widthFirst[b]) return;
                 plans[b] = plans[b].map(p => p.follows || offPlan(p) ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
+            // The app's channel isn't the one the AP runs on (owner, 6 Dec 2026,
+            // D-1421: an AP on 56 after radar, the app still 116, a block he
+            // avoids). Where the plan keeps the channel the AP runs on, it is
+            // proposed, so the app holds it and the AP doesn't go back.
+            plans["5g"] = plans["5g"].map(p => { const ch = Number(data.access_points?.[p.id]?.radio_config?.["5g"]?.channel);
+                return !p.auto && !p.follows && !p.widthFirst && Number.isFinite(ch) && ch > 0 && ch !== Number(p.channel) && (p.keep || p.widthOnly)
+                    ? { ...p, keep: false, widthOnly: false, to: radio5gChannels(p.channel, planDefs["5g"].width)[0], setApp: ch } : p; });
             // Channel changes in 24 hours, for the tile (the Channel Changes table is gone, D-1409).
             const changes24 = Object.values(data.equipment_health?.radio_history || {}).flatMap(h => h.bands || [])
                 .reduce((t, b) => t + Number(((b.lines[0] || "").match(/^(\d+) channel change/) || [0, 0])[1]), 0);
@@ -6587,19 +7142,36 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // the bands' rows ran together in one table).
             // Rows (owner, 24 Nov 2026, D-1002): Current Channel, Width, Power
             // and Proposed Channel, Width, Power, each group framed by lines.
+            // Current Clients (owner, 6 Dec 2026, D-1414): the Wi-Fi clients on
+            // this AP's radio on the band now, as in the Access Point Radios table.
+            const bandClients = {};
+            Object.values(data.wifi_stations || {}).forEach(s => { const k = `${s.ap_name}|${s.band}`; bandClients[k] = (bandClients[k] || 0) + 1; });
+            // Why these share (owner, 6 Dec 2026, D-1417): what the walks say
+            // about each pair; the tip said "they hear each other least" even
+            // for one of the closest pairs.
+            // 5 GHz channels as the standard channel of their block (owner, 6 Dec
+            // 2026, D-1423): at 80 MHz 52 and 56 are the same air, so both read 52.
+            const stdCh = (ch, w) => Number(radio5gChannels(ch, Number(w))[0]);
+            const blockName = (ch, w) => { const c = radio5gChannels(ch, Number(w)); return c.length > 1 ? `${c[0]}-${c[c.length - 1]}` : String(c[0]); };
+            const shareWhy = p => { const said = (p.sharingIds || []).map((id, i) => { const ap = radioApart(data, p.band, p.id, id);
+                return ap ? `${p.sharing[i]} is within 20 dB of it at ${Math.round(100 * ap.share)}% of walk spots` : null; }).filter(Boolean);
+                return said.length ? `; ${said.join("; ")}` : ""; };
             // A Proposed cell shows the new value, "—" for no change; Power:
             // the setting to enter (D-1003) or "Pending" (too few clients to judge). The reasons
             // are the Proposed cells' hover tip.
             const recRows = (b, list = plans[b]) => list.map(p => {
                 const pw = radioPower(data, p);
-                const off = offPlan(p) ? `Channel ${p.channel} is a DFS channel ${wp.dfsUse ? "you don't allow" : "and Use DFS Channels is off"}, so it moves. ` : "";
+                const off = (offPlan(p) ? `Channel ${p.channel} is a DFS channel ${wp.dfsUse ? "you don't allow" : "and Use DFS Channels is off"}, so it moves. ` : "")
+                    + (p.setApp ? `The Firewalla app has channel ${p.setApp}, but after radar the AP runs in block ${blockName(p.channel, p.width)}: set ${p.to} in the app so it stays. ` : "")
+                    + (b === "5g" && stdCh(p.channel, p.width) !== Number(p.channel) ? `Current ${stdCh(p.channel, p.width)}: the standard channel of block ${blockName(p.channel, p.width)}, where the AP's own channel is ${p.channel} (the same air). ` : "");
                 const why = off + (p.follows ? "Backhaul Mode is Automatic: it follows a neighbouring AP's 6 GHz channel, so no channel of its own holds"
                     : p.widthFirst && !off ? `Set every AP on this band to the Planned Channel Width (${p.toWidth} MHz) first: channel and power advice follows once they all match${p.auto ? "; this AP's channel is Automatic, its width can still be set" : ""}`
                     : p.auto ? `Channel is Automatic in the Firewalla app: Firewalla picks it, so none is proposed; the other APs are planned around channel ${p.channel}${p.sharing.length ? `, which shares air with ${p.sharing.join(", ")}` : ""}${p.widthOnly ? `. Its width can still be set: ${p.toWidth} MHz` : ""}${p.idle != null ? `. Held: every AP on this band is under 10% busy` : ""}`
                     : p.idle != null ? `Held: every AP on this band is under 10% busy (${p.idle} client${p.idle === 1 ? "" : "s"} in 24 hours), so sharing a channel costs nothing that matters and moving would drop clients for no gain; the plan comes back once any AP passes 10%`
                     : p.keep ? (p.sharing.length ? `Shares with ${p.sharing.join(", ")} in the plan` : "Already on its own block")
-                    : (p.sharing.length ? `Shares its block with ${p.sharing.join(", ")}${Object.keys(pairs).length ? " (they hear each other least)" : " (no roaming data yet to choose who shares)"}` : "A block of its own"));
-                const busyNote = b === "2g" && p.chBusy != null && !p.follows ? ` Channel ${p.keep || p.widthOnly ? p.channel : p.to} is about ${Math.round(p.chBusy)}% busy where your APs on it now measure it.` : "";
+                    : (p.sharing.length ? `Shares its block with ${p.sharing.join(", ")}: ${p.aps} APs for ${p.blocks} blocks, so some share, and this way the overlap is least overall (the block's load and every pair counted)${shareWhy(p)}` : "A block of its own"));
+                // On every band, outside air once the server has it (D-1416).
+                const busyNote = p.chBusy != null && !p.follows ? ` Channel ${p.keep || p.widthOnly ? (b === "5g" ? stdCh(p.channel, p.width) : p.channel) : p.to} is about ${Math.round(p.chBusy)}% busy ${p.chMeasured ? "from other networks and devices (your APs' own traffic taken out)" : "where your APs on it now measure it"}.` : "";
                 const nbrNote = p.nbr && !p.follows ? ` Strongest neighbour network on that channel on your site walks: ${p.nbr.network || "a hidden one"}, typically ${String(Math.round(p.nbr.median)).replace("-", "−")} dBm (${String(Math.round(p.nbr.strongest)).replace("-", "−")} at its strongest).` : "";
                 const tip = F.esc(`${why}.${busyNote}${nbrNote}${p.widthFirst ? "" : ` Power: ${pw.text}.`}`);
                 const same = `<span class="muted">—</span>`;
@@ -6615,7 +7187,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     : pw.act === "pending" ? `<span class="muted">Pending</span>` : pw.act === "placement" ? `<span class="warn">Placement</span>` : same;
                 // Channel and power both Automatic (D-1404): nothing here is yours to set, so the row is greyed.
                 return `<tr${p.autoCh && p.autoPw ? ` class="rr-auto-row"` : ""}><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td>
-                    <td class="num rr-g1">${F.esc(String(p.channel))}${a(p.autoCh)}</td><td class="num">${F.esc(String(p.width))} MHz${a(p.autoW)}</td><td class="num rr-gz">${F.esc(String(p.power ?? "--"))}${a(p.autoPw)}</td>
+                    <td class="num rr-g1">${F.esc(String(b === "5g" ? stdCh(p.channel, p.width) : p.channel))}${a(p.autoCh)}</td><td class="num">${F.esc(String(p.width))} MHz${a(p.autoW)}</td><td class="num">${F.esc(String(p.power ?? "--"))}${a(p.autoPw)}</td><td class="num rr-gz">${bandClients[`${p.name}|${b}`] || 0}</td>
                     <td class="num rr-g1 rr-prop" data-tip="${tip}">${ch}</td><td class="num rr-prop" data-tip="${tip}">${wd}</td><td class="num rr-gz rr-prop" data-tip="${tip}">${pr}</td></tr>`;
             }).join("");
             // The plan settings (owner, 6 Dec 2026, D-1403), kept short: the
@@ -6633,9 +7205,21 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const dfsSet = `<div class="rr-set-row"><button type="button" class="hw-switch${wp.dfsUse ? " on" : ""}" data-view-action="wp-dfs" data-value="${wp.dfsUse ? 0 : 1}" data-tip="For the APs whose 5 GHz channel you set by hand: whether the plan may use DFS channels (52-144)"><span class="knob"></span> Use DFS Channels (Manual)</button>
                 ${wp.dfsUse ? `<span class="rr-set-ticks"><span class="muted">Allowed:</span>${blockTicks}</span>` : `<span class="muted">channels 36-48 and 149-161 only</span>`}</div>
                 ${routerDfsOff ? `<div class="small warn">Turn on <em>5 GHz DFS Channels</em> in the Firewalla app or MSP (Wi-Fi Settings), or hand-set DFS channels won't hold.</div>` : ""}`;
-            const planSet = b => b !== "5g" ? "" : `<div class="rr-set-row">${widthPick}${noBlocks ? `<span class="warn">${planDefs[b].width} MHz needs DFS channels: turn Use DFS Channels on, or pick another width.</span>` : widthFirst[b] ? `<span class="warn">Set every AP to ${planDefs[b].width} MHz first: channel and power advice follows.</span>` : ""}</div>${dfsSet}`;
-            const recTable = (b, list) => `<div class="st-full"><table class="cl-table tf-table rr-rec"><colgroup>${"<col>".repeat(7)}</colgroup><thead><tr class="th-group"><th></th><th colspan="3" class="rr-g1 rr-gz">Current</th><th colspan="3" class="rr-g1 rr-gz rr-prop">Proposed</th></tr>
-                <tr><th>Access Point</th><th class="num rr-g1" data-export="Current Channel">Channel</th><th class="num" data-export="Current Width">Width</th><th class="num rr-gz" data-export="Current Power">Power</th>
+            // Width from conditions (owner, 6 Dec 2026, D-1420): one line, only
+            // when another width changes whether every AP gets a block of its
+            // own: narrower while APs share and the band is under 40% busy
+            // (sharing costs more than the lost top speed then), wider when
+            // that still gives each its own.
+            const n5 = radios.filter(r => r.band === "5g").length, busiest5 = Math.max(0, ...radios.filter(r => r.band === "5g").map(r => Number(r.busy) || 0));
+            const blocksAt = w => radioPlanDefs({ ...wp, width: { ...wp.width, "5g": w } }, () => n5)["5g"].options.length;
+            const curW = planDefs["5g"].width, curBlocks = blocksAt(curW);
+            const narrower = curBlocks < n5 && busiest5 < RADIO_USE.moderate ? RADIO_PLAN_WIDTHS.filter(w => w < curW).find(w => blocksAt(w) >= n5) : null;
+            const wider = curBlocks >= n5 ? RADIO_PLAN_WIDTHS.filter(w => w > curW).find(w => blocksAt(w) >= n5) : null;
+            const widthHint = narrower ? `<span class="small muted" data-tip="${F.esc(`At ${narrower} MHz each AP's top speed halves (or less), but none shares air; 5 GHz is at most ${busiest5}% busy, so speed to spare`)}">${narrower} MHz: a block of its own for every AP (${blocksAt(narrower)} blocks for ${n5}).</span>`
+                : wider ? `<span class="small muted">${wider} MHz: still a block of its own for every AP (${blocksAt(wider)} blocks for ${n5}), at more speed.</span>` : "";
+            const planSet = b => b !== "5g" ? "" : `<div class="rr-set-row">${widthPick}${noBlocks ? `<span class="warn">${planDefs[b].width} MHz needs DFS channels: turn Use DFS Channels on, or pick another width.</span>` : widthFirst[b] ? `<span class="warn">Set every AP to ${planDefs[b].width} MHz first: channel and power advice follows.</span>` : widthHint}</div>${dfsSet}`;
+            const recTable = (b, list) => `<div class="st-full"><table class="cl-table tf-table rr-rec"><colgroup>${"<col>".repeat(8)}</colgroup><thead><tr class="th-group"><th></th><th colspan="4" class="rr-g1 rr-gz">Current</th><th colspan="3" class="rr-g1 rr-gz rr-prop">Proposed</th></tr>
+                <tr><th>Access Point</th><th class="num rr-g1" data-export="Current Channel">Channel</th><th class="num" data-export="Current Width">Width</th><th class="num" data-export="Current Power">Power</th><th class="num rr-gz" data-export="Current Clients" data-tip="Wi-Fi clients on this AP's radio on this band now">Clients</th>
                 <th class="num rr-g1 rr-prop" data-export="Proposed Channel">Channel</th><th class="num rr-prop" data-export="Proposed Width">Width</th><th class="num rr-gz rr-prop" data-export="Proposed Power">Power</th></tr></thead><tbody>${recRows(b, list)}</tbody></table></div>`;
             // A radio to change: a new channel or width, Wired Only first, or a lower power (D-1001, D-1003).
             const toDo = p => !p.keep || (!p.widthFirst && ["down", "up"].includes(radioPower(data, p).act));
@@ -6651,7 +7235,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             const walkState = w => !w.map ? `<span class="warn">No positions: replace it with the interactive HTML file</span>` : (w.bands || []).map(b => (w.stale || {})[b]
                 ? `<span class="warn" data-tip="${F.esc(w.stale[b].join(" · "))}">${F.esc(F.band(b))} older</span>`
                 : `<span class="good">${F.esc(F.band(b))} current</span>`).join(" · ") || "--";
-            const walkCells = w => `<td>${F.esc(w.file)}</td><td data-sort="${w.start}">${F.dateTime(w.start)}</td><td class="num" data-sort="${w.end - w.start}">${Math.max(1, Math.round((w.end - w.start) / 60))} min</td>
+            // A floor-plan scan (D-1427): its spots instead of a length of time, and the measured line's real length.
+            const scaleBox = p => p.line ? `<div class="small rr-scale">Measured line <input type="text" inputmode="decimal" size="4" data-view-action="sw-scale" data-value="${p.id}" value="${F.esc(String(p.length ?? ""))}" aria-label="Real length of the measured line, metres"> m${p.nl_length != null && p.length !== p.nl_length ? ` <span class="muted">(NetLens ${p.nl_length})</span>` : ""}</div>` : "";
+            const walkCells = w => `<td>${F.esc(w.file)}${w.plan ? scaleBox(w.plan) : ""}</td><td data-sort="${w.start}">${F.dateTime(w.start)}</td>${w.plan
+                ? `<td class="num" data-sort="${w.plan.spots}"${w.plan.dropped ? ` data-tip="${F.esc(`${w.plan.dropped} spot${w.plan.dropped === 1 ? "" : "s"} repeated the scan before: left out`)}"` : ""}>${w.plan.spots} spots</td>`
+                : `<td class="num" data-sort="${w.end - w.start}">${Math.max(1, Math.round((w.end - w.start) / 60))} min</td>`}
                 <td class="num">${w.readings}</td><td>${walkState(w)}</td>`;
             const byLevel = Object.fromEntries((sw.walks || []).filter(w => w.level).map(w => [w.level, w]));
             const walkRows = WALK_LEVELS.map(([lv, nm]) => { const w = byLevel[lv];
@@ -6660,7 +7248,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 + (sw.walks || []).filter(w => !w.level).map(w => `<tr><td>${levelPick("sw-floor", String(w.id), "", "Floor Not Set")}</td>${walkCells(w)}<td>${btn("plain", "sw-delete", String(w.id), "Delete")}</td></tr>`).join("");
             const bandsWalked = ["2g", "5g", "6g"].filter(b => (sw.bands || {})[b]?.moments);
             const apFloors = sw.ap_floors || {}, hasAp = lv => Object.values(apFloors).some(f => f.level === lv);
-            const coverMaps = walkMaps(sw, names);
+            walkData = data;
+            const devNames = Object.fromEntries((data.devices || []).map(d => [String(d.mac || "").toUpperCase(), d.name]));
+            const coverMaps = walkMaps(sw, names, devNames), coverLarge = (walkOpen ? walkLarge(data, sw, names) : "") + `<button type="button" hidden data-view-action="sw-js" data-value="{}"></button>`;
             // Access points: one row per AP, so each AP has one floor (owner,
             // 5 Dec 2026, D-1287); a cell per band walked, counts on hover.
             const apIds = [...new Set(bandsWalked.flatMap(b => Object.keys(sw.bands[b].aps || {})))];
@@ -6726,7 +7316,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         </ol>
                     </details>
                 </section>
-            </div>`;
+            </div>${coverLarge}`;
         }
     };
 

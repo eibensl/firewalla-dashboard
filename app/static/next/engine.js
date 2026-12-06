@@ -2075,7 +2075,7 @@
         const kindText = e => ({ channel: `Channel ${e.before} → ${e.after}${e.radar ? " · radar (worked out)" : ""}`,
             radar: `Radar${e.radar_chan ? ` on channel ${e.radar_chan}${e.radar_freq ? ` (${e.radar_freq} MHz)` : ""}` : ""}: left ${e.before ?? "?"}${e.after ? ` for ${e.after}` : ""}`, width: `Width ${e.before} → ${e.after} MHz`, power: `Power ${e.before} → ${e.after}`,
             puncture: Number(e.after) ? `Puncturing on (${e.after})` : "Puncturing off" })[e.kind] || e.kind;
-        const bands = h.bands.map(b => `<div class="rh-band"><strong>${F.esc(b.label)}</strong> <span class="small muted">now ${F.esc(String(b.channel))}, ${F.esc(String(b.width ?? "--"))} MHz, power ${F.esc(String(b.power ?? "--"))}</span>
+        const bands = h.bands.map(b => `<div class="rh-band"><strong>${F.esc(b.label)}</strong> <span class="small muted">now ${F.esc(String(F.ch(b.band, b.channel, b.width)))}, ${F.esc(String(b.width ?? "--"))} MHz, power ${F.esc(String(b.power ?? "--"))}</span>
             <div class="small">${b.lines.map(F.esc).join(" · ")}${b.shares.length ? `<br>Same channel space now as: ${b.shares.map(F.esc).join(", ")}` : ""}</div></div>`).join("");
         const list = radioAll[key] || h.events;
         const rows = list.map(e => `<tr><td>${F.dateTime(e.at)}</td><td>${F.band(e.band)}</td><td>${F.esc(kindText(e))}</td>`
@@ -2138,7 +2138,7 @@
         const w = d.wifi && d.wifi.connection_type === "wifi" ? d.wifi : null, wired = d.wired, link = D.wifiLink(w);
         const tone = (v, good, fair) => v === undefined || v === null ? "" : v >= good ? "good" : v >= fair ? "warn" : "bad";
         const connection = w ? [row("Access point", F.go(F.esc(w.ap_name), F.target("wifi", { ap: w.ap_name }))), row("SSID", F.esc(w.ssid || "--")),
-                row("Band · channel", `${F.band(w.band)} · ${w.channel ?? "--"}`), row("Signal", `<span class="${tone(w.rssi, -60, -70)}">${w.rssi} dBm</span> · SNR <span class="${tone(w.snr, 25, 15)}">${w.snr} dB</span>`),
+                row("Band · channel", `${F.band(w.band)} · ${F.ch(w.band, w.channel, state.data?.access_points?.[w.ap_id]?.radios_live?.[w.band]?.width_mhz) ?? "--"}`), row("Signal", `<span class="${tone(w.rssi, -60, -70)}">${w.rssi} dBm</span> · SNR <span class="${tone(w.snr, 25, 15)}">${w.snr} dB</span>`),
                 row("Link ↓ / ↑", `${D.linkText(link)} · ${link.streams || "--"}`)]
             : wired ? [row("Switch", F.go(F.esc(wired.switch_name), F.target("wired", { switch: wired.switch_name }))), row("Port", F.esc(wired.port)),
                 row("Link speed", F.linkSpeed(wired.link_speed)), row("VLAN", F.esc(wired.vlan_id ?? "--"))]

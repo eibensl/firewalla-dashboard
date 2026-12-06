@@ -239,6 +239,15 @@
         band(code) {
             return { "2g": "2.4 GHz", "5g": "5 GHz", "6g": "6 GHz" }[code] || F.esc(code || "--");
         },
+        // A 5 GHz channel as the standard (first) channel of its block at that
+        // width (owner, 6 Dec 2026, D-1423): at 80 MHz 56 is block 52-64 and
+        // reads 52. Other bands, 20 MHz or no width: the channel as it is.
+        ch(band, channel, width) {
+            const c = Number(channel), starts = { 160: [36, 100], 80: [36, 52, 100, 116, 132, 149], 40: [36, 44, 52, 60, 100, 108, 116, 124, 132, 140, 149, 157] }[Number(width)];
+            if (band !== "5g" || !Number.isFinite(c) || !starts || channel === null || channel === "") return channel;
+            const s = starts.filter(x => x <= c).pop();
+            return s == null ? channel : s;
+        },
         count(value) {
             const n = F.num(value);
             return n === null ? "--" : FMT_COUNT.format(n);
@@ -928,7 +937,7 @@
                 <div class="tr thead"><div>Radio</div><div class="num">Channel</div><div class="num">Width</div><div class="num">TX power</div></div>
                 ${radios.map(([band, r]) => `<div class="tr">
                     <div>${F.go(F.esc(r.label || F.band(band)), clients(band))}</div>
-                    <div class="num">${F.esc(r.channel ?? "--")}</div>
+                    <div class="num">${F.esc(F.ch(band, r.channel, r.width_mhz) ?? "--")}</div>
                     <div class="num">${r.width_mhz ? F.unit(r.width_mhz, "MHz") : "--"}</div>
                     <div class="num">${F.esc(r.tx_power ?? "--")}</div>
                 </div>`).join("")}
@@ -1982,7 +1991,7 @@
             const clients = stations.filter(s => s.band === band);
             const tipHtml = tipAttrs("band-" + band, `${ap.name} · ${F.band(band)}`, "Radio", [
                 ["Clients", F.count(count)],
-                ["Channel", F.esc(radio.channel ?? "--")],
+                ["Channel", F.esc(F.ch(band, radio.channel, radio.width_mhz) ?? "--")],
                 ["Width", radio.width_mhz ? F.unit(radio.width_mhz, "MHz") : "--"],
                 ["TX power", F.esc(radio.tx_power ?? "--")],
                 ["Average signal", avg(clients) !== null ? F.unit(avg(clients), "dBm") : "--"],
@@ -2512,7 +2521,7 @@
             return tipAttrs(key, a.name, a.model || "Access point", [
                 ["Health", D.gearHealthHtml(a)],
                 ["Clients", BANDS.map(b => `${F.band(b)} ${st.filter(s => s.band === b).length}`).join(" · ")],
-                ["Channels", BANDS.map(b => `${F.band(b)} ${a.radio_settings?.[b]?.channel ?? "--"}`).join(" · ")],
+                ["Channels", BANDS.map(b => `${F.band(b)} ${F.ch(b, a.radio_settings?.[b]?.channel, a.radio_settings?.[b]?.width_mhz) ?? "--"}`).join(" · ")],
                 ["Backhaul", F.esc(a.backhaul_state || "--")],
                 ["Uplink", F.esc(a.uplink_name ? `${a.uplink_name}${a.uplink_port ? " · " + a.uplink_port : ""}` : "--")],
                 ["Link", F.linkSpeed(a.link_speed)]

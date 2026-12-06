@@ -14,6 +14,7 @@ from datetime import datetime
 from collections import Counter
 import requests
 from fastapi import Body
+from fastapi.responses import FileResponse, Response
 
 from core import (
     DATA_DIR, natural_key,
@@ -718,6 +719,10 @@ def wifi_status_worker():
                 wifi_clients_note(wifi_stations, time.time())
             except Exception as exc:
                 print("Wi-Fi client signal error:", exc)
+            try:
+                radio_air_note(ap_data, wifi_stations, time.time())
+            except Exception as exc:
+                print("Radio air error:", exc)
 
             # Equipment Health logs every label change; a unit shows red
             # only after 60 s bad (health_shown).
@@ -3272,6 +3277,127 @@ def wifi_signal_note(stations, now):
 
 
 # ------------------------------------------------------------
+# OWN AIR AND OUTSIDE AIR (owner, 6 Dec 2026, D-1416): how much of a radio's
+# busy air is its own traffic. The APs report one busy figure per band
+# (channelUtilization, the free share) and, per radio interface, running
+# totals of bytes sent and received (txBytes / rxBytes); the AP's own split
+# of its busy time is behind a debug switch on the AP (router searched 6 Dec
+# 2026). Own air = each minute's bytes over the rate they moved at: the
+# radio's clients' link rates (the AP's rate to a client for bytes sent,
+# the client's rate to the AP for bytes received), weighted by the traffic
+# each moved, at RADIO_AIR_EFFICIENCY of the link rate (headers,
+# acknowledgements, waits). Outside = busy minus own, never under 0.
+# Beacons and resends aren't in the bytes, so own reads a little low and
+# outside a little high. The APs send a fresh report every few minutes,
+# so a reading is taken at each new report and timed by the AP's own
+# report clock (ts). Figures over the last hour; each hour's
+# totals kept 7 days (meta "radio_air") for the quiet-hours check: in an
+# hour your own traffic took under RADIO_AIR_QUIET % of the air, busy was
+# outside air alone. No extra reads: the bytes come in the AP status the
+# dashboard already reads.
+# ------------------------------------------------------------
+RADIO_AIR_EFFICIENCY = 0.6
+RADIO_AIR_WINDOW = 3600
+RADIO_AIR_QUIET = 2.0
+RADIO_AIR_KEEP = 7 * 86400
+RADIO_AIR_RATE = {"2g": 50.0, "5g": 300.0, "6g": 600.0}   # Mbps, for a radio with no clients to read a rate from
+radio_air = {"last": {}, "window": {}, "data": None, "saved": 0, "reports": 0}
+radio_air_lock = threading.Lock()
+
+
+def radio_air_note(ap_data, stations, now):
+    try:
+        radio_air_take(ap_data, stations, now)
+        state["radio_air_status"] = {"ok": True, "reports": radio_air["reports"], "at": round(now)}
+    except Exception as exc:
+        # Shown in the status answer (the container log is out of reach).
+        state["radio_air_status"] = {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:300], "at": round(now)}
+        raise
+
+
+def radio_air_take(ap_data, stations, now):
+    with radio_air_lock:
+        if radio_air["data"] is None:
+            with eh_lock, eh_db() as c:
+                radio_air["data"] = eh_meta(c, "radio_air") or {"hours": {}}
+        d = radio_air["data"]
+        # Each radio's clients' link rates, weighted by the traffic each moved
+        # (a harmonic mean: airtime is bytes over rate, client by client).
+        rates = {}
+        for st in (stations or {}).values():
+            r = rates.setdefault(f"{st.get('ap_id')}|{st.get('band')}", {"tx": [0.0, 0.0], "rx": [0.0, 0.0]})
+            for way, rate, moved in (("tx", st.get("tx_rate"), st.get("traffic_rx_mbps")), ("rx", st.get("rx_rate"), st.get("traffic_tx_mbps"))):
+                rate = safe_number(rate)
+                if rate and rate > 0:
+                    w = (safe_number(moved) or 0) + 0.01
+                    r[way][0] += w
+                    r[way][1] += w / rate
+        hour = str(int(now // 3600 * 3600))
+        out = {}
+        for uid, ap in (ap_data or {}).items():
+            if not isinstance(ap, dict):
+                continue
+            free = ap.get("channelUtilization") or {}
+            report = safe_number(ap.get("ts")) or safe_number(ap.get("checkedIn"))
+            sums = {}
+            for radio in (ap.get("aps") or {}).values():
+                if isinstance(radio, dict) and radio.get("band") in ("2g", "5g", "6g"):
+                    s = sums.setdefault(radio["band"], [0.0, 0.0])
+                    s[0] += safe_number(radio.get("txBytes")) or 0
+                    s[1] += safe_number(radio.get("rxBytes")) or 0
+            for band, (tx, rx) in sums.items():
+                key = f"{uid}|{band}"
+                f = safe_number(free.get(band))
+                prev = radio_air["last"].get(key)
+                if report is None or (prev is not None and prev[0] == report):
+                    continue   # no new report from this AP yet
+                radio_air["last"][key] = (report, tx, rx)
+                radio_air["reports"] += 1
+                if f is None or prev is None:
+                    continue
+                secs = report - prev[0]
+                # A restarted AP (counters back to 0) or a gap starts afresh.
+                if tx < prev[1] or rx < prev[2] or secs <= 0 or secs > 3600:
+                    continue
+                busy = max(0.0, min(100.0, 100.0 - f))
+                rt = rates.get(key) or {}
+                rate = lambda way: (rt[way][0] / rt[way][1]) if rt.get(way) and rt[way][1] > 0 else RADIO_AIR_RATE[band]
+                air = ((tx - prev[1]) * 8 / (rate("tx") * 1e6) + (rx - prev[2]) * 8 / (rate("rx") * 1e6)) / RADIO_AIR_EFFICIENCY
+                air = min(air, secs * busy / 100.0)
+                win = radio_air["window"].setdefault(key, [])
+                win.append((now, secs, air, busy * secs))
+                while win and win[0][0] < now - RADIO_AIR_WINDOW:
+                    win.pop(0)
+                h = d["hours"].setdefault(hour, {}).setdefault(key, [0.0, 0.0, 0.0])
+                h[0] += secs
+                h[1] += air
+                h[2] += busy * secs
+        for h in [h for h in d["hours"] if int(h) < now - RADIO_AIR_KEEP]:
+            del d["hours"][h]
+        for key, win in radio_air["window"].items():
+            secs = sum(x[1] for x in win)
+            if secs < 300:
+                continue
+            busy, own = sum(x[3] for x in win) / secs, 100.0 * sum(x[2] for x in win) / secs
+            # Quiet hours (at least half an hour read, own traffic under 2%):
+            # the middle busy of those hours is outside air measured directly.
+            quiet = sorted(v[2] / v[0] for hr, by in d["hours"].items() for k, v in by.items()
+                           if k == key and v[0] >= 1800 and 100.0 * v[1] / v[0] < RADIO_AIR_QUIET)
+            # The last 24 hours (the plan reads this: steadier than 15 minutes).
+            day = [v for hr, by in d["hours"].items() if int(hr) >= now - 86400 for k, v in by.items() if k == key]
+            day_s = sum(v[0] for v in day)
+            day_out = round(max(0.0, (sum(v[2] for v in day) - 100.0 * sum(v[1] for v in day)) / day_s), 1) if day_s >= 3600 else None
+            out[key] = {"busy": round(busy, 1), "own": round(own, 1), "outside": round(max(0.0, busy - own), 1),
+                        "outside_24h": day_out, "hours_24h": round(day_s / 3600, 1),
+                        "quiet_outside": round(quiet[len(quiet) // 2], 1) if quiet else None, "quiet_hours": len(quiet)}
+        state["radio_air"] = out
+        if now - radio_air["saved"] >= 600:
+            with eh_lock, eh_db() as c:
+                eh_meta(c, "radio_air", d)
+            radio_air["saved"] = now
+
+
+# ------------------------------------------------------------
 # WI-FI CLIENTS BY RADIO (owner, 5 Dec 2026, D-1279): every Wi-Fi client,
 # fixed and moving, on the radio ("ap|band") it is on, once a minute: an
 # hour's minutes, RSSI (sum and weakest) and SNR (sum), and the link rates
@@ -3579,8 +3705,10 @@ def site_walks_load():
 
 
 def site_walk_parse(text):
-    """NetLens interactive HTML -> [[time, bssid, band, channel, width, rssi,
-    network, vendor, floor, x, y]] (owner, 6 Dec 2026, D-1411). The page
+    """NetLens interactive HTML -> (readings, plan, picture): readings
+    [[time, bssid, band, channel, width, rssi, network, vendor, floor, x, y]]
+    (owner, 6 Dec 2026, D-1411); plan and picture only for a floor-plan
+    scan (D-1427, below), else None. The page
     carries its data as JSON: "rad" lists the radios heard (b = BSSID,
     s = network, f = frequency in MHz) and "sm" the readings, 16 bytes each:
     x and y in metres from where the walk began (the phone's own estimate),
@@ -3594,7 +3722,12 @@ def site_walk_parse(text):
         raise bad
     try:
         d = json.loads(m.group(1))
-        raw, radios = base64.b64decode(d["sm"]), {int(r["i"]): r for r in d["rad"]}
+        radios = {int(r["i"]): r for r in d["rad"]}
+        # A walk carries its readings in "sm" (base64); in a floor-plan scan
+        # "sm" is a display switch (true/false) and the readings are "rs".
+        raw = base64.b64decode(d["sm"]) if isinstance(d.get("sm"), str) else None
+        if raw is None and not isinstance(d.get("rs"), list):
+            raise bad
     except (ValueError, KeyError, TypeError):
         raise bad
     try:
@@ -3602,22 +3735,115 @@ def site_walk_parse(text):
     except ValueError:
         start = time.time()
     start = int(start // SITE_WALK_MOMENT * SITE_WALK_MOMENT)
-    out, scan, seen = [], 0, set()
-    for k in range(min(len(raw) // 16, SITE_WALK_MAX_ROWS)):
-        x, y, rssi, _, ri = struct.unpack_from("<ffhHI", raw, k * 16)
-        if ri in seen:
-            scan, seen = scan + 1, set()
-        seen.add(ri)
+    out = []
+
+    def add(t, ri, rssi, x, y):
         r = radios.get(ri) or {}
         bssid, f = str(r.get("b") or "").upper(), safe_number(r.get("f"))
         if not f or not re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}", bssid) or not (math.isfinite(x) and math.isfinite(y)):
-            continue
+            return
         band = "2g" if f < 3000 else "5g" if f < 5925 else "6g"
         ch = 14 if f == 2484 else int(f - {"2g": 2407, "5g": 5000, "6g": 5950}[band]) // 5
-        out.append([start + scan * SITE_WALK_MOMENT, bssid, band, ch, None, int(rssi), str(r.get("s") or "").strip()[:64], "", "", round(x, 2), round(y, 2)])
+        out.append([t, bssid, band, ch, None, int(rssi), str(r.get("s") or "").strip()[:64], "", "", round(x, 2), round(y, 2)])
+
+    if raw is None:
+        plan, picture = site_walk_parse_plan(d, start, add)
+    else:
+        plan = picture = None
+        scan, seen = 0, set()
+        for k in range(min(len(raw) // 16, SITE_WALK_MAX_ROWS)):
+            x, y, rssi, _, ri = struct.unpack_from("<ffhHI", raw, k * 16)
+            if ri in seen:
+                scan, seen = scan + 1, set()
+            seen.add(ri)
+            add(start + scan * SITE_WALK_MOMENT, ri, rssi, x, y)
     if not out:
         raise ValueError("No Wi-Fi readings found in the file.")
-    return out
+    return out, plan, picture
+
+
+SITE_WALK_PLAN_DIR = os.path.join(DATA_DIR, "site-walk-plans")
+SITE_WALK_PLAN_MAX = 8 * 1024 * 1024   # bytes of plan picture
+
+
+def site_walk_parse_plan(d, start, add):
+    """A NetLens floor-plan scan (owner, 6 Dec 2026, D-1426/D-1427): "rs"
+    lists the spots tapped on the plan, each {x, y in the picture's pixels,
+    s: [[radio, dBm], ...]}, one full scan each; "img" the plan picture
+    (w, h, a data: URL); "ol" the line measured in NetLens (p: its ends as
+    [index, x, y], pm: its length in metres, mpp: metres per pixel). Each
+    spot is one moment, SITE_WALK_MOMENT apart (no time per spot). A spot
+    whose readings equal the spot before it exactly is a scan the phone
+    hadn't renewed (Android allows an app 4 scans in 2 minutes): left out
+    and counted. x, y stay in pixels; the walk's scale turns them into
+    metres (site_walk_mpp), so a corrected length needs no re-reading.
+    -> (plan, picture bytes)."""
+    bad = ValueError("This floor-plan export has no plan picture or spots.")
+    try:
+        img = d["img"]
+        m = re.match(r"data:image/(jpeg|png);base64,(.+)$", str(img["s"]), re.S)
+        picture = base64.b64decode(m.group(2)) if m else b""
+        w, h = int(img["w"]), int(img["h"])
+        spots = list(d["rs"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise bad
+    if not picture or len(picture) > SITE_WALK_PLAN_MAX or not (picture[:2] == b"\xff\xd8" or picture[:8] == b"\x89PNG\r\n\x1a\n"):
+        raise bad
+    ol, line = d.get("ol") or {}, None
+    try:
+        ends = {int(q[0]): (float(q[1]), float(q[2])) for q in ol.get("p") or []}
+        a, z = (ol.get("l") or [[None, None]])[0][:2]
+        if a in ends and z in ends:
+            line = [round(v, 2) for v in ends[a] + ends[z]]
+    except (TypeError, ValueError, IndexError):
+        line = None
+    length, mpp = safe_number(ol.get("pm")), safe_number(ol.get("mpp"))
+    prev, n, dropped = None, 0, 0
+    for spot in spots:
+        try:
+            s = {int(i): int(v) for i, v in spot.get("s") or []}
+            x, y = float(spot["x"]), float(spot["y"])
+        except (TypeError, ValueError, KeyError, AttributeError):
+            continue
+        if not s:
+            continue
+        if s == prev:
+            dropped += 1
+            continue
+        prev = s
+        for ri, v in s.items():
+            add(start + n * SITE_WALK_MOMENT, ri, v, x, y)
+        n += 1
+    plan = {"w": w, "h": h, "type": "png" if picture[:4] == b"\x89PNG" else "jpeg", "line": line,
+            "nl_length": round(length, 3) if length else None, "length": round(length, 3) if length else None,
+            "nl_mpp": mpp, "spots": n, "dropped": dropped}
+    return plan, picture
+
+
+def site_walk_mpp(plan):
+    """Metres per picture pixel: the measured line's length (as set on the
+    page, else NetLens's) over its length in pixels; NetLens's own figure
+    when the file has no line."""
+    line, length = plan.get("line"), safe_number(plan.get("length"))
+    if line and length:
+        px = math.hypot(line[2] - line[0], line[3] - line[1])
+        if px > 0:
+            return length / px
+    return safe_number(plan.get("nl_mpp")) or 0.05
+
+
+def site_walk_plan_file(wid, plan):
+    return os.path.join(SITE_WALK_PLAN_DIR, f"{int(wid)}.{'png' if (plan or {}).get('type') == 'png' else 'jpg'}")
+
+
+def site_walk_plan_drop(walks):
+    """Removes the plan pictures of walks that are gone."""
+    for w in walks:
+        if w.get("plan"):
+            try:
+                os.remove(site_walk_plan_file(w["id"], w["plan"]))
+            except OSError:
+                pass
 
 
 # The locally administered bits of a MAC's first byte (0x02) and the next
@@ -3761,16 +3987,21 @@ def site_walks_publish():
             heard_at.setdefault(ap, {}).setdefault(level, []).append(sig)   # for the AP's floor
             m = moments.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), {})
             m[ap] = max(sig, m.get(ap, -200))
-        site_walk_fill(moments)
+        if not w.get("plan"):   # a floor-plan spot is a full scan of its own (D-1427)
+            site_walk_fill(moments)
         # Coverage Map (owner, 6 Dec 2026, D-1411): per band, each spot's
         # place (the middle of where the phone read your APs in that scan)
         # and each AP's signal there: [x, y, [dBm or None, in the order of
         # "aps"]], so the page can draw any choice of APs (D-1412).
         # A walk from a CSV (before D-1411) has no places: no map.
+        # A floor-plan scan's places are picture pixels: metres by its scale,
+        # y downwards as on the picture (D-1427).
+        plan = w.get("plan")
+        mpp = site_walk_mpp(plan) if plan else 1
         places = {}
         for x, ap in tagged:
             if ap and len(x) > 10:
-                places.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), []).append(x[9:11])
+                places.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), []).append([x[9] * mpp, x[10] * mpp])
         ids, cover = sorted({ap for m in moments.values() for ap in m}), {}
         for (t, band), m in sorted(moments.items()):
             p = places.get((t, band))
@@ -3778,6 +4009,10 @@ def site_walks_publish():
                 cover.setdefault(band, []).append([round(sum(q[0] for q in p) / len(p), 1), round(sum(q[1] for q in p) / len(p), 1),
                                                    [round(m[ap]) if ap in m else None for ap in ids]])
         out_walks[-1]["map"] = {"aps": ids, "bands": cover} if cover else None
+        if plan:
+            out_walks[-1]["plan"] = {**{k: plan.get(k) for k in ("w", "h", "line", "length", "nl_length", "spots", "dropped")}, "mpp": mpp, "id": w["id"]}
+            if cover:
+                out_walks[-1]["map"]["plan"] = out_walks[-1]["plan"]
         # Band gaps at one AP (owner, 5 Dec 2026, D-1297): at each spot an AP
         # serves on 5 GHz (-75 dBm or better, border spots left out), its
         # 5 GHz minus its own 2.4 GHz ("5-2") and its 6 GHz minus its own
@@ -3940,7 +4175,12 @@ def site_walks_publish():
         lv = {k: median(v) for k, v in (heard_at.get(ap) or {}).items() if k in SITE_WALK_LEVELS and len(v) >= 3}
         if len(lv) >= 2:
             ap_floors[ap] = {"level": max(lv, key=lv.get), "how": "walks"}
-    state["site_walk"] = {"walks": out_walks, "bands": bands, "neighbours": nb, "ap_floors": ap_floors, "band_gaps": band_gaps, "settings_log": slog, "published": time.time()}
+    with eh_lock, eh_db() as c:
+        places = eh_meta(c, "site_walk_places") or {}
+        movable = eh_meta(c, "site_walk_ap_movable") or {}
+    state["site_walk"] = {"walks": out_walks, "bands": bands, "neighbours": nb, "ap_floors": ap_floors, "band_gaps": band_gaps, "settings_log": slog,
+                          "ap_movable": movable,
+                          "places": {"aps": places.get("aps") or {}, "devices": places.get("devices") or {}, "points": places.get("points") or {}}, "published": time.time()}
 
 
 @app.post("/api/site-walk/upload")
@@ -3952,7 +4192,7 @@ def api_site_walk_upload(payload: dict = Body(default={})):
     if not isinstance(text, str) or not text.strip():
         return {"ok": False, "error": "The file was empty."}
     try:
-        readings = site_walk_parse(text)
+        readings, plan, picture = site_walk_parse(text)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
     # The floor comes from the floor's own Add Walk button (owner, 5 Dec 2026,
@@ -3978,13 +4218,24 @@ def api_site_walk_upload(payload: dict = Body(default={})):
         power = site_walk_power_then(max(x[0] for x in readings),
                                      [(ap, band) for ap, a in (state.get("access_points") or {}).items()
                                       for band, r in (a.get("radios_live") or {}).items() if r and r.get("tx_power") is not None])
-        walks.append({"id": max([w["id"] for w in walks + replaced] + [0]) + 1, "file": file, "uploaded_at": time.time(),
-                      "level": level, "readings": readings, "power": power})
+        wid = max([w["id"] for w in walks + replaced] + [0]) + 1
+        if plan:
+            try:
+                os.makedirs(SITE_WALK_PLAN_DIR, exist_ok=True)
+                with open(site_walk_plan_file(wid, plan), "wb") as f:
+                    f.write(picture)
+            except OSError as exc:
+                return {"ok": False, "error": f"The plan picture couldn't be saved: {exc}"}
+        walks.append({"id": wid, "file": file, "uploaded_at": time.time(),
+                      "level": level, "readings": readings, "power": power, **({"plan": plan} if plan else {})})
+        dropped = replaced + walks[:-SITE_WALK_MAX_WALKS]
         del walks[:-SITE_WALK_MAX_WALKS]
         with eh_lock, eh_db() as c:
             eh_meta(c, "site_walks", walks)
+        site_walk_plan_drop(dropped)
         site_walks_publish()
-    return {"ok": True, "readings": len(readings), "level": level, "replaced": [w["file"] for w in replaced]}
+    return {"ok": True, "readings": len(readings), "level": level, "replaced": [w["file"] for w in replaced],
+            "spots": plan["spots"] if plan else None, "repeats": plan["dropped"] if plan else None}
 
 
 @app.post("/api/site-walk/floor")
@@ -4008,8 +4259,28 @@ def api_site_walk_floor(payload: dict = Body(default={})):
         w["level"] = level
         with eh_lock, eh_db() as c:
             eh_meta(c, "site_walks", walks)
+        site_walk_plan_drop(replaced)
         site_walks_publish()
     return {"ok": True, "replaced": [o["file"] for o in replaced]}
+
+
+@app.post("/api/site-walk/ap-movable")
+def api_site_walk_ap_movable(payload: dict = Body(default={})):
+    """Tag an AP Movable or Fixed (owner, 6 Dec 2026, D-1437): advice to
+    move an AP is given only for Movable ones. Not tagged = Fixed."""
+    ap = str(payload.get("ap") or "").upper()
+    if ap not in (state.get("access_points") or {}):
+        return {"ok": False, "error": "Unknown access point."}
+    with site_walks_lock:
+        with eh_lock, eh_db() as c:
+            movable = eh_meta(c, "site_walk_ap_movable") or {}
+            if payload.get("movable"):
+                movable[ap] = True
+            else:
+                movable.pop(ap, None)
+            eh_meta(c, "site_walk_ap_movable", movable)
+        site_walks_publish()
+    return {"ok": True, "movable": bool(payload.get("movable"))}
 
 
 @app.post("/api/site-walk/ap-floor")
@@ -4028,6 +4299,11 @@ def api_site_walk_ap_floor(payload: dict = Body(default={})):
             else:
                 floors.pop(ap, None)
             eh_meta(c, "site_walk_ap_floors", floors)
+            # An AP placed on another floor (D-1428) is unplaced: it starts again at the suggested spot.
+            places = eh_meta(c, "site_walk_places") or {}
+            if (places.get("aps") or {}).get(ap, {}).get("level") not in (None, level):
+                places["aps"].pop(ap)
+                eh_meta(c, "site_walk_places", places)
         site_walks_publish()
     return {"ok": True}
 
@@ -4043,11 +4319,120 @@ def api_site_walk_delete(payload: dict = Body(default={})):
         keep = [w for w in walks if w["id"] != wid]
         if len(keep) == len(walks):
             return {"ok": False, "error": "That walk is already gone."}
+        gone = [w for w in walks if w["id"] == wid]
         walks[:] = keep
         with eh_lock, eh_db() as c:
             eh_meta(c, "site_walks", walks)
+        site_walk_plan_drop(gone)
         site_walks_publish()
     return {"ok": True}
+
+
+@app.post("/api/site-walk/scale")
+def api_site_walk_scale(payload: dict = Body(default={})):
+    """The real length, in metres, of the line measured on a floor-plan
+    scan (owner, 6 Dec 2026, D-1427): every distance on that floor follows
+    it. 0 or empty = NetLens's length again."""
+    try:
+        wid = int(payload.get("id"))
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "Which scan?"}
+    length = safe_number(payload.get("length"))
+    if length is not None and not (0.1 <= length <= 200):
+        return {"ok": False, "error": "Give the length in metres, 0.1 to 200."}
+    with site_walks_lock:
+        walks = site_walks_load()
+        w = next((w for w in walks if w["id"] == wid), None)
+        if not w or not w.get("plan"):
+            return {"ok": False, "error": "That floor-plan scan is gone."}
+        if not w["plan"].get("line"):
+            return {"ok": False, "error": "This scan has no measured line to set."}
+        w["plan"]["length"] = round(length, 3) if length else w["plan"].get("nl_length")
+        with eh_lock, eh_db() as c:
+            eh_meta(c, "site_walks", walks)
+        site_walks_publish()
+    return {"ok": True, "length": w["plan"]["length"]}
+
+
+SITE_WALK_MOUNTS = ("ceiling", "desk", "wall")
+
+
+@app.post("/api/site-walk/place")
+def api_site_walk_place(payload: dict = Body(default={})):
+    """Where an AP, a fixed Wi-Fi device or a lining-up point is (owner,
+    6 Dec 2026, D-1426, D-1428): {kind: "ap", "device" or "point", key (a
+    MAC; a point "ap:<MAC>" or "p<n>"), level, x, y in that floor's plan
+    picture pixels; an AP also mount (ceiling, desk, wall) and facing
+    (degrees on the picture, 0 = up; a wall mount's front); a new point its
+    name}, or {kind, key, level, remove: true} (a point: its mark on that
+    floor). Placing an AP sets its floor (D-1284)."""
+    kind, key = str(payload.get("kind") or ""), str(payload.get("key") or "")
+    key = key if kind == "point" else key.upper()
+    mac = r"[0-9A-F]{2}(:[0-9A-F]{2}){5}"
+    if kind == "point":
+        # A lining-up point (D-1428): "ap:<MAC>" (where that AP sits above
+        # or below on this floor) or "p<n>" (a point of the owner's own).
+        if not (re.fullmatch(r"p\d{1,4}", key) or (key.startswith("ap:") and re.fullmatch(mac, key[3:].upper()))):
+            return {"ok": False, "error": "Which point?"}
+        key = key if key.startswith("p") else "ap:" + key[3:].upper()
+    elif kind not in ("ap", "device") or not re.fullmatch(mac, key):
+        return {"ok": False, "error": "Which access point or device?"}
+    if kind == "ap" and key not in (state.get("access_points") or {}):
+        return {"ok": False, "error": "Unknown access point."}
+    with site_walks_lock:
+        with eh_lock, eh_db() as c:
+            places = eh_meta(c, "site_walk_places") or {}
+            if kind == "point":
+                pts = places.setdefault("points", {})
+                level = str(payload.get("level") or "")
+                if level not in SITE_WALK_LEVELS:
+                    return {"ok": False, "error": "Which floor?"}
+                pt = pts.setdefault(key, {"at": {}})
+                if payload.get("remove"):
+                    pt["at"].pop(level, None)
+                    if not pt["at"]:
+                        pts.pop(key)
+                else:
+                    x, y = safe_number(payload.get("x")), safe_number(payload.get("y"))
+                    if x is None or y is None or not (-5000 <= x <= 20000 and -5000 <= y <= 20000):
+                        return {"ok": False, "error": "Where on the plan?"}
+                    if payload.get("name"):
+                        pt["name"] = str(payload["name"]).strip()[:40]
+                    pt["at"][level] = {"x": round(x, 1), "y": round(y, 1)}
+            elif payload.get("remove"):
+                places.setdefault("aps" if kind == "ap" else "devices", {}).pop(key, None)
+            else:
+                group = places.setdefault("aps" if kind == "ap" else "devices", {})
+                old = group.get(key) or {}
+                level = str(payload.get("level") or old.get("level") or "")
+                x, y = safe_number(payload.get("x", old.get("x"))), safe_number(payload.get("y", old.get("y")))
+                if level not in SITE_WALK_LEVELS or x is None or y is None or not (-5000 <= x <= 20000 and -5000 <= y <= 20000):
+                    return {"ok": False, "error": "Where on which floor?"}
+                spot = {"level": level, "x": round(x, 1), "y": round(y, 1), "at": round(time.time())}
+                if kind == "ap":
+                    mount = str(payload.get("mount") or old.get("mount") or "ceiling")
+                    facing = safe_number(payload.get("facing", old.get("facing")))
+                    if mount not in SITE_WALK_MOUNTS:
+                        return {"ok": False, "error": "Mounting: ceiling, desk or wall."}
+                    spot.update(mount=mount, facing=round(facing % 360) if facing is not None else 0)
+                    floors = eh_meta(c, "site_walk_ap_floors") or {}
+                    if floors.get(key) != level:
+                        floors[key] = level
+                        eh_meta(c, "site_walk_ap_floors", floors)
+                group[key] = spot
+            eh_meta(c, "site_walk_places", places)
+        site_walks_publish()
+    return {"ok": True}
+
+
+@app.get("/api/site-walk/plan/{wid}")
+def api_site_walk_plan(wid: int):
+    """A floor-plan scan's picture (D-1427)."""
+    w = next((w for w in site_walks_load() if w["id"] == wid and w.get("plan")), None)
+    path = site_walk_plan_file(wid, w["plan"]) if w else None
+    if not path or not os.path.exists(path):
+        return Response(status_code=404)
+    return FileResponse(path, media_type=f"image/{w['plan'].get('type') or 'jpeg'}", headers={"Cache-Control": "private, max-age=86400"})
 
 
 # ------------------------------------------------------------
