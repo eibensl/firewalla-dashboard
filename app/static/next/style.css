@@ -2618,6 +2618,25 @@ span.ct-planned { color: var(--warn-text); }
 .rr-plan-count { color: var(--warn); font-weight: 700; }
 [data-theme="scifi"] .rr-plan-count { color: #ffe58a; text-shadow: 0 0 6px rgba(255, 215, 90, .95), 0 0 16px rgba(255, 190, 60, .7); }
 .rr-walk-how { margin: 0 0 10px; padding-left: 20px; }
+/* Coverage Map (D-1411): one map per floor and band, squares coloured by signal band. */
+.rr-cover { --cov-excellent: #1a9850; --cov-very_good: #66bd63; --cov-good: #b8e186; --cov-fair: #fee08b; --cov-weak: #f46d43; --cov-unusable: #c51b2a; }
+.rr-cov-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 6px 0 4px; }
+.rr-cov-key { display: inline-flex; align-items: center; gap: 6px; }
+.rr-cov-key i { width: 14px; height: 14px; border-radius: 2px; }
+.rr-cov-floor { margin: 12px 0 4px; font-size: var(--fs-title); }
+.rr-cov-row { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: flex-start; }
+.rr-cov-map { margin: 0; }
+.rr-cov-map figcaption { margin-bottom: 4px; font-weight: 600; }
+.rr-cov-map svg { display: block; }
+.rr-cov-excellent { fill: var(--cov-excellent); background: var(--cov-excellent); }
+.rr-cov-very_good { fill: var(--cov-very_good); background: var(--cov-very_good); }
+.rr-cov-good { fill: var(--cov-good); background: var(--cov-good); }
+.rr-cov-fair { fill: var(--cov-fair); background: var(--cov-fair); }
+.rr-cov-weak { fill: var(--cov-weak); background: var(--cov-weak); }
+.rr-cov-unusable { fill: var(--cov-unusable); background: var(--cov-unusable); }
+.rr-cov-map rect:hover { stroke: #fff; stroke-width: 1.5; }
+.rr-cov-ap { fill: #fff; stroke: #10151c; stroke-width: 1.5; pointer-events: none; }
+.rr-cov-name { fill: #fff; stroke: #10151c; stroke-width: 3; paint-order: stroke; font-size: 12px; font-weight: 700; pointer-events: none; }
 /* The plan settings above a band's table (D-1403): Planned Channel Width, Use DFS Channels and its block ticks */
 .rr-set-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 4px 0; }
 .rr-set-ticks { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }

@@ -6180,9 +6180,60 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // strongest where even it is under -67: up), fine.
     const RADIO_WALK = { moments: 10, min: 5, crowd: 0.5, servesLittle: 0.5, weakBest: 0.3 };
     const WALK_LEVELS = [["B", "Basement"], ["1", "1st Floor (Ground)"], ["2", "2nd Floor"]];
-    // Coverage columns (owner, 5 Dec 2026, D-1293): key, name, range.
-    const WALK_GRADES = [["excellent", "Excellent", "−30 to −50 dBm"], ["very_good", "Very Good", "−50 to −60 dBm"], ["good", "Good", "−60 to −67 dBm"],
-        ["fair", "Fair", "−67 to −70 dBm"], ["weak", "Weak", "−70 to −80 dBm"], ["unusable", "Unusable", "below −80 dBm"]];
+    // Signal bands (owner, 5 Dec 2026, D-1293): key, name, range, from (dBm, included).
+    const WALK_GRADES = [["excellent", "Excellent", "−30 to −50 dBm", -50], ["very_good", "Very Good", "−50 to −60 dBm", -60], ["good", "Good", "−60 to −67 dBm", -67],
+        ["fair", "Fair", "−67 to −70 dBm", -70], ["weak", "Weak", "−70 to −80 dBm", -80], ["unusable", "Unusable", "below −80 dBm", -999]];
+    // Coverage Map (owner, 6 Dec 2026, D-1411): a floor's walk drawn where it
+    // was read, one map per band. The floor is cut into squares (cell, metres);
+    // a square within `near` of a spot is coloured by the signal of the
+    // strongest AP there, weighed from the spots within `reach` (nearer
+    // spots count more); anywhere else wasn't walked and stays empty. The
+    // places are the phone's own estimate (NetLens: no measured floor plan),
+    // drawn as NetLens draws them (y upwards). An AP is marked where it was
+    // read strongest, on its own floor. Kept until the walks change.
+    const WALK_MAP = { cell: 1, near: 2.5, reach: 5, wide: 440, px: 14, apMark: -45 };
+    const walkMapKept = { key: null, html: "" };
+    function walkMaps(sw, names) {
+        const walks = WALK_LEVELS.map(([lv]) => (sw.walks || []).find(w => w.level === lv && w.map)).filter(Boolean);
+        const key = JSON.stringify([walks.map(w => [w.level, w.map]), sw.ap_floors, walks.flatMap(w => w.map.aps.map(a => names[a]))]);
+        if (walkMapKept.key === key) return walkMapKept.html;
+        const M = WALK_MAP, grade = v => WALK_GRADES.find(g => v >= g[3]);
+        const dBm = v => String(Math.round(v)).replace("-", "−");
+        const floors = walks.map(w => {
+            const all = Object.values(w.map.bands).flat();
+            const x0 = Math.min(...all.map(p => p[0])) - M.near, x1 = Math.max(...all.map(p => p[0])) + M.near;
+            const y0 = Math.min(...all.map(p => p[1])) - M.near, y1 = Math.max(...all.map(p => p[1])) + M.near;
+            const cols = Math.ceil((x1 - x0) / M.cell), rows = Math.ceil((y1 - y0) / M.cell), px = Math.min(M.px, M.wide / cols);
+            const maps = ["2g", "5g", "6g"].filter(b => (w.map.bands[b] || []).length).map(b => {
+                const pts = w.map.bands[b];
+                let cells = "";
+                for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+                    const cx = x0 + (c + 0.5) * M.cell, cy = y0 + (r + 0.5) * M.cell;
+                    let sum = 0, wsum = 0, nearest = null, nd = Infinity;
+                    for (const p of pts) {
+                        const d = Math.hypot(p[0] - cx, p[1] - cy);
+                        if (d > M.reach) continue;
+                        const k = 1 / Math.max(d, 0.3) ** 2;
+                        sum += k * p[2]; wsum += k;
+                        if (d < nd) { nd = d; nearest = p; }
+                    }
+                    if (nd > M.near) continue;
+                    const v = sum / wsum, g = grade(v), ap = w.map.aps[nearest[3]];
+                    cells += `<rect x="${(c * px).toFixed(1)}" y="${((rows - 1 - r) * px).toFixed(1)}" width="${(px + 0.5).toFixed(1)}" height="${(px + 0.5).toFixed(1)}" class="rr-cov-${g[0]}" data-tip="${F.esc(`${dBm(v)} dBm · ${g[1]} · ${names[ap] || ap}`)}"/>`;
+                }
+                // Each AP at its strongest spot, if this is its floor (not set: only when read very strong).
+                const marks = w.map.aps.map((ap, i) => {
+                    const top = pts.filter(p => p[3] === i).sort((p, q) => q[2] - p[2])[0], fl = (sw.ap_floors || {})[ap];
+                    if (!top || (fl ? fl.level !== w.level : top[2] < M.apMark)) return "";
+                    const mx = (top[0] - x0) / M.cell * px, my = (y1 - top[1]) / M.cell * px, left = mx > cols * px * 0.6;
+                    return `<circle cx="${mx.toFixed(1)}" cy="${my.toFixed(1)}" r="4" class="rr-cov-ap"/><text x="${(mx + (left ? -7 : 7)).toFixed(1)}" y="${(my + 4).toFixed(1)}" class="rr-cov-name"${left ? ` text-anchor="end"` : ""}>${F.esc(names[ap] || ap)}</text>`; }).join("");
+                return `<figure class="rr-cov-map"><figcaption>${F.esc(F.band(b))}</figcaption><svg width="${Math.ceil(cols * px)}" height="${Math.ceil(rows * px)}" viewBox="0 0 ${Math.ceil(cols * px)} ${Math.ceil(rows * px)}" role="img" aria-label="${F.esc(`${walkLevelName(w.level)} ${F.band(b)} coverage map`)}">${cells}${marks}</svg></figure>`; }).join("");
+            return `<h4 class="rr-cov-floor">${F.esc(walkLevelName(w.level))}</h4><div class="rr-cov-row">${maps}</div>`; }).join("");
+        const legend = WALK_GRADES.map(g => `<span class="rr-cov-key"><i class="rr-cov-${g[0]}"></i>${g[1]} <span class="muted">${g[2]}</span></span>`).join("");
+        walkMapKept.key = key;
+        walkMapKept.html = floors ? `<div class="rr-cover"><div class="rr-cov-legend small">${legend}</div>${floors}</div>` : "";
+        return walkMapKept.html;
+    }
     const walkLevelName = lv => (WALK_LEVELS.find(x => x[0] === lv) || [null, "Floor Not Set"])[1];
     function radioWalkJudge(data, band, id) {
         const b = ((data.site_walk || {}).bands || {})[band];
@@ -6407,17 +6458,17 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     views.radios = {
         every: 30,
         needs: ["site_walk", "wifi_clients", "wifi_neighbours", "wifi_power", "client_homes"],   // read on this page only (engine.js ONLY_NEEDED)
-        // Site Walks (D-1283): a floor's Add Walk… picks a NetLens CSV for that floor (D-1285); Delete removes one.
+        // Site Walks (D-1283): a floor's Add Walk… picks a NetLens interactive HTML export for that floor (D-1285, D-1411); Delete removes one.
         async onAction(action, value) {
             if (action === "sw-upload") {
                 const pick = document.createElement("input");
                 pick.type = "file";
-                pick.accept = ".csv,text/csv";
+                pick.accept = ".html,.htm,text/html";
                 // Cancel answers too, or the button stayed dead (5 Dec 2026, D-1358).
                 const file = await new Promise(done => { pick.addEventListener("change", () => done(pick.files[0] || null)); pick.addEventListener("cancel", () => done(null)); pick.click(); });
                 if (!file) return null;
                 if (file.size > 2_300_000) { say("That file is too large (over 2.3 MB): export one floor at a time."); return null; }
-                const r = await post("/api/site-walk/upload", { file: file.name, csv: await file.text(), level: String(value) });
+                const r = await post("/api/site-walk/upload", { file: file.name, html: await file.text(), level: String(value) });
                 say(r.ok ? `${walkLevelName(r.level)}: added ${file.name}, ${r.readings} readings${(r.replaced || []).length ? ` (replaces ${r.replaced.join(", ")})` : ""}.` : (r.error || "Couldn't add the walk."));
                 return r.ok ? r : null;
             }
@@ -6438,7 +6489,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return r;
             }
             if (action === "sw-delete") {
-                if (!window.confirm("Delete this site walk? Its readings can't be brought back; you can add the CSV again.")) return null;
+                if (!window.confirm("Delete this site walk? Its readings can't be brought back; you can add the file again.")) return null;
                 const r = await post("/api/site-walk/delete", { id: Number(value) });
                 if (!r.ok) { say(r.error || "Couldn't delete it."); return null; }
                 return r;
@@ -6575,13 +6626,13 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Site Walks (owner, 5 Dec 2026, D-1283, floors D-1284): one
             // section for every band. NetLens is the tool: one walk per floor
             // (basement, 1st, 2nd), each sampling every band the phone hears.
-            const sw = data.site_walk || {}, pct = (n, d) => d ? `${Math.round(100 * n / d)}%` : "--", dB = x => x == null ? "--" : String(Math.round(x)).replace("-", "−");
+            const sw = data.site_walk || {}, dB = x => x == null ? "--" : String(Math.round(x)).replace("-", "−");
             const levelPick = (action, key, value, auto) => `<select data-view-action="${action}" data-value="${F.esc(key)}" aria-label="Floor">
                 <option value=""${!value ? " selected" : ""}>${F.esc(auto)}</option>${WALK_LEVELS.map(([lv, nm]) => `<option value="${lv}"${value === lv ? " selected" : ""}>${F.esc(nm)}</option>`).join("")}</select>`;
             // One row per floor with its own Add Walk… button (owner, 5 Dec
             // 2026, D-1285): the button decides the floor, never the file name.
             // A walk without a floor (from before) keeps a Floor picker.
-            const walkState = w => (w.bands || []).map(b => (w.stale || {})[b]
+            const walkState = w => !w.map ? `<span class="warn">No positions: replace it with the interactive HTML file</span>` : (w.bands || []).map(b => (w.stale || {})[b]
                 ? `<span class="warn" data-tip="${F.esc(w.stale[b].join(" · "))}">${F.esc(F.band(b))} older</span>`
                 : `<span class="good">${F.esc(F.band(b))} current</span>`).join(" · ") || "--";
             const walkCells = w => `<td>${F.esc(w.file)}</td><td data-sort="${w.start}">${F.dateTime(w.start)}</td><td class="num" data-sort="${w.end - w.start}">${Math.max(1, Math.round((w.end - w.start) / 60))} min</td>
@@ -6593,22 +6644,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 + (sw.walks || []).filter(w => !w.level).map(w => `<tr><td>${levelPick("sw-floor", String(w.id), "", "Floor Not Set")}</td>${walkCells(w)}<td>${btn("plain", "sw-delete", String(w.id), "Delete")}</td></tr>`).join("");
             const bandsWalked = ["2g", "5g", "6g"].filter(b => (sw.bands || {})[b]?.moments);
             const apFloors = sw.ap_floors || {}, hasAp = lv => Object.values(apFloors).some(f => f.level === lv);
-            // Coverage: per band and floor.
-            const coverRows = bandsWalked.flatMap(b => { const w = sw.bands[b];
-                return Object.entries(w.floors || {}).sort((x, y) => "B12?".indexOf(x[0]) - "B12?".indexOf(y[0])).map(([lv, f]) => {
-                    const noAp = lv !== "?" && !hasAp(lv) && Object.keys(apFloors).length;
-                    // The owner's signal bands (D-1293): share of the floor's spots.
-                    // The row's whole percents total exactly 100 (owner, 6 Dec 2026, D-1410:
-                    // each cell rounded on its own gave 99 or 101): rounded down, then
-                    // the points left over go to the cells with the largest remainders.
-                    const g = f.grades || {}, exact = WALK_GRADES.map(([k]) => f.spots ? 100 * (g[k] || 0) / f.spots : 0), whole = exact.map(Math.floor);
-                    exact.map((x, i) => [x - whole[i], i]).sort((x, y) => y[0] - x[0]).slice(0, Math.max(0, 100 - whole.reduce((t, x) => t + x, 0))).forEach(([, i]) => { whole[i] += 1; });
-                    const shown = Object.fromEntries(WALK_GRADES.map(([k], i) => [k, whole[i]]));
-                    const cellG = (k, tone) => { const n = g[k] || 0;
-                        return `<td class="num ${tone && n / f.spots > tone[1] ? tone[0] : ""}" data-sort="${n / f.spots}" data-tip="${n} of ${f.spots} spots">${f.spots ? `${shown[k]}%` : "--"}</td>`; };
-                    return `<tr><td>${F.esc(F.band(b))}</td><td>${F.esc(walkLevelName(lv))}${noAp ? ` <span class="small muted">· no AP of its own</span>` : ""}</td>
-                        ${cellG("excellent")}${cellG("very_good")}${cellG("good")}${cellG("fair")}${cellG("weak", ["warn", 0.1])}${cellG("unusable", ["bad", 0.02])}
-                        <td class="num" data-sort="${f.best_median}">${dB(f.best_median)}</td></tr>`; }); }).join("");
+            const coverMaps = walkMaps(sw, names);
             // Access points: one row per AP, so each AP has one floor (owner,
             // 5 Dec 2026, D-1287); a cell per band walked, counts on hover.
             const apIds = [...new Set(bandsWalked.flatMap(b => Object.keys(sw.bands[b].aps || {})))];
@@ -6631,10 +6667,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(id)}">${F.esc(names[id] || id)}</a></td>
                     <td>${levelPick("sw-ap-floor", id, fl?.how === "set" ? fl.level : "", fl?.how === "walks" ? `${walkLevelName(fl.level)} (from walks)` : "Not Set")}</td>${cells}</tr>`; }).join("");
             const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2></div>
-                <ul class="small rr-walk-how"><li>Use <strong>NetLens</strong> (netlens.fyi) to import actual signal strength readings throughout your home (export Heatmap >> Report >> Raw samples (CSV)).</li>
+                <ul class="small rr-walk-how"><li>Use <strong>NetLens</strong> (netlens.fyi) to import actual signal strength readings throughout your home (export Heatmap >> Report >> Interactive HTML).</li>
                     <li>Conduct a walk and upload one floor at a time.</li></ul>
                 <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Floor</th><th>File</th><th>Walked</th><th class="num">Length</th><th class="num">Readings</th><th>Bands</th><th></th></tr></thead><tbody>${walkRows}</tbody></table></div>
-                ${coverRows ? `<h3 class="rr-band-title">Coverage</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Floor</th>${WALK_GRADES.map(([, nm, rng]) => `<th class="num">${nm}<div class="small muted">${rng}</div></th>`).join("")}<th class="num">Typical Best<div class="small muted">dBm</div></th></tr></thead><tbody>${coverRows}</tbody></table></div>` : ""}
+                ${coverMaps ? `<h3 class="rr-band-title">Coverage Map</h3>${coverMaps}` : ""}
                 ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="small muted">Per band, this table shows both the median signal strength for the clients that the AP is serving and the difference in median signal strength from the next strongest AP.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor<div class="small muted">set it, or from the walks</div></th>${bandsWalked.map(b => `<th>${F.esc(F.band(b))}<div class="small muted">Signal · lead over next AP</div></th>`).join("")}</tr></thead><tbody>${apRows}</tbody></table></div>` : ""}
 </section>`;
             const bandBlock = b => { const n = plans[b].filter(toDo).length;

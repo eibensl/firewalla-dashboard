@@ -1,12 +1,13 @@
 # Access points and switches: their collectors and the year-long equipment
 # health record.
 
-import csv
-import io
+import base64
 import json
+import math
 import os
 import re
 import sqlite3
+import struct
 import threading
 import time
 from datetime import datetime
@@ -3535,12 +3536,14 @@ def wifi_settings_summary(d):
 
 # ------------------------------------------------------------
 # SITE WALKS (owner, 5 Dec 2026, D-1283): readings from a phone's Wi-Fi
-# scanner (NetLens, exported as CSV) walked through the house. The access
+# scanner (NetLens, exported as interactive HTML: the one export that says
+# where each reading was taken, D-1411) walked through the house. The access
 # points only say how they hear their own clients; a walk adds the other
 # two views: how a client hears each of your APs (downlink), how many of
 # them it hears at once, and your neighbours' networks per channel.
-# Each scan moment (SITE_WALK_MOMENT seconds) is one spot; no location is
-# needed: coverage and overlap are counted over the whole walk.
+# Each scan of the phone is one spot (a moment, SITE_WALK_MOMENT seconds);
+# overlap is counted over the whole walk, coverage is drawn where it was
+# read (the Coverage Map).
 # Kept in the health database's meta ("site_walks"), at most
 # SITE_WALK_MAX_WALKS walks of SITE_WALK_MAX_ROWS readings each; published
 # as state["site_walk"]. A band's results from a walk go stale once any of
@@ -3555,13 +3558,10 @@ SITE_WALK_APART = 20   # dB: two of your APs on one channel should be this far a
 SITE_WALK_BESIDE = 10   # dB: two of your APs on 5 GHz blocks side by side should be this far apart (D-1294)
 SITE_WALK_UNHEARD = -92   # dBm: an AP the phone didn't hear at a spot (D-1291)
 SITE_WALK_FILL = 180   # seconds: an AP heard this close both before and after a moment was there in between (D-1391; a phone can go two minutes between scans of a channel)
-# Coverage bands (owner, D-1293): name, from (dBm, included), to (excluded).
-SITE_WALK_GRADES = (("excellent", -50, 999), ("very_good", -60, -50), ("good", -67, -60),
-                    ("fair", -70, -67), ("weak", -80, -70), ("unusable", -999, -80))
 SITE_WALK_BORDER = 3   # dB: closer than this, a spot or client sits between two APs (D-1290)
 SITE_WALK_WEAK = -75
 SITE_WALK_GAP_LOG = 200   # band-gap entries kept (D-1297)
-SITE_WALK_BANDS = {"2.4GHz": "2g", "2.4 GHz": "2g", "5GHz": "5g", "5 GHz": "5g", "6GHz": "6g", "6 GHz": "6g"}
+SITE_WALK_DATA = re.compile(r'<script id="nl-d" type="application/json">(.*?)</script>', re.S)
 site_walks = {"walks": None}
 site_walks_lock = threading.Lock()
 
@@ -3574,25 +3574,42 @@ def site_walks_load():
 
 
 def site_walk_parse(text):
-    """NetLens CSV -> [[time, bssid, band, channel, width, rssi, network, vendor, floor]]."""
-    rows = list(csv.DictReader(io.StringIO(text.lstrip("﻿"))))
-    need = {"Time", "BSSID", "Signal (dBm)", "Band", "Channel"}
-    if not rows or not need <= set(rows[0]):
-        raise ValueError("This isn't a NetLens export: it needs the columns Time, BSSID, Signal (dBm), Band and Channel.")
-    out = []
-    for r in rows[:SITE_WALK_MAX_ROWS]:
-        band = SITE_WALK_BANDS.get((r.get("Band") or "").strip())
-        bssid = (r.get("BSSID") or "").strip().upper()
-        if not band or not re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}", bssid):
+    """NetLens interactive HTML -> [[time, bssid, band, channel, width, rssi,
+    network, vendor, floor, x, y]] (owner, 6 Dec 2026, D-1411). The page
+    carries its data as JSON: "rad" lists the radios heard (b = BSSID,
+    s = network, f = frequency in MHz) and "sm" the readings, 16 bytes each:
+    x and y in metres from where the walk began (the phone's own estimate),
+    signal in dBm, band, radio. The export has no time per reading: the
+    readings come scan by scan (a new scan starts when a radio comes round
+    again), and each scan is one moment after the walk's start. It names
+    no channel width, vendor or floor either (None, "", "")."""
+    bad = ValueError("This isn't a NetLens interactive HTML export (Heatmap >> Report >> Interactive HTML).")
+    m = SITE_WALK_DATA.search(text)
+    if not m:
+        raise bad
+    try:
+        d = json.loads(m.group(1))
+        raw, radios = base64.b64decode(d["sm"]), {int(r["i"]): r for r in d["rad"]}
+    except (ValueError, KeyError, TypeError):
+        raise bad
+    try:
+        start = datetime.strptime(str((d.get("mt") or {}).get("d")), "%Y-%m-%d %H:%M").timestamp()
+    except ValueError:
+        start = time.time()
+    start = int(start // SITE_WALK_MOMENT * SITE_WALK_MOMENT)
+    out, scan, seen = [], 0, set()
+    for k in range(min(len(raw) // 16, SITE_WALK_MAX_ROWS)):
+        x, y, rssi, _, ri = struct.unpack_from("<ffhHI", raw, k * 16)
+        if ri in seen:
+            scan, seen = scan + 1, set()
+        seen.add(ri)
+        r = radios.get(ri) or {}
+        bssid, f = str(r.get("b") or "").upper(), safe_number(r.get("f"))
+        if not f or not re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}", bssid) or not (math.isfinite(x) and math.isfinite(y)):
             continue
-        try:
-            t = datetime.strptime((r.get("Time") or "").strip(), "%Y-%m-%d %H:%M:%S").timestamp()
-            rssi, ch = int(float(r["Signal (dBm)"])), int(float(r["Channel"]))
-        except (ValueError, TypeError):
-            continue
-        width = safe_number(r.get("Channel Width (MHz)"))
-        out.append([round(t), bssid, band, ch, int(width) if width else None, rssi,
-                    (r.get("Network") or "").strip()[:64], (r.get("Vendor") or "").strip()[:40], (r.get("Floor") or "").strip()[:60]])
+        band = "2g" if f < 3000 else "5g" if f < 5925 else "6g"
+        ch = 14 if f == 2484 else int(f - {"2g": 2407, "5g": 5000, "6g": 5950}[band]) // 5
+        out.append([start + scan * SITE_WALK_MOMENT, bssid, band, ch, None, int(rssi), str(r.get("s") or "").strip()[:64], "", "", round(x, 2), round(y, 2)])
     if not out:
         raise ValueError("No Wi-Fi readings found in the file.")
     return out
@@ -3727,9 +3744,8 @@ def site_walks_publish():
                 stale.setdefault(band, []).append(f"{name(ap)} power {was:g} then, {now_p:g} now (readings moved {now_p - was:+g} dB)")
             elif was is None and changed.get(f"{ap}|{band}") and changed[f"{ap}|{band}"] > end:
                 stale.setdefault(band, []).append(f"{name(ap)} power changed since")
-        floors = sorted({x[8] for x in rd if x[8]})
         out_walks.append({"id": w["id"], "file": w["file"], "uploaded_at": w["uploaded_at"], "start": start, "end": end,
-                          "readings": len(rd), "floors": floors, "level": w.get("level"), "stale": stale,
+                          "readings": len(rd), "level": w.get("level"), "stale": stale,
                           "bands": sorted({b for (_, b) in seen})})
         # Moments: per band, the strongest reading of each of your APs.
         moments = {}
@@ -3741,6 +3757,21 @@ def site_walks_publish():
             m = moments.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), {})
             m[ap] = max(sig, m.get(ap, -200))
         site_walk_fill(moments)
+        # Coverage Map (owner, 6 Dec 2026, D-1411): per band, each spot's
+        # place (the middle of where the phone read your APs in that scan),
+        # its strongest AP and that AP's signal: [x, y, dBm, index in "aps"].
+        # A walk from a CSV (before D-1411) has no places: no map.
+        places = {}
+        for x, ap in tagged:
+            if ap and len(x) > 10:
+                places.setdefault((x[0] // SITE_WALK_MOMENT, x[2]), []).append(x[9:11])
+        ids, cover = sorted({ap for m in moments.values() for ap in m}), {}
+        for (t, band), m in sorted(moments.items()):
+            p = places.get((t, band))
+            if p and m:
+                ap, v = max(m.items(), key=lambda kv: kv[1])
+                cover.setdefault(band, []).append([round(sum(q[0] for q in p) / len(p), 1), round(sum(q[1] for q in p) / len(p), 1), round(v), ids.index(ap)])
+        out_walks[-1]["map"] = {"aps": ids, "bands": cover} if cover else None
         # Band gaps at one AP (owner, 5 Dec 2026, D-1297): at each spot an AP
         # serves on 5 GHz (-75 dBm or better, border spots left out), its
         # 5 GHz minus its own 2.4 GHz ("5-2") and its 6 GHz minus its own
@@ -3787,14 +3818,14 @@ def site_walks_publish():
             on_band.setdefault(band, set()).update(m)
         for (_, band), m in moments.items():
             ids = sorted(on_band[band])
-            pairs = bands.setdefault(band, {"moments": 0, "best": Counter(), "overlap": Counter(), "floors": {}, "aps": {}}).setdefault("pairs", {})
+            pairs = bands.setdefault(band, {"moments": 0, "best": Counter(), "overlap": Counter(), "aps": {}}).setdefault("pairs", {})
             for ia, x in enumerate(ids):
                 for y in ids[ia + 1:]:
                     sx, sy = m.get(x, SITE_WALK_UNHEARD), m.get(y, SITE_WALK_UNHEARD)
                     if max(sx, sy) < SITE_WALK_WEAK:
                         continue
                     pairs.setdefault(f"{x}|{y}", []).append(abs(sx - sy))
-            b = bands.setdefault(band, {"moments": 0, "best": Counter(), "overlap": Counter(), "floors": {}, "aps": {}})
+            b = bands.setdefault(band, {"moments": 0, "best": Counter(), "overlap": Counter(), "aps": {}})
             heard = sorted(m.items(), key=lambda kv: -kv[1])
             top = heard[0][1]
             strong = sum(1 for _, v in heard if v >= SITE_WALK_STRONG)
@@ -3802,10 +3833,6 @@ def site_walks_publish():
             b["moments"] += 1
             b["best"][grade] += 1
             b["overlap"][str(min(strong, 3))] += 1
-            fl = b["floors"].setdefault(level, {"spots": 0, "strong": 0, "fair": 0, "weak": 0, "best_signals": []})
-            fl["spots"] += 1
-            fl[grade] += 1
-            fl["best_signals"].append(top)
             # A border spot (D-1290): the strongest leads the next by under
             # SITE_WALK_BORDER dB. A client there sits between two APs; it is
             # counted (border) but drives no verdict.
@@ -3855,12 +3882,6 @@ def site_walks_publish():
         b["pairs"] = {k: {"spots": len(g), "close": sum(1 for x in g if x < SITE_WALK_APART), "near": sum(1 for x in g if x < SITE_WALK_BESIDE),
                           "median": round(median(g), 1), "least": round(min(g), 1)}
                       for k, g in (b.get("pairs") or {}).items()}
-        for fl in b["floors"].values():
-            # The owner's signal bands (5 Dec 2026, D-1293): spots by the
-            # strongest of your APs there.
-            sig = fl.pop("best_signals")
-            fl["best_median"] = round(median(sig), 1)
-            fl["grades"] = {g: sum(1 for x in sig if hi > x >= lo) for g, lo, hi in SITE_WALK_GRADES}
         for a in b["aps"].values():
             for slot in [a] + list(a["levels"].values()):
                 slot["median"] = round(median(slot.pop("signals")), 1)
@@ -3918,25 +3939,30 @@ def site_walks_publish():
 
 @app.post("/api/site-walk/upload")
 def api_site_walk_upload(payload: dict = Body(default={})):
-    """Add a NetLens CSV export as a site walk (all bands the phone hears).
-    A walk on a floor replaces that floor's older walk (D-1284)."""
-    text, file = payload.get("csv"), str(payload.get("file") or "walk.csv")[:120]
+    """Add a NetLens interactive HTML export as a site walk (all bands the
+    phone hears, D-1411). A walk on a floor replaces that floor's older
+    walk (D-1284)."""
+    text, file = payload.get("html"), str(payload.get("file") or "walk.html")[:120]
     if not isinstance(text, str) or not text.strip():
         return {"ok": False, "error": "The file was empty."}
     try:
         readings = site_walk_parse(text)
     except ValueError as exc:
         return {"ok": False, "error": str(exc)}
-    except csv.Error:
-        return {"ok": False, "error": "The file couldn't be read as a CSV."}
     # The floor comes from the floor's own Add Walk button (owner, 5 Dec 2026,
-    # D-1285), so file names never decide it; without one, as before.
+    # D-1285), so file names never decide it; without one, from the file name.
     level = str(payload.get("level") or "")
     if level not in SITE_WALK_LEVELS:
-        named = Counter(site_walk_level(x[8]) for x in readings if x[8])
-        level = (named.most_common(1)[0][0] if named else None) or site_walk_level(re.sub(r"[_\-.]", " ", file))
+        level = site_walk_level(re.sub(r"[_\-.]", " ", file))
     with site_walks_lock:
         walks = site_walks_load()
+        # The HTML export names no channel width or vendor: a network an
+        # earlier walk (a CSV, before D-1411) heard keeps the ones it had
+        # there, so a neighbour's wide channel still counts in the plan.
+        known = {x[1]: (x[4], x[7]) for w in walks for x in w["readings"] if x[4] or x[7]}
+        for x in readings:
+            if x[1] in known:
+                x[4], x[7] = known[x[1]]
         replaced = [w for w in walks if level and w.get("level") == level]
         walks[:] = [w for w in walks if w not in replaced]
         # Each radio's power when the walk was made, so power changes since
