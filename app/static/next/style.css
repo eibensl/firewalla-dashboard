@@ -2613,6 +2613,11 @@ span.ct-planned { color: var(--warn-text); }
 /* Radar pop-up and the 5 GHz block states (D-1396) */
 .radar-dialog { max-width: 680px; }
 .radar-pop ul, .radar-pop ol { margin: 0 0 8px; padding-left: 20px; }
+/* Wi-Fi Radios, kept clean (owner, 6 Dec 2026, D-1409): the DFS state under the radios table in larger text; the count beside Recommendations bright */
+.rr-dfs-state { margin-top: 10px; font-size: 16px; font-weight: 600; }
+.rr-plan-count { color: var(--warn); font-weight: 700; }
+[data-theme="scifi"] .rr-plan-count { color: #ffe58a; text-shadow: 0 0 6px rgba(255, 215, 90, .95), 0 0 16px rgba(255, 190, 60, .7); }
+.rr-walk-how { margin: 0 0 10px; padding-left: 20px; }
 /* The plan settings above a band's table (D-1403): Planned Channel Width, Use DFS Channels and its block ticks */
 .rr-set-row { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; margin: 4px 0; }
 .rr-set-ticks { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; }

@@ -5642,11 +5642,11 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // 2.4 GHz 1/6/11; 5 GHz 80 MHz with DFS (the owner accepts DFS, D-888);
     // 6 GHz 320 MHz (fixed by Firewalla: 3 blocks).
     const RADIO_PLAN = {
-        "2g": { width: 20, options: [1, 6, 11], note: "20 MHz on 1, 6 or 11: the only 2.4 GHz channels that don't overlap" },
+        "2g": { width: 20, options: [1, 6, 11], note: "20 MHz on 1, 6 or 11" },
         "5g": { width: 80, options: [36, 52, 100, 116, 132, 149] },   // the 80 MHz blocks; the plan itself comes from radioPlanDefs
         // 6 GHz stays at 320 MHz: Firewalla doesn't let its width change (help
         // pages, 16 Nov 2026), so 3 blocks (1-61, 65-125, 129-189) for 7 APs.
-        "6g": { width: 320, options: [37, 101, 165], note: "320 MHz (Firewalla doesn't let the 6 GHz width change): only 3 blocks" },   // radioPlanDefs adds the AP count
+        "6g": { width: 320, options: [37, 101, 165] },
     };
     // The owner's plan settings (6 Dec 2026, D-1403), kept on the NAS: Use DFS
     // Channels and the DFS channels allowed (for the APs whose 5 GHz channel
@@ -5670,9 +5670,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const hasDfs = s => radioBlockDfs(s, w5).length > 0;
         const opts5 = all5.filter(s => radioBlockOpen(wp, s, w5)), shut = all5.filter(hasDfs).length - opts5.filter(hasDfs).length;
         const n5 = !opts5.length ? `${w5} MHz: no block is allowed (every ${w5} MHz block has DFS channels), so nothing is planned` : `${w5} MHz: ${opts5.length} block${opts5.length === 1 ? "" : "s"} for ${count("5g")} AP${count("5g") === 1 ? "" : "s"}, ${!wp.dfsUse ? "DFS channels not used" : shut ? `${shut} DFS block${shut === 1 ? "" : "s"} not allowed` : "DFS channels included"}`;
-        // The AP counts are the house's own (D-1408: the 6 GHz note said "7 APs" whatever the house).
-        const six = count("6g"), n6 = `${RADIO_PLAN["6g"].note} for ${six} AP${six === 1 ? "" : "s"}${six > 3 ? ", so some share: the APs that hear each other least" : ""}`;
-        return { "2g": RADIO_PLAN["2g"], "5g": { width: w5, options: opts5, note: n5 }, "6g": { ...RADIO_PLAN["6g"], note: n6 } };
+        return { "2g": RADIO_PLAN["2g"], "5g": { width: w5, options: opts5, note: n5 }, "6g": RADIO_PLAN["6g"] };
     }
     const BACKHAUL_WORDS = { wired_only: "Wired Only", automatic: "Automatic" };
     // The TX Power range the Firewalla app accepts (owner, 24 Nov 2026,
@@ -5725,8 +5723,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     ${BANDS.map(([b]) => off(b) ? dash : cell(byAp[a.name]?.[b] || 0)).join("")}
                     ${BANDS.map(([b]) => off(b) ? offCells : `${chCell(b)}${withTag(cell(r[b]?.width_mhz, "MHz"), autoTag(b, "width_auto", "The width"))}${withTag(cell(r[b]?.tx_power, "dBm"), autoTag(b, "power_auto", "TX Power"))}${extra(b)}`).join("")}</tr>`;
             }).join("")}</tbody></table>
-            <div class="small">${apDfsLine(data)}</div>
-            <div class="small muted">"app N" in yellow under a channel: the Firewalla app has channel N for that band, but the AP broadcasts on the channel shown. (A) beside a channel, width or power: it is Automatic in the Firewalla app, so the Recommendations propose none for it.</div>`;
+            ${apDfsLine(data)}`;
     }
     // Alarms: the dashboard's own popup for a message (D-1044).
     function alSay(title, text) {
@@ -5807,7 +5804,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const left = `<div class="fx-pane rr-tile"><div class="fx-t">Access Points</div><div class="rr-big">${aps.length}</div>
             ${known ? kv("Backhaul Wired Only", `${wired}/${aps.length}`, wired === aps.length ? "good" : "warn", "APs whose Backhaul Mode is Wired Only (Automatic follows a neighbouring AP's 6 GHz channel)") : ""}
             ${dfs == null ? "" : kv("Router DFS Channels", dfs ? "On" : "Off", "", "The router's 5 GHz DFS Channels switch (Firewalla app or MSP). Off: Automatic channels stay off DFS, and a DFS channel you set by hand doesn't hold")}
-            ${kv("Ch Changes 24 h", String(changes24), changes24 ? "warn" : "good", "Channel changes in the last 24 hours, every AP and band (Channel Changes, below)")}</div>`;
+            ${kv("Ch Changes 24 h", String(changes24), changes24 ? "warn" : "good", "Channel changes in the last 24 hours, every AP and band (click an AP for its Radio History)")}</div>`;
         const words = {};
         aps.forEach(a => { const v = a.health_verdict || {}; if (v.word) (words[v.word] = words[v.word] || { n: 0, tone: RR_HEALTH[v.state] || "muted" }).n += 1; });
         const right = `<div class="fx-pane rr-tile"><div class="fx-t">Wi-Fi Clients</div><div class="rr-big">${total}</div>
@@ -5954,13 +5951,12 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         dlg.querySelector("[data-radar-close]").addEventListener("click", () => { seen(); dlg.close(); });
         dlg.showModal();
     };
-    // The router's 5 GHz DFS switch (D-1402). The owner's test, 6 Dec 2026
-    // (D-1407): with it off, a hand-set DFS channel held about 10 seconds and
-    // the AP fell back to a non-DFS one; with it on, the same setting stuck.
+    // The router's 5 GHz DFS switch (D-1402), under Access Point Radios. The
+    // owner's test, 6 Dec 2026 (D-1407): with it off, a hand-set DFS channel
+    // held about 10 seconds and the AP fell back to a non-DFS one.
     function apDfsLine(data) {
         const on = data.wifi_settings?.dfs_on;
-        if (on == null) return `<span class="muted">Router DFS Channels: not read yet.</span>`;
-        return `Router DFS Channels: <strong>${on ? "On" : "Off"}</strong> <span class="muted">· the 5 GHz DFS Channels switch in the Firewalla app / MSP; off, Automatic channels stay off DFS and a DFS channel set by hand doesn't hold</span>`;
+        return on == null ? "" : `<div class="rr-dfs-state" data-tip="The router's 5 GHz DFS Channels switch (Firewalla app or MSP, Wi-Fi Settings). Off: no AP can hold a DFS channel (52-144), set by hand or Automatic">5 GHz DFS: <strong>${on ? "On" : "Off"}</strong></div>`;
     }
     // Each AP's live radios: [{id, name, band, channel, width, power, air}].
     function radioList(data) {
@@ -6506,13 +6502,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             ["2g", "5g", "6g"].forEach(b => { const n = bandIdle(b); if (n == null || widthFirst[b]) return;
                 plans[b] = plans[b].map(p => p.follows || offPlan(p) ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
-            // Channel changes: each AP's Radio History summary (only bands that changed).
-            const rh = data.equipment_health?.radio_history || {};
-            const changes = Object.entries(rh).flatMap(([id, h]) => (h.bands || []).filter(b => /channel change/.test(b.lines[0] || "") && !/^0 channel/.test(b.lines[0]))
-                .map(b => ({ id, name: names[id] || id, band: b, n: Number((b.lines[0].match(/^(\d+)/) || [0, 0])[1]) })))
-                .sort((x, y) => y.n - x.n);
-            const changeRows = changes.map(c => `<tr><td><a href="#" data-gear="ap:${F.esc(c.id)}">${F.esc(c.name)}</a></td><td>${F.esc(c.band.label)}</td><td class="num">${c.n}</td>
-                <td>${c.band.lines.slice(1).map(F.esc).join(" · ") || `<span class="muted">--</span>`}</td><td>${c.band.shares.length ? F.esc(c.band.shares.join(", ")) : `<span class="muted">none</span>`}</td></tr>`).join("");
+            // Channel changes in 24 hours, for the tile (the Channel Changes table is gone, D-1409).
+            const changes24 = Object.values(data.equipment_health?.radio_history || {}).flatMap(h => h.bands || [])
+                .reduce((t, b) => t + Number(((b.lines[0] || "").match(/^(\d+) channel change/) || [0, 0])[1]), 0);
             // Client Fixes (owner, 24 Nov 2026, D-1010): fixed clients bouncing
             // between APs, from the server's client homes; shown only when there
             // is one. The evidence is the hover tip.
@@ -6559,9 +6551,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     <td class="num rr-g1">${F.esc(String(p.channel))}${a(p.autoCh)}</td><td class="num">${F.esc(String(p.width))} MHz${a(p.autoW)}</td><td class="num rr-gz">${F.esc(String(p.power ?? "--"))}${a(p.autoPw)}</td>
                     <td class="num rr-g1 rr-prop" data-tip="${tip}">${ch}</td><td class="num rr-prop" data-tip="${tip}">${wd}</td><td class="num rr-gz rr-prop" data-tip="${tip}">${pr}</td></tr>`;
             }).join("");
-            const sixNote = (() => { const six = Object.values(data.wifi_stations || {}).filter(st => st.band === "6g");
-                const idle = radios.filter(r => r.band === "6g" && !six.some(st => st.ap_id === r.id)).map(r => r.name);
-                return ` Only ${six.length} client${six.length === 1 ? "" : "s"} use${six.length === 1 ? "s" : ""} 6 GHz now${idle.length ? `; none on ${F.esc(idle.join(", "))}, where 6 GHz adds overlap for no one` : ""}.`; })();
             // The plan settings (owner, 6 Dec 2026, D-1403), kept short: the
             // Planned Channel Width, Use DFS Channels and a tick per DFS block at
             // that width, with its radar hits. 5 GHz only.
@@ -6583,24 +6572,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <th class="num rr-g1 rr-prop" data-export="Proposed Channel">Channel</th><th class="num rr-prop" data-export="Proposed Width">Width</th><th class="num rr-gz rr-prop" data-export="Proposed Power">Power</th></tr></thead><tbody>${recRows(b, list)}</tbody></table></div>`;
             // A radio to change: a new channel or width, Wired Only first, or a lower power (D-1001, D-1003).
             const toDo = p => !p.keep || (!p.widthFirst && ["down", "up"].includes(radioPower(data, p).act));
-            // Edge Clients (owner, 5 Dec 2026, D-1279): each radio's clients
-            // the power advice rests on: the ones it hears weakly or sends to
-            // slowly, and its weakest two, from the last 24 hours.
-            const mbps = x => x == null ? `<span class="muted">--</span>` : `${Math.round(x)}`;
-            // A client another AP hears 6 dB or more better shows too (D-1280).
-            const edgeOf = (c, pulled, p) => { const v = radioEdge(c, p), x = pulled.get(c.mac);
-                return v.kind === "fine" && x ? { kind: "pulled", text: `${names[x.better] || x.better} hears it ${Math.round(x.better_rssi - x.rssi)} dB better`, tone: "warn" } : v; };
-            const edgeRows = b => plans[b].flatMap(p => { const all = radioClients(data, p), pulled = radioPulled(data, p);
-                return all.filter((c, i) => i < 2 || edgeOf(c, pulled, p).kind !== "fine").map(c => { const v = edgeOf(c, pulled, p);
-                    return `<tr><td><a href="#" data-gear="ap:${F.esc(p.id)}">${F.esc(p.name)}</a></td><td><a href="#" data-client="${F.esc(c.mac)}">${F.esc(c.name)}</a></td><td>${c.moving ? "Moving" : "Fixed"}</td>
-                        <td class="num" data-sort="${c.rssi}">${String(Math.round(c.rssi)).replace("-", "−")}</td><td class="num" data-sort="${c.weakest}">${String(c.weakest).replace("-", "−")}</td><td class="num">${c.snr == null ? "--" : Math.round(c.snr)}</td>
-                        <td class="num" data-sort="${c.down ?? -1}">${mbps(c.down)}</td><td class="num" data-sort="${c.down_best ?? -1}">${mbps(c.down_best)}</td><td class="num" data-sort="${c.up ?? -1}">${mbps(c.up)}</td>
-                        <td class="num" data-sort="${c.minutes}">${(c.minutes / 60).toFixed(1)}</td><td class="${v.tone}">${F.esc(v.text)}</td></tr>`; }); }).join("");
-            const edgeBox = b => { const rows = edgeRows(b), n = plans[b].reduce((t, p) => { const pl = radioPulled(data, p); return t + radioClients(data, p).filter(c => edgeOf(c, pl, p).kind !== "fine").length; }, 0);
-                return `<details class="rr-alt"><summary class="small"><strong>Edge Clients</strong> <span class="${n ? "warn" : "muted"}">· ${n ? `${n} to look at` : "none to look at"}</span> <span class="muted">· each AP's two weakest clients and any it hears weakly, sends to slowly, that probably hear it weakly (2.4 GHz) or that another AP hears better, last 24 hours</span></summary>
-                    ${rows ? `<div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Client</th><th>Kind</th><th class="num">Signal (dBm)</th><th class="num">Weakest (dBm)</th><th class="num">SNR (dB)</th><th class="num">AP to Client (Mb/s)</th><th class="num">Best AP to Client (Mb/s)</th><th class="num">Client to AP (Mb/s)</th><th class="num">Hours</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>
-                    <div class="small muted">Signal and SNR: how the AP hears the client. AP to Client: the AP's speed to it while data flowed, the only sign of how well the client hears the AP; Best: its best hour on this AP in 7 days. -- = no data flowed that way.</div>`
-                        : `<div class="small muted">${(data.wifi_clients || {}).radios ? "No clients on this band in the last 24 hours." : "Collecting: the first figures come within 5 minutes."}</div>`}</details>`; };
             // Site Walks (owner, 5 Dec 2026, D-1283, floors D-1284): one
             // section for every band. NetLens is the tool: one walk per floor
             // (basement, 1st, 2nd), each sampling every band the phone hears.
@@ -6653,62 +6624,34 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                     return `<td data-sort="${a.served_median ?? -999}" data-tip="${F.esc(tip)}">${served}<div class="small ${v[1]}">${F.esc(v[0])}</div></td>`; }).join("");
                 return `<tr><td><a href="#" data-gear="ap:${F.esc(id)}">${F.esc(names[id] || id)}</a></td>
                     <td>${levelPick("sw-ap-floor", id, fl?.how === "set" ? fl.level : "", fl?.how === "walks" ? `${walkLevelName(fl.level)} (from walks)` : "Not Set")}</td>${cells}</tr>`; }).join("");
-            const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2><span class="small muted">made with NetLens · one walk per floor, every band at once</span></div>
-                <div class="small">Utilizing <strong>NetLens</strong> (netlens.fyi), per floor scans, at current settings, provide the dashboard with better data in which to analyze and make recommendations. Site Walk scans are not needed after every change, but periodically update them. Walk each floor slowly, export the CSV and press that floor's <strong>Add Walk…</strong>. One walk samples 2.4, 5 and 6 GHz together (6 GHz needs a Wi-Fi 6E or 7 phone); use the same phone each time. <strong>Replace Walk…</strong> swaps in a new walk for that floor. On Android, turning off Wi-Fi scan throttling (Developer options) gives many more readings.</div>
+            const walkSection = `<section class="st-box" id="rr-walk"><div class="st-head"><h2>Site Walks</h2></div>
+                <ul class="small rr-walk-how"><li>Use <strong>NetLens</strong> (netlens.fyi) to import actual signal strength readings throughout your home (export Heatmap >> Report >> Raw samples (CSV)).</li>
+                    <li>Conduct a walk and upload one floor at a time.</li></ul>
                 <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Floor</th><th>File</th><th>Walked</th><th class="num">Length</th><th class="num">Readings</th><th>Bands</th><th></th></tr></thead><tbody>${walkRows}</tbody></table></div>
-                <div class="small muted">A band is marked older once any AP on it changes channel or power after the walk (hover for what changed). Older walks keep counting: a power change is allowed for (that AP's readings move by the change); after channel moves, neighbouring networks still count but your APs' overlap is as it was. Walk that floor again now and then. A house without a basement or a 2nd floor just leaves that row empty.</div>
-                ${coverRows ? `<h3 class="rr-band-title">Coverage</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Floor</th>${WALK_GRADES.map(([, nm, rng]) => `<th class="num">${nm}<div class="small muted">${rng}</div></th>`).join("")}<th class="num">Typical Best<div class="small muted">dBm</div></th></tr></thead><tbody>${coverRows}</tbody></table></div>
-                    <div class="small muted">Each column: the share of the floor's spots (5-second scan moments, on every walk) where the strongest of your APs, as the phone heard it, was in that range; hover for the count. Typical Best: its median. Older walks count too, power changes allowed for.</div>` : ""}
-                ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="small muted">Per band, this table shows both the median signal strength for the clients that the AP is serving and the difference in median signal strength from the next strongest AP.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor<div class="small muted">set it, or from the walks</div></th>${bandsWalked.map(b => `<th>${F.esc(F.band(b))}<div class="small muted">Signal · lead over next AP</div></th>`).join("")}</tr></thead><tbody>${apRows}</tbody></table></div>
-                    <div class="small muted">Serving: the spots where it is the strongest of your APs, on any floor (signal decides which AP serves a spot, not distance or floor). Signal: its median there. Lead: how far ahead of your next-strongest AP (alone: no other AP heard). Under it, the verdict; hover for the counts. Spots where the strongest leads by under 3 dB are border spots: a client there sits between two APs, so they drive no verdict. Its Floor is a label only. The verdicts feed the 2.4 and 5 GHz power advice below; 6 GHz keeps its own rule. Neighbouring networks heard on the walks (not shown) steer the channel plan below.</div>` : ""}
+                <div class="small muted">A band is marked older once any AP on it changes channel or power after the walk (hover for what changed).</div>
+                ${coverRows ? `<h3 class="rr-band-title">Coverage</h3><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Band</th><th>Floor</th>${WALK_GRADES.map(([, nm, rng]) => `<th class="num">${nm}<div class="small muted">${rng}</div></th>`).join("")}<th class="num">Typical Best<div class="small muted">dBm</div></th></tr></thead><tbody>${coverRows}</tbody></table></div>` : ""}
+                ${apRows ? `<h3 class="rr-band-title">Access Points</h3><div class="small muted">Per band, this table shows both the median signal strength for the clients that the AP is serving and the difference in median signal strength from the next strongest AP.</div><div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Its Floor<div class="small muted">set it, or from the walks</div></th>${bandsWalked.map(b => `<th>${F.esc(F.band(b))}<div class="small muted">Signal · lead over next AP</div></th>`).join("")}</tr></thead><tbody>${apRows}</tbody></table></div>` : ""}
 </section>`;
-            // AP Pairs (owner, 5 Dec 2026, D-1280): where neighbouring APs'
-            // coverage meets on this band, from the signal at each roam, 7 days.
-            const pairVerdict = { overlap: ["Heavy overlap: the louder can come down", "warn"], gap: ["Gap: the quieter can go up", "warn"], normal: ["Normal", "muted"], few: ["Too few roams to judge", "muted"] };
-            const pairBox = b => { const seen = new Set(), list = plans[b].flatMap(p => radioPairs(data, p).filter(x => { const k = [p.id, x.other].sort().join("|"); if (seen.has(k)) return false; seen.add(k); return true; }).map(x => ({ ...x, me: p })))
-                    .sort((x, y) => y.roams - x.roams);
-                // A pair whose power is Automatic on either AP gets no power advice (D-1394).
-                const autoPw = x => [x.me.id, x.other].filter(id => data.access_points?.[id]?.radio_config?.[b]?.power_auto).map(id => names[id] || id);
-                const said = x => { const ap = autoPw(x); return ap.length && (x.verdict === "overlap" || x.verdict === "gap")
-                    ? [`${x.verdict === "overlap" ? "Heavy overlap" : "Gap"}: power is Automatic on ${ap.join(" and ")}, no advice`, "muted"] : pairVerdict[x.verdict] || [x.verdict, "muted"]; };
-                const n = list.filter(x => said(x)[1] === "warn").length, d = x => String(Math.round(x)).replace("-", "−");
-                const rows = list.map(x => { const [t, tone] = said(x), f = x.from || {};
-                    return `<tr><td><a href="#" data-gear="ap:${F.esc(x.me.id)}">${F.esc(x.me.name)}</a> ↔ <a href="#" data-gear="ap:${F.esc(x.other)}">${F.esc(x.name)}</a></td>
-                        <td class="num" data-sort="${x.roams}" data-tip="${F.esc(`From ${x.me.name}: ${f[x.me.id] || 0} · from ${x.name}: ${f[x.other] || 0}`)}">${x.roams}</td>
-                        <td class="num" data-sort="${x.left}">${d(x.left)}</td><td class="num" data-sort="${x.joined}">${d(x.joined)}</td><td class="num">${x.hung}</td><td class="${tone}">${F.esc(t)}</td></tr>`; }).join("");
-                return `<details class="rr-alt"><summary class="small"><strong>AP Pairs</strong> <span class="${n ? "warn" : "muted"}">· ${n ? `${n} to look at` : list.length ? "none to look at" : "no roams with signal yet"}</span> <span class="muted">· where neighbouring APs' coverage meets, from clients' signal as they roam, 7 days</span></summary>
-                    ${rows ? `<div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Access Points</th><th class="num">Roams</th><th class="num">Leaves At (dBm)</th><th class="num">Joins At (dBm)</th><th class="num">Hung On</th><th>Verdict</th></tr></thead><tbody>${rows}</tbody></table></div>
-                    <div class="small muted">Leaves At: the client's typical last signal on the AP it left; Joins At: its first on the AP it joined (how each AP heard it). Both −60 or stronger: the cells overlap heavily. Both under −72: a gap. Hung On: roams that left under −75 dBm, a client staying too long. Judged from 5 roams on the band.</div>`
-                        : `<div class="small muted">Collecting: each roam between two APs on this band adds a row.</div>`}</details>`; };
             const bandBlock = b => { const n = plans[b].filter(toDo).length;
                 return `<div class="rr-band-block"><h3 class="rr-band-title">${F.band(b)} <span class="small ${n ? "warn" : "muted"}">· ${n ? `${n} to change` : "nothing to change"}</span></h3>
                     ${planSet(b)}
-                    <div class="small muted">${F.esc(planDefs[b].note)}.${b === "6g" ? sixNote : ""}</div>
+                    ${b === "6g" ? "" : `<div class="small muted">${F.esc(planDefs[b].note)}.</div>`}
                     ${recTable(b)}
-                    ${edgeBox(b)}
-                    ${pairBox(b)}
                     </div>`; };
             const toChange = ["6g", "5g", "2g"].reduce((t, b) => t + plans[b].filter(toDo).length, 0);
             return `<div class="status-view network-view radios-view">
-                ${rrGauges(data, changes.reduce((t, c) => t + c.n, 0))}
+                ${rrGauges(data, changes24)}
                 <section class="st-box" id="rr-radios">
                     <div class="st-head"><h2>Access Point Radios</h2><span class="small muted">each band's channel, width, power, clients and channel use · click an AP for its Radio History</span></div>
                     <div class="st-full">${apRadiosTable(data)}</div>
                 </section>
                 <section class="st-box" id="rr-map">
-                    <div class="st-head"><h2>Channel Map</h2><span class="small muted">each AP's stretch of air on each band · red: it overlaps another of your APs while a block is free · amber: every block is in use, so some must share · the marks below are the plan's blocks</span></div>
+                    <div class="st-head"><h2>Channel Map</h2></div>
                     ${["6g", "5g", "2g"].map(b => radioMap(b, radios, planDefs[b]) + (b === "5g" ? radarBlockLine(data) : "")).join("")}
-                </section>
-                <section class="st-box" id="rr-changes">
-                    <div class="st-head"><h2>Channel Changes</h2><span class="small muted">from each AP's Radio History, recorded since 23 Nov 2026 · click an AP for every change</span></div>
-                    ${changeRows ? `<table class="cl-table tf-table"><thead><tr><th>Access Point</th><th>Band</th><th class="num">Changes, 24 h</th><th>Pattern</th><th>Same Channel Space Now As</th></tr></thead><tbody>${changeRows}</tbody></table>`
-                        : `<div class="muted">No channel changes recorded yet.</div>`}
                 </section>
                 ${walkSection}
                 <section class="st-box" id="rr-plan">
-                    <div class="st-head"><h2>Recommendations</h2><span class="small muted">${toChange ? `${toChange} radio${toChange === 1 ? "" : "s"} to change` : "nothing to change"} · read only: you make the changes in the Firewalla app</span></div>
-                    <!-- What the plan rests on and can't see (owner, 24 Nov 2026, D-993). -->
-                    <div class="small rr-basis"><strong>Based On:</strong> your APs' settings, how clients roam, their signal and speeds, and your Site Walks. Treat the 5 and 6 GHz channel plans as a draft.</div>
+                    <div class="st-head"><h2>Recommendations</h2><span class="rr-plan-count">${toChange ? `${toChange} radio${toChange === 1 ? "" : "s"} to change` : "nothing to change"} · read only: you make the changes in the Firewalla app</span></div>
                     ${learnLine}
                     ${fixRows ? `<div class="rr-band-block"><h3 class="rr-band-title">Client Fixes <span class="small warn">· ${(ch.fixes || []).length} fixed client${(ch.fixes || []).length === 1 ? "" : "s"} bouncing between APs</span></h3>
                         <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Client</th><th>Home AP</th><th>Also Joins</th><th>Fix</th></tr></thead><tbody>${fixRows}</tbody></table></div></div>` : ""}
@@ -6719,10 +6662,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <li>First, in Network › Wi-Fi › Wi-Fi Settings (top right), turn off <em>Optimize Wi-Fi Experience</em> for all access points, or it may set the channels back.</li>
                             <li>Open Network › Topology and tap the access point (Locate This Access Point lights it green, to be sure which one).</li>
                             <li>Tap the band (2.4, 5 or 6 GHz), set <em>Channels</em> to the recommended channel instead of automatic, and the width where the app offers it.</li>
-                            <li>For power, set <em>TX Power</em> to the Proposed Power value (dBm) where one is given (the app takes 6-24 dBm on 2.4 GHz, 6-25 on 5 and 6 GHz); "Settling" means its power changed in the last 24 hours, "Pending" that there isn't a day of client signal and speeds to judge from yet, "Placement" that a client is too far for any power to help (see Edge Clients). Power moves 3 dB at a time and is judged again a day later.</li>
+                            <li>For power, set <em>TX Power</em> to the Proposed Power value (dBm) where one is given (the app takes 6-24 dBm on 2.4 GHz, 6-25 on 5 and 6 GHz); "Settling" means its power changed in the last 24 hours, "Pending" that there isn't a day of client signal and speeds to judge from yet, "Placement" that a client is too far for any power to help. Power moves 3 dB at a time and is judged again a day later.</li>
                             <li>6 GHz, first: set <em>Backhaul Mode</em> to <em>Wired Only</em> (the AP's detail page › Connection Type › Backhaul Mode) on each cabled AP, or it keeps a standby 6 GHz link to a neighbouring AP and follows that AP's channel (Firewalla support, 24 Nov 2026). An AP on powerline (or any link that can drop) has no wireless fallback with Wired Only if that link drops.</li>
                             <li>6 GHz: the width can't be changed (Firewalla's help pages, 16 Nov 2026), so set the 6 GHz channel only. With only 3 blocks, APs beyond three must share; lowering the 6 GHz power one step on APs that sit close together cuts the overlap further.</li>
-                            <li>Change one access point at a time. Each AP's Radio History and the Channel Changes table above show whether the flipping stops.</li>
+                            <li>Change one access point at a time. Each AP's Radio History shows whether the flipping stops.</li>
                         </ol>
                     </details>
                 </section>
