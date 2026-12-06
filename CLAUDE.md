@@ -33,9 +33,13 @@ This is enforced in three places; keep all three:
 Never add code that sends a changing request (POST/PUT/DELETE of a rule,
 policy, device, etc.) to the router. If a new feature needs a new *read*
 from the router, it must also be added to `dashboard-filter.py`, and that
-means the filter on the router must be replaced: `router/install-on-router.sh`
-deliberately STOPS when a different filter is already installed, so tell the
-owner this needs a manual step on the router rather than working around it.
+means the filter on the router must be replaced. Raise `FILTER_VERSION` in
+the filter and `EH_FILTER_WANTED` in `app/equipment.py` by one: the dashboard
+asks the filter its version, keeps working with an older one (build the
+feature so it does), and shows Router Update Available on Settings. The owner
+opts in with the router's SSH password in Setup, Router Access;
+`router/install-on-router.sh` replaces an older filter and still STOPS at a
+different one that isn't older. Never update the router part silently.
 
 ## Secrets: never share or commit
 

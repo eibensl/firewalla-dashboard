@@ -2071,7 +2071,9 @@
     function radioHistoryHtml(key) {
         const h = (state.data?.equipment_health?.radio_history || {})[key];
         if (!h) return "";
-        const kindText = e => ({ channel: `Channel ${e.before} → ${e.after}`, width: `Width ${e.before} → ${e.after} MHz`, power: `Power ${e.before} → ${e.after}`,
+        // Radar (D-1393): the router's record of a hit, or a channel change worked out as one.
+        const kindText = e => ({ channel: `Channel ${e.before} → ${e.after}${e.radar ? " · radar (worked out)" : ""}`,
+            radar: `Radar${e.radar_chan ? ` on channel ${e.radar_chan}${e.radar_freq ? ` (${e.radar_freq} MHz)` : ""}` : ""}: left ${e.before ?? "?"}${e.after ? ` for ${e.after}` : ""}`, width: `Width ${e.before} → ${e.after} MHz`, power: `Power ${e.before} → ${e.after}`,
             puncture: Number(e.after) ? `Puncturing on (${e.after})` : "Puncturing off" })[e.kind] || e.kind;
         const bands = h.bands.map(b => `<div class="rh-band"><strong>${F.esc(b.label)}</strong> <span class="small muted">now ${F.esc(String(b.channel))}, ${F.esc(String(b.width ?? "--"))} MHz, power ${F.esc(String(b.power ?? "--"))}</span>
             <div class="small">${b.lines.map(F.esc).join(" · ")}${b.shares.length ? `<br>Same channel space now as: ${b.shares.map(F.esc).join(", ")}` : ""}</div></div>`).join("");

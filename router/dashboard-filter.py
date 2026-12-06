@@ -27,6 +27,17 @@ Allowed (everything is a read, except one harmless action marked *):
              GET  /v1/config/active
              GET  /v1/switch/metrics/<id>   (live stream)
 
+Answered by this filter itself (on 8934; nothing is passed to the router's APIs):
+    GET /v1/dashboard/filter     this filter's version and what it can answer,
+                                 so the dashboard knows what the router has
+    GET /v1/dashboard/ap-events  the access points' radar records from the
+                                 router's event log (optional ?since=<ms>).
+                                 No router API returns them; the filter reads
+                                 them with one fixed, read-only request to the
+                                 router's own store (redis, 127.0.0.1:6379:
+                                 ZRANGEBYSCORE event:log) and hands back only
+                                 the radar kinds.
+
 Also refused: a path that doesn't start with exactly one "/" (the check
 and the router must see the same path), a bad Content-Length, and an
 encipher/simple body with any field the dashboard doesn't send (liveStats:
@@ -44,11 +55,23 @@ Python 3 standard library only. Started at boot by
 import http.client
 import json
 import re
+import socket
 import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+
+# Raised by one each time the filter can answer something new. The dashboard
+# asks for it (GET /v1/dashboard/filter) and offers to update a router whose
+# filter is older than the one it ships; an older filter refuses the question,
+# which reads as version 1.
+FILTER_VERSION = 2
+OWN_READS = ["ap-events"]
+REDIS = ("127.0.0.1", 6379)
+EVENT_KINDS = ("ap_dfsradar", "ap_dfsaction", "ap_dfs_chan")
+EVENT_DAYS = 30
+EVENT_MOST = 500
 
 ID = r"[A-Za-z0-9:_-]{1,64}"  # no "." or "/" (no path tricks)
 MAX_BODY = 64 * 1024
@@ -150,6 +173,52 @@ def body_ok(body, fields):
     return fields(value) if callable(fields) else set(value) <= fields
 
 
+def event_log(since_ms):
+    """The router's event log from since_ms on: the one request this filter
+    sends to redis, always this read (ZRANGEBYSCORE event:log <ms> +inf)."""
+    parts = [b"ZRANGEBYSCORE", b"event:log", str(int(since_ms)).encode(), b"+inf"]
+    request = b"*%d\r\n" % len(parts) + b"".join(b"$%d\r\n%s\r\n" % (len(p), p) for p in parts)
+    with socket.create_connection(REDIS, timeout=5) as conn:
+        conn.sendall(request)
+        reply = conn.makefile("rb")
+        head = reply.readline()
+        if not head.startswith(b"*"):
+            raise ValueError("unexpected reply from the event log")
+        count = int(head[1:])
+        if not 0 <= count <= 100000:
+            raise ValueError("unexpected reply from the event log")
+        rows = []
+        for _ in range(count):
+            size = int(reply.readline()[1:])
+            if size >= 0:
+                rows.append(reply.read(size + 2)[:-2])
+        return rows
+
+
+def own_read(raw_path):
+    """What the filter answers itself: (status, value). 403 for anything
+    under /v1/dashboard/ it doesn't know."""
+    split = urlsplit(raw_path)
+    query = parse_qs(split.query, keep_blank_values=True)
+    if split.path == "/v1/dashboard/filter" and not query:
+        return 200, {"version": FILTER_VERSION, "reads": OWN_READS}
+    if split.path == "/v1/dashboard/ap-events" and set(query) <= {"since"}:
+        since = (query.get("since") or ["0"])
+        if len(since) != 1 or not re.fullmatch(r"[0-9]{1,15}", since[0]):
+            return 403, None
+        oldest = int((time.time() - EVENT_DAYS * 86400) * 1000)
+        events = []
+        for row in event_log(max(int(since[0]), oldest)):
+            try:
+                event = json.loads(row)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("event_type") == "action" and event.get("action_type") in EVENT_KINDS:
+                events.append({k: event.get(k) for k in ("event_type", "action_type", "ts", "labels")})
+        return 200, {"version": FILTER_VERSION, "events": events[-EVENT_MOST:]}
+    return 403, None
+
+
 def make_handler(port):
     upstream = RULES[port][0]
 
@@ -172,7 +241,26 @@ def make_handler(port):
             self.wfile.write(body)
             self.close_connection = True
 
+        def answer_own(self):
+            try:
+                status, value = own_read(self.path)
+            except Exception as exc:  # the router's event log down or odd
+                log(f"OWN READ ERROR {self.path}: {exc}")
+                return self.refuse(502, "Router event log unavailable")
+            if status != 200:
+                return self.refuse(403, "Forbidden by dashboard read-only filter")
+            body = json.dumps(value).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+
         def relay(self):
+            if port == 8934 and self.command == "GET" and self.path.startswith("/v1/dashboard/"):
+                return self.answer_own()
             fields = allowed(port, self.command, self.path)
             if fields is False:
                 return self.refuse(403, "Forbidden by dashboard read-only filter")

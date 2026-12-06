@@ -496,7 +496,7 @@ def setup_router_files(key_line):
 ROUTER_EXIT = {
     1: "The router's read-only filter didn't start. Restart the router and try again.",
     2: "The key line was refused by the router's own check, so nothing was changed.",
-    3: "This router already has a different read-only filter (from another version of the dashboard). Nothing was changed.",
+    3: "This router already has a different read-only filter that isn't an older one of the dashboard's. Nothing was changed.",
     4: "The router's key list would have changed in other places, so the backup was put back. Nothing was changed.",
 }
 
@@ -589,7 +589,7 @@ def setup_router_run(host, password, extra, work):
                 "steps": steps, "router_says": lines[-12:]}
     from_address = next((l.split("=", 1)[1] for l in lines if l.startswith("FROM_ADDRESS=")), "")
     steps.append({"ok": True, "text": "Logged in once with your password; the password is not kept anywhere."})
-    steps.append({"ok": True, "text": next((l for l in lines if "filter" in l.lower() and ("reused" in l or "installed" in l)), "Read-only filter in place.")})
+    steps.append({"ok": True, "text": next((l for l in lines if "filter" in l.lower() and ("reused" in l or "installed" in l or "updated" in l)), "Read-only filter in place.")})
     steps.append({"ok": True, "text": f"Key {key_name} added on the router, accepted only from {', '.join([from_address] + extra) or HERE}; every other key left alone."})
     with open(known, encoding="utf-8") as handle:
         host_line = next((l for l in handle.read().splitlines() if l.strip()), "")

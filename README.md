@@ -358,6 +358,8 @@ Each release is published as ready-made images, so there are no files to copy:
 2. Choose **Build** (under **Action**): it downloads the newest version.
 3. Click **Start**, then reload the dashboard in your browser.
 
+**The part on your router.** A small read-only filter runs on the router, installed by Setup. An update of the dashboard never touches it. When a new version ships a newer filter, the dashboard keeps working with the one you have and shows **Router Update Available** on Settings, saying what the update adds. To take it, open **Setup › Router Access**, paste the router's SSH password from the Firewalla app (used once, never kept) and press **Connect**; to stay as you are, do nothing.
+
 Your settings, keys and history stay. If a release's notes say `compose.yaml` changed, download the new one (step 2, **Get the Files**) and put it in the folder before step 2, replacing the old one.
 
 **Staying on one version:** copy `.env.example` to `.env` and add `IMAGE_TAG=v1.4` (the version you want). Remove the line to follow the newest again.

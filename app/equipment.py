@@ -17,8 +17,8 @@ from fastapi import Body
 from core import (
     DATA_DIR, natural_key,
     claude_reply_format,
-    APS_URL, CLAUDE_KINDS, FWAPC_BASE_URL, FWAPC_CONFIG_URL, Fields,
-    ROUTER_MODEL, STATIONS_URL, SWITCHES_URL, SWITCH_FAST_STALE_SECONDS, app, router_read_hook,
+    APS_URL, BASE_URL, CLAUDE_KINDS, FWAPC_BASE_URL, FWAPC_CONFIG_URL, Fields,
+    ROUTER_MODEL, STATIONS_URL, SWITCHES_URL, SWITCH_FAST_STALE_SECONDS, app, router_read_hook, router_system,
     claude_load, claude_public, log_safe, normalize_identifier, normalize_link_speed, router_macs, wan_ports,
     safe_number, state, switch_port_rate_state,
 )
@@ -2080,6 +2080,10 @@ def eh_router_pass(c, now):
     except Exception as exc:
         log_repeat("verdict-router", f"Router verdict error: {exc}")
     try:
+        eh_radar_read(c, now)
+    except Exception as exc:
+        log_repeat("radar-read", f"Radar records read error: {exc}")
+    try:
         eh_wan_spells(c, now)
     except Exception as exc:
         log_repeat("wan-spells", f"Internet connection history error: {exc}")
@@ -2504,6 +2508,98 @@ EH_PUSH_WINDOW = 300           # the router pushed settings this soon before a c
 EH_CHANNEL_WHY = {"6g": "likely your own access points on the same channel", "5g": "interference or radar", "2g": "interference"}
 
 
+# Radar (owner, 5 Dec 2026, D-1393): an AP on a radar-watched 5 GHz channel
+# (52-144) must leave it when it hears radar. Known two ways:
+#   worked out   the AP left the channel the Firewalla app has set for it
+#                (a fixed one, radar-watched) with no settings push: only
+#                radar forces that. Marked on the channel change at once.
+#   the router   its own record of the hit (the AP, the channel it was on,
+#                the radar's channel and frequency, the channel it went to),
+#                saved as a 'radar' event. The router's system data carries
+#                only the latest one, and only once it is a day old; a
+#                router whose filter passes the AP events hands over every
+#                hit at once (eh_radar_read).
+EH_DFS_CHANNELS = (52, 144)
+EH_RADAR_NEAR = 300            # a channel change this close to a radar record is that hit
+EH_RADAR_READ = 60             # seconds between looks for radar records
+EH_FILTER_WANTED = 2           # the router filter this dashboard ships (router/dashboard-filter.py FILTER_VERSION)
+EH_FILTER_RETRY = 600          # an older filter is asked again this often
+
+
+def eh_radar_worked_out(band, before, set_channel, pushed):
+    was, fixed = safe_number(before), safe_number(set_channel)
+    return bool(band == "5g" and not pushed and was is not None and was == fixed
+                and EH_DFS_CHANNELS[0] <= was <= EH_DFS_CHANNELS[1])
+
+
+def eh_radar_note(c, events, source):
+    """Saves the router's radar records not saved yet: [{action_type, ts (ms),
+    labels: {ap_mac, ap_name, pb_chan, radar_chan, radar_freq, dfs_chan}}].
+    A hit comes as up to three records (ap_dfsradar: the radar; ap_dfsaction:
+    where it went; ap_dfs_chan: both), put together by AP and time."""
+    hits = {}
+    for e in events or []:
+        labels = e.get("labels") if isinstance(e, dict) else None
+        at = safe_number(e.get("ts")) if isinstance(e, dict) else None
+        if not isinstance(labels, dict) or at is None or str(e.get("action_type")) not in ("ap_dfsradar", "ap_dfsaction", "ap_dfs_chan"):
+            continue
+        uid = str(labels.get("ap_mac") or "").strip().upper()
+        if re.fullmatch(r"[0-9A-F]{2}(:[0-9A-F]{2}){5}", uid):
+            hits.setdefault((uid, round(at / 1000)), {}).update({k: v for k, v in labels.items() if v not in (None, "")})
+    saved = 0
+    for (uid, at), h in sorted(hits.items(), key=lambda kv: kv[0][1]):
+        if h.get("radar_chan") is None and h.get("pb_chan") is None:
+            continue   # where it went alone says nothing about a radar
+        if c.execute("SELECT 1 FROM unit_events WHERE unit_id=? AND kind='radar' AND at BETWEEN ? AND ?", (uid, at - 5, at + 5)).fetchone():
+            continue
+        unit = (eh.get("units") or {}).get(uid) or {"name": str(h.get("ap_name") or uid)[:64], "type": "ap"}
+        eh_event(c, uid, unit, "radar", "5g", h.get("pb_chan"), h.get("dfs_chan"),
+                 {"radar_chan": safe_number(h.get("radar_chan")), "radar_freq": safe_number(h.get("radar_freq")), "source": source}, at)
+        saved += 1
+    return saved
+
+
+def eh_filter_events(now):
+    """The radar records of 7 days from a router whose filter hands them over
+    (version 2 on): the list, or None from an older filter, which refuses
+    the question (asked again every EH_FILTER_RETRY, so a router whose filter
+    was just updated is noticed without a restart). What the router has is
+    published as state["router_filter"] for Settings."""
+    info = eh.setdefault("filter", {"version": None, "asked": 0})
+    if info["version"] == 1 and now - info["asked"] < EH_FILTER_RETRY:
+        return None
+    info["asked"] = now
+    response = requests.get(f"{BASE_URL}/v1/dashboard/ap-events?since={int((now - EH_EVENTS_SHOWN) * 1000)}", timeout=10,
+                            hooks=router_read_hook("filter ap-events"))
+    if response.status_code == 403:
+        info["version"], events = 1, None
+    else:
+        response.raise_for_status()
+        data = response.json()
+        info["version"], events = int(safe_number(data.get("version")) or 2), data.get("events") or []
+    state["router_filter"] = {"version": info["version"], "wanted": EH_FILTER_WANTED, "checked_at": now}
+    return events
+
+
+def eh_radar_read(c, now):
+    """Looks for radar records once a minute: every hit from a router whose
+    filter hands them over, otherwise what the router's system data carries
+    (the latest of each kind once a day old)."""
+    if now - (eh.get("radar_read") or 0) < EH_RADAR_READ:
+        return
+    eh["radar_read"] = now
+    try:
+        events = eh_filter_events(now)
+    except Exception as exc:   # the router's event log not answering: the day-later record still counts
+        log_repeat("radar-filter", f"Radar records from the router filter: {exc}")
+        events = None
+    if events is not None:
+        eh_radar_note(c, events, "router")
+        return
+    system_data, _ = router_system()
+    eh_radar_note(c, (system_data or {}).get("previousEventsByType"), "router, a day later")
+
+
 def eh_event(c, uid, unit, kind, band, before, after, detail, now):
     c.execute("INSERT INTO unit_events (at, unit_id, unit_name, unit_type, kind, band, before, after, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
               (now, uid, unit.get("name"), unit.get("type"), kind, band,
@@ -2553,18 +2649,26 @@ def eh_radio_history(c, now):
     quiet = f"no changes since recording began {datetime.fromtimestamp(began).strftime('%d %b %H:%M')}" if began > since else "no changes in 7 days"
     radios_now = eh.get("radios_now") or {}
     out = {}
-    rows = c.execute("SELECT * FROM unit_events WHERE at>=? AND kind IN ('channel','width','power','puncture') ORDER BY at DESC", (since,)).fetchall()
+    rows = c.execute("SELECT * FROM unit_events WHERE at>=? AND kind IN ('channel','width','power','puncture','radar') ORDER BY at DESC", (since,)).fetchall()
     by_unit = {}
     for r in rows:
         by_unit.setdefault(r["unit_id"], []).append(r)
     for uid, now_radios in radios_now.items():
         events = by_unit.get(uid, [])
         bands = []
+        # Radar hits, 7 days (D-1393): the router's records, and the channel
+        # changes worked out as radar that no record covers.
+        told = [r for r in events if r["kind"] == "radar"]
+        radar = [{"at": r["at"], "from": safe_number(r["before"]), "to": safe_number(r["after"]), "sure": True,
+                  **{k: v for k, v in json.loads(r["detail"] or "{}").items() if k in ("radar_chan", "radar_freq")}} for r in told]
+        radar += [{"at": r["at"], "from": safe_number(r["before"]), "to": safe_number(r["after"]), "sure": False}
+                  for r in events if r["kind"] == "channel" and json.loads(r["detail"] or "{}").get("radar")
+                  and not any(abs(t["at"] - r["at"]) <= EH_RADAR_NEAR for t in told)]
         for band, label in EH_BANDS.items():
             live = now_radios.get(band)
             if not live:
                 continue
-            mine = [r for r in events if r["band"] == band]
+            mine = [r for r in events if r["band"] == band and r["kind"] != "radar"]
             moves = [r for r in mine if r["kind"] == "channel"]
             day = [r for r in moves if r["at"] >= now - 86400]
             lines = []
@@ -2587,11 +2691,16 @@ def eh_radio_history(c, now):
                     lines.append("all right after a settings push" if pushed == len(moves)
                                  else "none after a settings push" if not pushed
                                  else f"{pushed} of {len(moves)} right after a settings push")
+                if band == "5g" and radar:
+                    last = max(radar, key=lambda h: h["at"])
+                    where = f", last on channel {last['radar_chan']:g}" + (f" ({last['radar_freq']:g} MHz)" if last.get("radar_freq") else "") if last.get("radar_chan") else ""
+                    lines.append(f"radar {len(radar)} time{'s' if len(radar) != 1 else ''} in 7 days{where}" if last["sure"]
+                                 else f"radar, worked out, {len(radar)} time{'s' if len(radar) != 1 else ''} in 7 days")
             shares = sorted((radios_now[o]["name"] for o in radios_now if o != uid and radios_now[o].get(band)
                             and eh_share_air(band, (live["channel"], live["width"]), (radios_now[o][band]["channel"], radios_now[o][band]["width"]))), key=natural_key)
             bands.append({"band": band, "label": label, "channel": live["channel"], "width": live["width"], "power": live["power"],
-                          "lines": lines, "shares": shares, "why": EH_CHANNEL_WHY.get(band)})
-        out[uid] = {"bands": bands, "events": [{"at": r["at"], "band": r["band"], "kind": r["kind"], "before": r["before"], "after": r["after"],
+                          "lines": lines, "shares": shares, "why": "radar" if band == "5g" and radar else EH_CHANNEL_WHY.get(band)})
+        out[uid] = {"bands": bands, "radar": radar, "events": [{"at": r["at"], "band": r["band"], "kind": r["kind"], "before": r["before"], "after": r["after"],
                                                 **eh_radio_event_detail(r)} for r in events[:10]], "total": len(events)}
     return out
 
@@ -4255,6 +4364,8 @@ def eh_look_checks(c, uid, unit, raw, norm, now):
         if r.get("channel") != was.get("channel"):
             was.setdefault("changes", []).append(now)
             if was.get("channel") is not None and r.get("channel") is not None:
+                if eh_radar_worked_out(band, was["channel"], ((norm.get("radio_config") or {}).get(band) or {}).get("channel"), pushed):
+                    detail = {**detail, "radar": "worked out"}
                 eh_event(c, uid, unit, "channel", band, f"{was['channel']:g}", f"{r['channel']:g}", detail, now)
             was["channel"] = r.get("channel")
             mark()

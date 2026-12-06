@@ -7,10 +7,14 @@
 # of the dashboard (shareable-edition-plan.md, section 6c):
 #   1. The read-only filter (/home/pi/dashboard-filter/dashboard-filter.py):
 #        - already there with the same checksum: reused, nothing installed;
-#        - already there but different: STOP, nothing is changed at all;
+#        - already there and OLDER (its FILTER_VERSION is lower than this
+#          one's; a filter from before versions counts as 1): replaced by
+#          this one, the old file kept beside it, and the filter restarted
+#          (another copy's connection drops for a moment and comes back by
+#          itself). This is how a newer dashboard updates the router part;
+#        - already there, different, and not older: STOP, nothing is changed;
 #        - not there: installed with its start-at-boot hook and started.
-#      A running filter is never stopped or restarted (that would drop the
-#      other copy's tunnel).
+#      Otherwise a running filter is never stopped or restarted.
 #   2. The start-at-boot hook (~/.firewalla/config/post_main.d/dashboard-filter.sh):
 #      added only when missing; an existing one is left as it is.
 #   3. authorized_keys: a backup copy first, then only lines ending in this
@@ -68,16 +72,24 @@ echo "Key line is restricted as expected."
 
 say "Filter"
 shipped=$(sum "$SRC/dashboard-filter.py")
+version() { v=$(grep -m1 -oE '^FILTER_VERSION = [0-9]+' "$1" | grep -oE '[0-9]+$' || true); echo "${v:-1}"; }
+UPDATED=
 if [ -f "$DEST/dashboard-filter.py" ]; then
     installed=$(sum "$DEST/dashboard-filter.py")
-    if [ "$installed" != "$shipped" ]; then
+    if [ "$installed" != "$shipped" ] && [ "$(version "$DEST/dashboard-filter.py")" -lt "$(version "$SRC/dashboard-filter.py")" ]; then
+        was=$(version "$DEST/dashboard-filter.py")
+        sudo cp -p "$DEST/dashboard-filter.py" "$DEST/dashboard-filter.py.before-$STAMP"
+        sudo install -o root -g root -m 644 "$SRC/dashboard-filter.py" "$DEST/dashboard-filter.py"
+        UPDATED=1
+        echo "Filter updated from version $was to $(version "$SRC/dashboard-filter.py") (sha256 $shipped); the old one is kept as dashboard-filter.py.before-$STAMP."
+    elif [ "$installed" != "$shipped" ]; then
         echo "STOPPED: a different read-only filter is already installed."
         echo "  installed: $installed"
         echo "  this copy: $shipped"
         echo "Nothing was changed. The filter that is there keeps running."
         exit 3
     fi
-    echo "The same filter is already installed (sha256 $installed): reused, not touched."
+    [ -n "$UPDATED" ] || echo "The same filter is already installed (sha256 $installed): reused, not touched."
 else
     sudo mkdir -p "$DEST"
     sudo install -o root -g root -m 644 "$SRC/dashboard-filter.py" "$DEST/dashboard-filter.py"
@@ -126,6 +138,14 @@ echo "Other key lines untouched: $(others "$KEYS" | grep -c . || true)."
 grep -E " $KEY_NAME\$" "$KEYS" | sed -E 's/ ssh-ed25519 [^ ]+ / ssh-ed25519 (key) /'
 
 say "Filter running"
+# An updated filter is started afresh: the running copy (and the hook's loop
+# that would restart it) is stopped by PID, never this script.
+if [ -n "$UPDATED" ]; then
+    for pid in $(pgrep -f "[d]ashboard-filter" || true); do
+        [ "$pid" != "$$" ] && kill "$pid" 2>/dev/null || true
+    done
+    sleep 1
+fi
 # The hook starts the filter only if it isn't running already.
 bash "$HOOK"
 for _ in 1 2 3 4 5; do

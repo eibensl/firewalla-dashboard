@@ -145,6 +145,8 @@ def api_settings_page():
         "files": settings_files(),
         "server": {"started_at": SETTINGS_STARTED_AT, "code_dated": max(os.path.getmtime(os.path.join(os.path.dirname(__file__), f)) for f in os.listdir(os.path.dirname(__file__)) if f.endswith(".py"))},
         "missing": missing_settings_view(),
+        # What the router's filter can answer against what this version ships (D-1393).
+        "router_filter": state.get("router_filter"),
         "msp": msp_settings_public(),
         "ask_claude": claude_settings_public(),
         "second_opinion": so_settings_public(),

@@ -5840,6 +5840,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const weight = (a, b) => { const p = pairs[[a, b].sort().join("|")] || {}; return p.weight ?? p.roams ?? 0; };
         return { pairs, weight };
     }
+    const RADIO_PLAN_RADAR = 1e7;   // what moving an AP onto a block it left for radar costs: more than any overlap (D-1393)
     const RADIO_PLAN_NEAR = 0.05;   // a plan within this share of the least overlap is as good: the measurements aren't finer (D-1392)
     // The recommended plan for one band (owner, 23 Nov 2026): every way of
     // placing the APs on the plan's blocks is tried (7 APs: at most 6^7) and
@@ -5851,7 +5852,9 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
     // neighbouring AP's channel, so none of their own holds; left out of the
     // placing, each told to set Wired Only first.
     // nearby: (air) -> the strongest neighbour network a site walk heard there (D-1283).
-    function radioPlan(band, radios, weight, plan = RADIO_PLAN[band], follows = new Set(), nearby = null) {
+    // radar: (AP, air) -> it left that air for radar in the last 7 days (D-1393):
+    // it is never moved onto such a block (staying where it is costs nothing).
+    function radioPlan(band, radios, weight, plan = RADIO_PLAN[band], follows = new Set(), nearby = null, radar = null) {
         const away = band === "6g" ? radios.filter(r => r.band === band && follows.has(r.id)) : [];
         const mine = radios.filter(r => r.band === band && !away.includes(r));
         const k = plan.options.length;
@@ -5881,6 +5884,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
         const airs = plan.options.map(ch => radioAir(band, ch, plan.width));
         const beside = (x, y) => band !== "2g" && x !== y && airs[x] && airs[y] && Math.min(Math.abs(airs[x][1] - airs[y][0]), Math.abs(airs[y][1] - airs[x][0])) <= 5;
         const busyCost = b => Math.round(Math.max((chBusy[b] ?? 0) / 100, nbrShare(b)) * typical);
+        const hit = mine.map(r => airs.map(a => !!(radar && a && radar(r.id, a))));
         // Two passes (owner, 5 Dec 2026, D-1392): the least overlap there
         // can be, then the fewest moves that come within RADIO_PLAN_NEAR of
         // it (five moves were proposed where one gave nine tenths of the
@@ -5894,7 +5898,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Its own block first, so ties keep it where it is.
             const order = [cur[i], ...[...Array(k).keys()].filter(b => b !== cur[i])].filter(b => b >= 0);
             for (const b of order) {
-                let add = busyCost(b);
+                let add = busyCost(b) + (b !== cur[i] && hit[i][b] ? RADIO_PLAN_RADAR : 0);
                 for (let j = 0; j < i; j++) add += pick[j] === b ? w[i][j] : beside(pick[j], b) ? Math.round(w[i][j] / 4) : 0;
                 pick[i] = b;
                 walk(i + 1, overlap + add, moves + (b === cur[i] ? 0 : 1));
@@ -6279,7 +6283,10 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 return (x, y) => { const ap = radioApart(data, b, x, y);
                     return ap ? 10 * ap.share : walked && most > 0 ? 10 * weight(x, y) / most : weight(x, y); };
             };
-            const plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weightOn(b), planDefs[b], follows, nearby(b))]));
+            // Radar (D-1393): each AP's hits of 7 days, from its Radio History.
+            const radarHits = Object.entries(data.equipment_health?.radio_history || {}).flatMap(([id, h]) => (h.radar || []).map(x => ({ ...x, id })));
+            const radarOn = b => b !== "5g" ? null : (id, air) => radarHits.some(h => h.id === id && h.from != null && radioOverlap(radioAir("5g", h.from, 20), air));
+            const plans = Object.fromEntries(["2g", "5g", "6g"].map(b => [b, radioPlan(b, radios, weightOn(b), planDefs[b], follows, nearby(b), radarOn(b))]));
             // A lightly used band (owner, 5 Dec 2026, D-1282; D-1295: busy
             // alone, whatever the client count): every AP under 10% busy, so
             // sharing a channel costs nothing that matters and no channel
@@ -6294,7 +6301,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 plans[b] = plans[b].map(p => p.follows ? p : { ...p, to: p.channel, keep: true, widthOnly: false, idle: n,
                     sharing: plans[b].filter(o => o !== p && !o.follows && o.channel === p.channel).map(o => o.name) }); });
             const alt5Def = dfsOn ? RADIO_PLAN_5G_NO_DFS : RADIO_PLAN["5g"];
-            const alt5 = radioPlan("5g", radios, weightOn("5g"), alt5Def, new Set(), nearby("5g"));
+            const alt5 = radioPlan("5g", radios, weightOn("5g"), alt5Def, new Set(), nearby("5g"), radarOn("5g"));
             // Channel changes: each AP's Radio History summary (only bands that changed).
             const rh = data.equipment_health?.radio_history || {};
             const changes = Object.entries(rh).flatMap(([id, h]) => (h.bands || []).filter(b => /channel change/.test(b.lines[0] || "") && !/^0 channel/.test(b.lines[0]))
@@ -6351,7 +6358,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Radar shows as 5 GHz channel changes (Radio History, 24 h).
             const moves5 = changes.filter(c => /^5/.test(String(c.band.label))).reduce((t, c) => t + c.n, 0);
             const dfsVerdict = dfsOn
-                ? `<div class="small rr-basis"><strong>DFS is on. Recommended: keep it on</strong>: 6 blocks at 80 MHz for 7 APs, against 4 blocks at half the width with it off. ${moves5 ? `${moves5} channel change${moves5 === 1 ? "" : "s"} on 5 GHz in 24 h: if APs on 52-144 keep moving, radar is forcing them, and DFS off may be steadier.` : "No 5 GHz channel changes in 24 h, so radar isn't moving your APs."}</div>`
+                ? `<div class="small rr-basis"><strong>DFS is on. Recommended: keep it on</strong>: 6 blocks at 80 MHz for 7 APs, against 4 blocks at half the width with it off. ${moves5 ? `${moves5} channel change${moves5 === 1 ? "" : "s"} on 5 GHz in 24 h: if APs on 52-144 keep moving, radar is forcing them, and DFS off may be steadier.` : "No 5 GHz channel changes in 24 h, so radar isn't moving your APs."}${radarHits.length
+                    ? ` Radar in 7 days: ${radarHits.sort((x, y) => y.at - x.at).slice(0, 3).map(h => `${F.esc(names[h.id] || h.id)} left channel ${F.esc(String(h.from ?? "?"))} ${h.sure && h.radar_chan ? `(radar on channel ${F.esc(String(h.radar_chan))})` : h.sure ? "(the router's record)" : "(worked out: it left its set channel on its own)"} ${F.dateTime(h.at)}`).join("; ")}${radarHits.length > 3 ? `; and ${radarHits.length - 3} more` : ""}. The plan never moves an AP onto a block it left for radar.` : ""}</div>`
                 : `<div class="small rr-basis warn"><strong>DFS is off. Recommended: turn it on</strong> in the Firewalla app's Wi-Fi settings: APs saved on channels 52-144 can't use them and move to others (what moved your APs before 24 Nov 2026). The plan below is the best without DFS.</div>`;
             const recTable = (b, list) => `<div class="st-full"><table class="cl-table tf-table rr-rec"><colgroup>${"<col>".repeat(7)}</colgroup><thead><tr class="th-group"><th></th><th colspan="3" class="rr-g1 rr-gz">Current</th><th colspan="3" class="rr-g1 rr-gz rr-prop">Proposed</th></tr>
                 <tr><th>Access Point</th><th class="num rr-g1" data-export="Current Channel">Channel</th><th class="num" data-export="Current Width">Width</th><th class="num rr-gz" data-export="Current Power">Power</th>
@@ -6478,7 +6486,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                 <section class="st-box" id="rr-plan">
                     <div class="st-head"><h2>Recommendations</h2><span class="small muted">${toChange ? `${toChange} radio${toChange === 1 ? "" : "s"} to change` : "nothing to change"} · read only: you make the changes in the Firewalla app</span></div>
                     <!-- What the plan rests on and can't see (owner, 24 Nov 2026, D-993). -->
-                    <div class="small rr-basis"><strong>Based On:</strong> your APs' channels, the clients that move between them, each fixed client's home AP, how each AP hears its clients (signal and SNR) and its speed to them while data flows, and your Site Walks: how a phone heard each AP and your neighbours' networks around the house. Without a current walk it can't see your neighbours' networks or how strongly a client hears an AP (the AP's speed to it, and on 2.4 GHz an estimate, stand in). It never sees how well each AP hears the others, radar (DFS) hits or exactly where things sit. Trust the 2.4 GHz plan and the power hints; treat the 5 GHz and 6 GHz plans as a draft.</div>
+                    <div class="small rr-basis"><strong>Based On:</strong> your APs' channels, the clients that move between them, each fixed client's home AP, how each AP hears its clients (signal and SNR) and its speed to them while data flows, and your Site Walks: how a phone heard each AP and your neighbours' networks around the house. Without a current walk it can't see your neighbours' networks or how strongly a client hears an AP (the AP's speed to it, and on 2.4 GHz an estimate, stand in). It never sees how well each AP hears the others or exactly where things sit. Trust the 2.4 GHz plan and the power hints; treat the 5 GHz and 6 GHz plans as a draft.</div>
                     ${learnLine}
                     ${fixRows ? `<div class="rr-band-block"><h3 class="rr-band-title">Client Fixes <span class="small warn">· ${(ch.fixes || []).length} fixed client${(ch.fixes || []).length === 1 ? "" : "s"} bouncing between APs</span></h3>
                         <div class="st-full"><table class="cl-table tf-table"><thead><tr><th>Client</th><th>Home AP</th><th>Also Joins</th><th>Fix</th></tr></thead><tbody>${fixRows}</tbody></table></div></div>` : ""}
@@ -7555,6 +7563,16 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // Dashboard Health sits beside the Menu where the window has room for it, else under Offline Email Warnings,
             // so the room beside the Menu is used either way (owner, 5 Dec 2026, D-1390).
             const healthBeside = document.documentElement.dataset.room === "l";
+            // Router Update Available (owner, 5 Dec 2026, D-1393): the read-only filter on the router is older than
+            // the one this version ships. Everything works without it; the card says what updating adds and what it
+            // takes, and goes once the router has the new one. With the guided setup: its Router Access step.
+            const filterBox = (f => !f || !(f.version < f.wanted) ? "" : `<section class="st-box dh-box"><div class="st-head"><h2>Router Update Available</h2>${F.pill("OPTIONAL", "muted")}</div>
+                <div class="small">The small read-only part of the dashboard that runs on your router is older than this version's. Everything keeps working as it is.</div>
+                <div class="small"><strong>Updating it adds:</strong> every radar hit on a 5 GHz channel at once, with the radar's channel, for each access point. Without it a hit is worked out when an access point leaves its set channel on its own, and the router's own record arrives a day later.</div>
+                <div class="small"><strong>What it takes:</strong> the router's SSH password once (Firewalla app › Settings › Advanced › Configurations › SSH Console). It is used for that one login and never kept. ${s.setup
+                    ? `Open <a class="go" href="/setup#2">Setup, Router Access</a>, paste the password and press Connect.`
+                    : `On your PC, run <code>router/reinstall-router.sh</code> from the dashboard's folder.`}</div>
+                <div class="small muted">This card goes by itself within 10 minutes of the update.</div></section>`)(s.router_filter);
             const healthBox = `<section class="st-box dh-box"><div class="st-head"><h2>Dashboard Health</h2>${F.pill(bad.length ? "PROBLEM" : "ALL OK", bad.length ? "bad" : "good")}</div>
                             <div class="st-list">${health}</div>
                             <div class="small muted st-sub">Memory In Use (limit set in compose.yaml)</div>
@@ -7622,6 +7640,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <div class="dg-buttons">${g.mail_ready ? btn("plain", "digest-test-mail", "1", "Send Test Email") : ""}</div>
                         </section>
                         ${missingSettingsBox(s.missing)}
+                        ${filterBox}
                         ${healthBeside ? "" : healthBox}
                             </div>
                             <!-- With room (owner, 5 Dec 2026, D-1390): Dashboard Health, Ask Claude and Credits in a column beside the Menu. In a narrower window: Dashboard Health under Offline Email Warnings, Ask Claude and Credits under the Menu. Either way every card sits higher. -->
