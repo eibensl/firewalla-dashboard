@@ -2731,7 +2731,12 @@ def eh_radar_choices(c):
 
 
 def eh_radar_answered(store, event):
-    return any(abs(x["event_at"] - event["at"]) <= EH_RADAR_EVENT_GAP for x in store["choices"])
+    """An answer the owner undid no longer counts (6 Dec 2026, D-1413: after
+    Undo the popup never came back, so the hit couldn't be answered again).
+    Undone: marked by Undo / Release, or an ended Continue or OK (only Undo
+    ends those). An Avoid or Stop ended by the plan settings still counts."""
+    undone = lambda x: x.get("undone") or (x.get("ended_at") and x["kind"] in ("continue", "noted"))
+    return any(abs(x["event_at"] - event["at"]) <= EH_RADAR_EVENT_GAP and not undone(x) for x in store["choices"])
 
 
 def eh_radar_advice(events, event):
@@ -2865,7 +2870,7 @@ def api_radar_undo(payload: dict = Body(default={})):
         x = next((x for x in store["choices"] if x["id"] == rid and not x.get("ended_at")), None)
         if not x:
             return {"ok": False, "error": "Already undone"}
-        x["ended_at"] = now
+        x["ended_at"], x["undone"] = now, True
         plan = eh_wifi_plan(c)
         if x["kind"] == "avoid":   # released: its channels are allowed again, unless another Avoid holds them
             held = {b + 4 * i for o in store["choices"] if o["kind"] == "avoid" and not o.get("ended_at") for b in o.get("blocks") or [] for i in range(4)}
