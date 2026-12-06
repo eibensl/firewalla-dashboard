@@ -7561,7 +7561,7 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         ${F.ring("Data on the NAS", files.bytes, files.bytes ? 1 : 0, "tx", "", `${F.count(files.count)} files`, F.bytes(files.bytes))}
                     </div>`;
                 })()}
-                <!-- Layout (owner, 24 Nov 2026, D-1040): on the right Dashboard Health over Claude; on the left Owner Lists beside a block of Email Alerts (two columns, five rows) over Page Zoom Setting and Theme side by side, then Daily Digest over Offline Email Warnings, and Menu, as high as they go. -->
+                <!-- Layout (owner, 24 Nov 2026, D-1040; 5 Dec 2026, D-1389, D-1390): on the right Claude over Firewalla MSP and Second Opinion; on the left Guided Tour over Owner Lists beside a block of Email Alerts (two columns, five rows) over Page Zoom Setting and Theme side by side, then Daily Digest over Offline Email Warnings, Menu, and beside it Dashboard Health over Ask Claude and Credits, as high as they go. -->
                 <div class="st-layout">
                     <div class="st-left">
                         <div class="st-band">
@@ -7602,9 +7602,8 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                         ${missingSettingsBox(s.missing)}
                             </div>
                         ${settingsMenuBox()}
-                        </div>
-                    </div>
-                    <div class="st-col st-right">
+                            <!-- Beside the Menu (owner, 5 Dec 2026, D-1390): Dashboard Health, Ask Claude and Credits fill the room there, so every card sits higher. -->
+                            <div class="st-col st-fill">
                         <section class="st-box dh-box"><div class="st-head"><h2>Dashboard Health</h2>${F.pill(bad.length ? "PROBLEM" : "ALL OK", bad.length ? "bad" : "good")}</div>
                             <div class="st-list">${health}</div>
                             <div class="small muted st-sub">Memory In Use (limit set in compose.yaml)</div>
@@ -7615,6 +7614,15 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             }).join("")}</div>
                             <div class="small muted">Server started ${F.dateTime(s.server.started_at)} · code dated ${F.dateTime(s.server.code_dated)}</div>
                         </section>
+                ${settingsClaudeBox(s.ask_claude)}
+                ${settingsAwakeBox(s.keep_awake)}
+                <section class="st-box"><div class="st-head"><h2>Credits and Licences</h2></div>
+                    <div class="small">The software, lists and services this dashboard uses, and their licences: ${F.go("Credits and Licences", "credits")}.</div></section>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="st-col st-right">
+                        <!-- Claude at the top, then Firewalla MSP and Second Opinion (D-1390). -->
                         <section class="st-box cd-box">
                             <div class="st-head"><h2>Claude</h2>${claudeOn ? F.pill(c.worker_up ? "RUNNING" : "NOT RUNNING", c.worker_up ? "good" : "bad") : F.pill(claudeWord.toUpperCase(), "muted")}</div>
                             <div class="st-list">
@@ -7629,16 +7637,6 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <table class="cl-table"><thead><tr><th>Day</th><th class="num">Yours</th><th class="num">Hourly</th><th class="num">Answered</th><th class="num">Tokens</th><th class="num">Plan Use (est.)</th></tr></thead>
                                 <tbody>${usage || `<tr><td colspan="6" class="muted">No questions yet.</td></tr>`}</tbody></table>
                         </section>
-                    </div>
-                </div>
-                ${(u => !u ? "" : `<section class="st-box"><div class="st-head"><h2>Setup</h2></div>
-                    <!-- The guided setup's parts, each opened at its own step (owner, 30 Nov 2026). -->
-                    <div class="st-list">${[["Router Access", u.router, 2], ["Email Alerts", u.mail, 5]].map(([name, ok, step]) =>
-                        `<div class="st-line"><span>${name}</span><span>${F.pill(ok ? "SET UP" : "NOT SET UP", ok ? "good" : "muted")} <a class="go" href="/setup#${step}">${ok ? "Change" : "Add"}</a></span></div>`).join("")}</div>
-                    <div class="small muted">Add or change these any time. Setup asks for this start's setup code first: ${u.windows
-                        ? "Start menu › Firewalla Dashboard › Show the Setup Code."
-                        : "it is in the dashboard container's log (Container Manager › Container › Log) and in <code>config/setup_code.txt</code>."}</div>
-                    <div class="small muted">Removing the dashboard: the README's section <a class="go" href="https://github.com/eibensl/firewalla-dashboard#removing-it" target="_blank" rel="noopener">Removing It</a> lists every step, your router and your accounts included.</div></section>`)(s.setup)}
                 ${(m => !m ? "" : `<section class="st-box"><div class="st-head"><h2>Firewalla MSP</h2>${F.pill(m.set ? "SET UP" : m.source === "removed" ? "REMOVED" : "NOT SET UP", m.set ? "good" : "muted")}</div>
                     <!-- The MSP address and read-only token: add, change, remove (owner, 30 Nov 2026, D-1223). -->
                     <div class="st-list dg-set">
@@ -7664,10 +7662,16 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
                             <option value="3"${o.agree === 3 ? " selected" : ""}>Addresses 3 or more sources name</option><option value="2"${o.agree === 2 ? " selected" : ""}>Addresses 2 or more sources name (about 4 more lists)</option></select></div>
                     </div>
                     <div class="small muted">${o.msp ? "" : "Needs Firewalla MSP set up above. "}The lists are your MSP's target lists made by the dashboard, the one thing it writes to Firewalla; your own lists and your rules are never touched. A Full Access token can change anything in your MSP, so it is only kept here if you say so. The Upload Method, hits, lists and sources are on ${F.go("Second Opinion", "secondopinion")}.</div></section>`)(s.second_opinion)}
-                ${settingsClaudeBox(s.ask_claude)}
-                ${settingsAwakeBox(s.keep_awake)}
-                <section class="st-box"><div class="st-head"><h2>Credits and Licences</h2></div>
-                    <div class="small">The software, lists and services this dashboard uses, and their licences: ${F.go("Credits and Licences", "credits")}.</div></section>
+                    </div>
+                </div>
+                ${(u => !u ? "" : `<section class="st-box"><div class="st-head"><h2>Setup</h2></div>
+                    <!-- The guided setup's parts, each opened at its own step (owner, 30 Nov 2026). -->
+                    <div class="st-list">${[["Router Access", u.router, 2], ["Email Alerts", u.mail, 5]].map(([name, ok, step]) =>
+                        `<div class="st-line"><span>${name}</span><span>${F.pill(ok ? "SET UP" : "NOT SET UP", ok ? "good" : "muted")} <a class="go" href="/setup#${step}">${ok ? "Change" : "Add"}</a></span></div>`).join("")}</div>
+                    <div class="small muted">Add or change these any time. Setup asks for this start's setup code first: ${u.windows
+                        ? "Start menu › Firewalla Dashboard › Show the Setup Code."
+                        : "it is in the dashboard container's log (Container Manager › Container › Log) and in <code>config/setup_code.txt</code>."}</div>
+                    <div class="small muted">Removing the dashboard: the README's section <a class="go" href="https://github.com/eibensl/firewalla-dashboard#removing-it" target="_blank" rel="noopener">Removing It</a> lists every step, your router and your accounts included.</div></section>`)(s.setup)}
             </div>`;
         }
     };

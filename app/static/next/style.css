@@ -1075,11 +1075,14 @@ table :is(th, td), .table .tr > * { justify-content: center; }
 .st-band { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start; margin-bottom: 12px; }
 .st-band > .st-box, .st-col > .st-box { margin: 0; }
 .st-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-width: 100%; flex: 0 0 auto; }
-.st-box.dh-box, .st-box.cd-box { width: 430px; max-width: 100%; }   /* Dashboard Health and Claude: the width of Claude's 7-day table (D-1030, D-1036) */
+.st-box.dh-box, .st-box.cd-box, .st-right > .st-box { width: 430px; max-width: 100%; }   /* Dashboard Health and Claude: the width of Claude's 7-day table (D-1030, D-1036) */
 .st-box.ol-box { width: 260px; max-width: 100%; }
 :is(.dh-box, .cd-box) .st-line > strong { white-space: nowrap; } :is(.dh-box, .cd-box) .st-line > span { min-width: 0; overflow-wrap: anywhere; }
 .cd-box .cl-table :is(th, td) { padding-left: 4px; padding-right: 4px; }
-/* Layout (owner, 24 Nov 2026, D-1040): left area and a right column (Dashboard Health over Claude). */
+/* Beside the Menu (D-1390): Dashboard Health, Ask Claude and Credits take the room left there. */
+.st-fill { flex: 1 1 300px; min-width: min(300px, 100%); }
+.st-fill > .st-box.dh-box { width: auto; }
+/* Layout (owner, 24 Nov 2026, D-1040; 5 Dec 2026, D-1390): left area and a right column (Claude over Firewalla MSP and Second Opinion). */
 /* Any window size (owner, 28 Nov 2026, D-1178): nothing overlaps or is squeezed. By the room the page area has (html[data-room], set by the engine from its width after the page zoom: l 1580 px or more, m, s under 1330, xs under 850): Email Alerts in three, two or one columns, the right column under the left area when s or xs; Page Zoom Setting, Theme and Guided Tour wrap. */
 .st-layout { display: flex; gap: 12px; align-items: flex-start; }
 .st-left { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
