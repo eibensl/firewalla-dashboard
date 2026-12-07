@@ -2541,7 +2541,7 @@ EH_CHANNEL_WHY = {"6g": "likely your own access points on the same channel", "5g
 EH_DFS_CHANNELS = (52, 144)
 EH_RADAR_NEAR = 300            # a channel change this close to a radar record is that hit
 EH_RADAR_READ = 60             # seconds between looks for radar records
-EH_FILTER_WANTED = 2           # the router filter this dashboard ships (router/dashboard-filter.py FILTER_VERSION)
+EH_FILTER_WANTED = 3           # the router filter this dashboard ships (router/dashboard-filter.py FILTER_VERSION)
 EH_FILTER_RETRY = 600          # an older filter is asked again this often
 
 

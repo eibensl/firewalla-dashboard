@@ -2473,7 +2473,9 @@
         const last = Number(state.data?.last_update || 0);
         const bar = $("staleBar");
         bar.hidden = !(state.lastFetchOk && last && age > 60);   // before the first read after a start: the STALE tag alone
-        if (!bar.hidden) bar.innerHTML = `<strong>The dashboard is not reading the router.</strong> Everything shown is from ${F.time(last)} (${F.ago(age)}). New questions and offline warnings wait until it reads again. Settings, Dashboard Health shows which part fails.`;
+        if (!bar.hidden) bar.innerHTML = `<strong>The dashboard is not reading the router.</strong> Everything shown is from ${F.time(last)} (${F.ago(age)}). New questions and offline warnings wait until it reads again. ${state.data.router_filter?.version < 3
+            ? `The part of the dashboard on your router is an older one that stops when the router restarts: <a class="go" href="#settings">Settings</a>, Router Update Available, says how to update it, which also starts it again.`
+            : "Settings, Dashboard Health shows which part fails."}`;
         updateAskLeft();
     }
 

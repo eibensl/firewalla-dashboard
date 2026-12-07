@@ -62,11 +62,16 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-# Raised by one each time the filter can answer something new. The dashboard
-# asks for it (GET /v1/dashboard/filter) and offers to update a router whose
-# filter is older than the one it ships; an older filter refuses the question,
-# which reads as version 1.
-FILTER_VERSION = 2
+# Raised by one each time the filter can answer something new, or the part
+# on the router must be put there again. The dashboard asks for it (GET
+# /v1/dashboard/filter) and offers to update a router whose filter is older
+# than the one it ships; an older filter refuses the question, which reads
+# as version 1.
+#   2: radar records (ap-events).
+#   3: nothing new to answer; it comes with the start-at-boot script that
+#      runs the filter as its own service (6 Dec 2026, D-1447): the script
+#      before it left the filter where a router restart stopped it.
+FILTER_VERSION = 3
 OWN_READS = ["ap-events"]
 REDIS = ("127.0.0.1", 6379)
 EVENT_KINDS = ("ap_dfsradar", "ap_dfsaction", "ap_dfs_chan")

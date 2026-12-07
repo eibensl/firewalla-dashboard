@@ -8380,11 +8380,14 @@ It is in New Connections Review › 2 · Review. Show Me How on it gives the ste
             // so the room beside the Menu is used either way (owner, 5 Dec 2026, D-1390).
             const healthBeside = document.documentElement.dataset.room === "l";
             // Router Update Available (owner, 5 Dec 2026, D-1393): the read-only filter on the router is older than
-            // the one this version ships. Everything works without it; the card says what updating adds and what it
-            // takes, and goes once the router has the new one. With the guided setup: its Router Access step.
-            const filterBox = (f => !f || !(f.version < f.wanted) ? "" : `<section class="st-box dh-box"><div class="st-head"><h2>Router Update Available</h2>${F.pill("OPTIONAL", "muted")}</div>
-                <div class="small">The small read-only part of the dashboard that runs on your router is older than this version's. Everything keeps working as it is.</div>
-                <div class="small"><strong>Updating it adds:</strong> every radar hit on a 5 GHz channel at once, with the radar's channel, for each access point. Without it a hit is worked out when an access point leaves its set channel on its own, and the router's own record arrives a day later.</div>
+            // the one this version ships; the card says what updating does and what it takes, and goes once the
+            // router has the new one. With the guided setup: its Router Access step. Before version 3 (6 Dec 2026,
+            // D-1450) the part on the router stops at a router restart, so the update is recommended, not optional;
+            // before version 2 it also lacks the radar records.
+            const filterBox = (f => !f || !(f.version < f.wanted) ? "" : `<section class="st-box dh-box"><div class="st-head"><h2>Router Update Available</h2>${f.version < 3 ? F.pill("RECOMMENDED", "warn") : F.pill("OPTIONAL", "muted")}</div>
+                <div class="small">The small read-only part of the dashboard that runs on your router is older than this version's. ${f.version < 3 ? "It works now, but it can stop when the router restarts." : "Everything keeps working as it is."}</div>
+                ${f.version < 3 ? `<div class="small"><strong>Updating it fixes:</strong> after a router restart (a power cut, a Firewalla update, a restart from the app) the part on the router can stop, and the dashboard then reads nothing from the router until that part is started again. With the update it starts again by itself.</div>` : ""}
+                ${f.version >= 2 ? "" : `<div class="small"><strong>Updating it adds:</strong> every radar hit on a 5 GHz channel at once, with the radar's channel, for each access point. Without it a hit is worked out when an access point leaves its set channel on its own, and the router's own record arrives a day later.</div>`}
                 <div class="small"><strong>What it takes:</strong> the router's SSH password once (Firewalla app › Settings › Advanced › Configurations › SSH Console). It is used for that one login and never kept. ${s.setup
                     ? `Open <a class="go" href="/setup#2">Setup, Router Access</a>, paste the password and press Connect.`
                     : `On your PC, run <code>router/reinstall-router.sh</code> from the dashboard's folder.`}</div>
