@@ -2468,6 +2468,12 @@
         const meaning = { good: "Green: live, data under 12 seconds old", warn: "Yellow: stale, no fresh data for over 12 seconds", bad: "Red: offline, the dashboard server can't be reached" }[tone];
         el.title = meaning;
         el.innerHTML = `<span class="dot ${tone}" role="img" aria-label="${meaning}"></span>${text}<span class="muted live-age">${Number.isFinite(age) ? age.toFixed(0) + "s ago" : ""}</span>`;
+        // No router data for over a minute (owner, 6 Dec 2026, D-1448): a bar
+        // on every page, as everything shown is then from the last read.
+        const last = Number(state.data?.last_update || 0);
+        const bar = $("staleBar");
+        bar.hidden = !(state.lastFetchOk && last && age > 60);   // before the first read after a start: the STALE tag alone
+        if (!bar.hidden) bar.innerHTML = `<strong>The dashboard is not reading the router.</strong> Everything shown is from ${F.time(last)} (${F.ago(age)}). New questions and offline warnings wait until it reads again. Settings, Dashboard Health shows which part fails.`;
         updateAskLeft();
     }
 

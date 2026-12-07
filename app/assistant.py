@@ -3175,6 +3175,13 @@ def alert_wans(st, now):
             alert_live["down_since"].pop(key, None)
             alert_resolve(st, f"wan_down:{key}", f"{name(key)} back up",
                           f"{name(key)} works again after {{span}} (down since {{since}}); now " + ("in use." if s == "active" else "on standby."), now)
+    # A connection the router no longer has under that port (6 Dec 2026:
+    # the standby moved from eth2 to eth1 while it was down) can't come back
+    # up: its open "down" would stay for ever, so it is closed without an
+    # email (the connection on its new port is watched from now).
+    for gone in [k.split(":", 1)[1] for k in st["open"] if k.startswith("wan_down:") and k.split(":", 1)[1] not in states]:
+        st["open"].pop(f"wan_down:{gone}")
+        alert_live["down_since"].pop(gone, None)
 
     before = alert_live["in_use"]
     if in_use and before and in_use != before and before in wans and "outage" not in st["open"]:
@@ -3291,6 +3298,8 @@ def alert_clients(st, now):
     devices = missing_clients()
     if not devices:
         return   # just after a restart: the router's devices aren't read yet
+    if core.router_stale(now):
+        return   # the last-seen times are as old as the last read: nobody is called offline (or back) from them (D-1448)
     settings, group_of = missing_settings_load(), missing_group_of()
     alerted = {}
     for mac, d in devices.items():

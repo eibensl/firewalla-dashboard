@@ -1028,6 +1028,8 @@ dialog .dialog-actions { display: flex; gap: 8px; justify-content: flex-end; mar
 /* "A newer version is ready" bar, shown when the NAS serves newer code than this tab runs */
 .update-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 20px; background: color-mix(in srgb, var(--accent) 16%, transparent); border-bottom: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); color: var(--info-text); font-size: 13px; }
 .update-bar[hidden] { display: none; }
+/* The dashboard is not reading the router (D-1448): every page says so */
+.stale-bar { background: var(--warn-bg); border-bottom-color: var(--warn); color: var(--warn-text); }
 
 /* A card's category (your own grouping): only on the Cards page and while customizing */
 

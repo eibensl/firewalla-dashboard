@@ -16,7 +16,11 @@
 #        - not there: installed with its start-at-boot hook and started.
 #      Otherwise a running filter is never stopped or restarted.
 #   2. The start-at-boot hook (~/.firewalla/config/post_main.d/dashboard-filter.sh):
-#      added only when missing; an existing one is left as it is.
+#      added when missing. An existing one of the old kind (it left the
+#      filter in the background with nohup, where a router restart stopped
+#      it) is replaced by this one, the old file kept in the filter's
+#      folder, and the filter is started again as its own service. Any
+#      other existing hook is left as it is.
 #   3. authorized_keys: a backup copy first, then only lines ending in this
 #      copy's own comment (firewalla-dashboard-shared-<its ID>, so several
 #      copies can watch one router) are replaced. Every other line is left
@@ -96,7 +100,13 @@ else
     echo "Filter installed (sha256 $shipped)."
 fi
 
-if [ -f "$HOOK" ]; then
+HOOK_UPDATED=
+if [ -f "$HOOK" ] && [ "$(sum "$HOOK")" != "$(sum "$SRC/post_main.d/dashboard-filter.sh")" ] && grep -q '^nohup ' "$HOOK"; then
+    sudo cp -p "$HOOK" "$DEST/dashboard-filter.sh.before-$STAMP"
+    sudo install -o root -g root -m 755 "$SRC/post_main.d/dashboard-filter.sh" "$HOOK"
+    HOOK_UPDATED=1
+    echo "Start-at-boot hook updated: the filter now runs as its own service and survives a router restart (the old hook is kept as $DEST/dashboard-filter.sh.before-$STAMP)."
+elif [ -f "$HOOK" ]; then
     echo "Start-at-boot hook already there: left as it is."
 else
     mkdir -p "$HOOK_DIR"
@@ -138,9 +148,11 @@ echo "Other key lines untouched: $(others "$KEYS" | grep -c . || true)."
 grep -E " $KEY_NAME\$" "$KEYS" | sed -E 's/ ssh-ed25519 [^ ]+ / ssh-ed25519 (key) /'
 
 say "Filter running"
-# An updated filter is started afresh: the running copy (and the hook's loop
-# that would restart it) is stopped by PID, never this script.
-if [ -n "$UPDATED" ]; then
+# An updated filter, or one still started the old way, is started afresh:
+# its service is stopped, and a copy left in the background (with the old
+# hook's loop that would restart it) is stopped by PID, never this script.
+if [ -n "$UPDATED" ] || [ -n "$HOOK_UPDATED" ]; then
+    sudo systemctl stop dashboard-filter 2>/dev/null || true
     for pid in $(pgrep -f "[d]ashboard-filter" || true); do
         [ "$pid" != "$$" ] && kill "$pid" 2>/dev/null || true
     done
@@ -148,7 +160,7 @@ if [ -n "$UPDATED" ]; then
 fi
 # The hook starts the filter only if it isn't running already.
 bash "$HOOK"
-for _ in 1 2 3 4 5; do
+for _ in 1 2 3 4 5 6 7 8; do
     if ss -ltn | grep -qE '127\.0\.0\.1:8934 ' && ss -ltn | grep -qE '127\.0\.0\.1:8941 '; then
         echo "Filter listening on 127.0.0.1:8934 and :8941 - OK"
         rm -rf "$SRC"

@@ -699,6 +699,23 @@ def router_ready():
     return bool(state.get("groups")) and bool((state.get("policy_rules") or {}).get("updated_at"))
 
 
+# The router's live data older than this is stale: nothing new is judged from it.
+ROUTER_STALE_SECONDS = 60
+
+
+def router_stale(now=None):
+    """How many seconds ago the router's live data last arrived, once that
+    is over ROUTER_STALE_SECONDS; else 0 (owner, 6 Dec 2026, D-1448). Before
+    the first data after a start it counts from the start. On 6 Dec 2026 the
+    filter on the router stopped at a router restart: everything the
+    dashboard held stayed as it was at that moment, and from it the Network
+    Assessment asked how 63 Wi-Fi clients were connected and Client Offline
+    emails went out for clients that were on. What only a fresh look can
+    tell (a new question, a client gone offline) waits while this is over 0."""
+    age = (now or time.time()) - float(state.get("last_update") or router_reads["since"])
+    return age if age > ROUTER_STALE_SECONDS else 0
+
+
 switch_port_rate_state = {}
 
 # ============================================================

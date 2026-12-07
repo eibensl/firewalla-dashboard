@@ -51,7 +51,7 @@ import time
 from fastapi import Body
 from fastapi.responses import FileResponse, Response
 
-from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, state, wan_ports
+from core import DATA_DIR, natural_key, Fields, INTERFACE_METADATA, app, policy_read_json, router_macs, router_ready, router_stale, state, wan_ports
 from flows import local_history_fetch
 from router import access_device_protect, feature_settings
 
@@ -262,8 +262,11 @@ def assessment_build(st):
             others.append({"id": f"router-port|{name}", "where": f"Router {gold_pro_port(name)}", "on": "router", "port": name,
                            "guess": "router" if choice[0] == "router" else "switch8", "label": choice[1], "clients": 0})
 
-    # Every client.
+    # Every client. While the router's data is stale (D-1448) no new "How Is
+    # X Connected?" question is asked and the wait before one starts over:
+    # a client missing from an old AP list says nothing about where it is.
     now = time.time()
+    stale = router_stale(now)
     clients = []
     for d in state.get("devices") or []:
         mac = up(d.get("mac"))
@@ -295,6 +298,9 @@ def assessment_build(st):
                            ask=f"port|{place['switch']}|{place['port']}")
             else:
                 row.update(level="Full", why=f"Alone on {place['gear']} port {place['port']}, a Firewalla switch")
+        elif stale and f"client|{mac}" not in st["answers"] and f"client|{mac}" not in st.get("ask_seen", {}):
+            st["unplaced"][mac] = now
+            row.update(level="Not Seen Yet", why="Waiting: the dashboard is not reading the router just now")
         elif d.get("online") and now - st["unplaced"].setdefault(mac, now) < ASSESSMENT_UNPLACED_WAIT and f"client|{mac}" not in st["answers"]:
             row.update(level="Not Seen Yet", why="Online, waiting to be reported by a Firewalla access point or switch")
         elif d.get("online") or f"client|{mac}" in st["answers"]:
